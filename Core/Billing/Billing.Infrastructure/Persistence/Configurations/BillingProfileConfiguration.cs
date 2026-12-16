@@ -16,6 +16,10 @@ namespace Billing.Infrastructure.Persistence.Configurations
             builder.ToTable("BillingProfiles");
             builder.HasKey(b => b.Id);
 
+            // One profile per patient: concurrent deliveries of the same PatientCreated event
+            // cannot both insert; the loser fails, is retried, and finds the existing profile.
+            builder.HasIndex(b => b.PatientId).IsUnique();
+
             builder.OwnsOne(b => b.PaymentMethod, pm =>
             {
                 pm.Property(p => p.Type).HasMaxLength(50).HasColumnName("PaymentMethodType");

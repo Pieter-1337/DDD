@@ -48,6 +48,9 @@ namespace Billing.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("PatientId")
+                        .IsUnique();
+
                     b.ToTable("BillingProfiles", (string)null);
                 });
 

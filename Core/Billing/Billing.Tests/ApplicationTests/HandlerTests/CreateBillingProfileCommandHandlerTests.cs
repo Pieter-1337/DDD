@@ -1,4 +1,5 @@
 using BuildingBlocks.Tests;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Billing.Application.BillingProfiles.Commands;
 using Billing.Domain.BillingProfiles;
@@ -67,5 +68,21 @@ public class CreateBillingProfileCommandHandlerTests : BillingDbTestBase
         secondResponse.Success.ShouldBeTrue();
         secondResponse.BillingProfileId.ShouldBe(firstResponse.BillingProfileId);
         (await Uow.RepositoryFor<BillingProfile>().GetAllAsListAsync()).Count().ShouldBe(1);
+    }
+
+    [TestMethod]
+    public async Task Database_Should_RejectASecondProfile_ForTheSamePatient()
+    {
+        // Arrange - two concurrent deliveries can both pass the handler's "already exists" check;
+        // the unique index makes the second insert fail, so its retry finds the first profile
+        var patientId = Guid.NewGuid();
+        Uow.RepositoryFor<BillingProfile>().Add(BillingProfile.Create(patientId, "john@example.com", "John Doe"));
+        await Uow.SaveChangesAsync();
+
+        // Act
+        Uow.RepositoryFor<BillingProfile>().Add(BillingProfile.Create(patientId, "john@example.com", "John Doe"));
+
+        // Assert
+        await Should.ThrowAsync<DbUpdateException>(async () => await Uow.SaveChangesAsync());
     }
 }
