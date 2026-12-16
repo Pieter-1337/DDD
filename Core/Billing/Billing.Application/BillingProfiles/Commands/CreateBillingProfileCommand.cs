@@ -1,8 +1,6 @@
 ﻿using BuildingBlocks.Application.Cqrs;
 using BuildingBlocks.Application.Dtos;
-using BuildingBlocks.Application.Interfaces;
 using BuildingBlocks.Enumerations;
-using Billing.Domain.BillingProfiles;
 using FluentValidation;
 using FluentValidation.Validators;
 
@@ -36,19 +34,14 @@ namespace Billing.Application.BillingProfiles.Commands
 
     internal class CreateBillingProfileRequestValidator : AbstractValidator<CreateBillingProfileRequest>
     {
-        private readonly IUnitOfWork _uow;
-
-        public CreateBillingProfileRequestValidator(IUnitOfWork uow)
+        // No "already exists" rule on purpose: PatientCreatedIntegrationEvent is delivered at least once,
+        // so a duplicate is a successful no-op in the handler, not a validation failure.
+        public CreateBillingProfileRequestValidator()
         {
-            _uow = uow;
-
             RuleFor(x => x.PatientId)
                 .NotEmpty()
                 .WithErrorCode(ErrorCode.Required.Value)
-                .WithMessage(ErrorCode.Required.Message)
-                .MustAsync(NotAlreadyHaveBillingProfileAsync)
-                .WithErrorCode(ErrorCode.Conflict.Value)
-                .WithMessage("A billing profile already exists for this patient");
+                .WithMessage(ErrorCode.Required.Message);
 
             RuleFor(x => x.Email)
                 .NotEmpty()
@@ -62,11 +55,6 @@ namespace Billing.Application.BillingProfiles.Commands
                 .NotEmpty()
                 .WithErrorCode(ErrorCode.Required.Value)
                 .WithMessage(ErrorCode.Required.Message);
-        }
-
-        private async Task<bool> NotAlreadyHaveBillingProfileAsync(Guid patientId, CancellationToken ct)
-        {
-            return !await _uow.RepositoryFor<BillingProfile>().ExistsAsync(bp => bp.PatientId == patientId, ct);
         }
     }
     #endregion Validators

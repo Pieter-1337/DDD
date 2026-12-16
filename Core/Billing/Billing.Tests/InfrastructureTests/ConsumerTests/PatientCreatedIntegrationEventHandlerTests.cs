@@ -28,4 +28,20 @@ public class PatientCreatedIntegrationEventHandlerTests : BillingDbTestBase
         profile!.Email.ShouldBe("john.doe@example.com");
         profile.FullName.ShouldBe("John Doe");
     }
+
+    [TestMethod]
+    public async Task Handle_Should_BeASuccessfulNoOp_WhenTheEventIsDeliveredTwice()
+    {
+        // Arrange - at-least-once delivery: the broker may redeliver the same event
+        var message = new PatientCreatedIntegrationEvent(
+            Guid.NewGuid(), "John", "Doe", "john.doe@example.com", new DateTime(1990, 1, 15));
+
+        // Act
+        await GetMessageBus().InvokeAsync(message);
+        await Should.NotThrowAsync(async () => await GetMessageBus().InvokeAsync(message));
+
+        // Assert
+        var profiles = await Uow.RepositoryFor<BillingProfile>().GetAllAsListAsync(bp => bp.PatientId == message.PatientId);
+        profiles.Count().ShouldBe(1);
+    }
 }

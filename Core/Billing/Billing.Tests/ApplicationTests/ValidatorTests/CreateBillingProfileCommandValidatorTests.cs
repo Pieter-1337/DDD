@@ -57,7 +57,7 @@ public class CreateBillingProfileCommandValidatorTests : BillingValidatorTestBas
     }
 
     [TestMethod]
-    public async Task Invalid_When_BillingProfileAlreadyExists()
+    public async Task Valid_When_BillingProfileAlreadyExists_BecauseTheHandlerTreatsItAsANoOp()
     {
         var patientId = Guid.NewGuid();
         SetupBillingProfileExistsForPatient(patientId);
@@ -71,7 +71,7 @@ public class CreateBillingProfileCommandValidatorTests : BillingValidatorTestBas
 
         var result = await ValidatorFor<CreateBillingProfileCommand>().ValidateAsync(command);
 
-        result.Errors.ShouldContainValidation(nameof(CreateBillingProfileRequest.PatientId), ErrorCode.Conflict.Value);
+        result.IsValid.ShouldBeTrue();
     }
 
     [TestMethod]
