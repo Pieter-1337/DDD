@@ -86,15 +86,21 @@ public sealed class IdentityServerConfigTests
     }
 
     // -----------------------------------------------------------------------
-    // No static per-slot list: each slot returns exactly 3 clients
+    // No static per-slot list: each slot returns the same expected set of clients
     // -----------------------------------------------------------------------
 
     [TestMethod]
-    public void Clients_EachSlot_ReturnsExactlyThreeClients()
+    public void Clients_EachSlot_ReturnsExpectedClientIds()
     {
+        var expected = new[] { "angular-spa", "billing-api", "scheduling-api", "vue-spa" };
+
         for (var slot = 1; slot <= 5; slot++)
         {
-            IdentityServerConfig.Clients(slot).Count().ShouldBe(3, $"slot {slot}");
+            IdentityServerConfig.Clients(slot)
+                .Select(c => c.ClientId)
+                .OrderBy(x => x)
+                .ToList()
+                .ShouldBe(expected, ignoreOrder: false, customMessage: $"slot {slot}");
         }
     }
 }
