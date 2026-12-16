@@ -64,7 +64,7 @@ SaveChangesAsync() (no transaction)
     |
     +-- 3. _context.SaveChangesAsync() (DB save = commit)
     |
-    +-- 4. FlushAfterCommitAsync() if any integration event was handed to the bus (Wolverine only)
+    +-- 4. FlushAfterCommitAsync() if a flush is pending (Wolverine only)
 ```
 
 ### Key Design Decisions
@@ -79,7 +79,7 @@ SaveChangesAsync() (no transaction)
 | Rollback clears the queue and the change tracker | Nothing from the failed unit of work can be published or saved later in the same scope |
 | Commit comes before the broker flush | Data is committed first. A flush failure is logged, not thrown, because commands are not idempotent. The persisted messages stay in the outbox and are sent later. On Wolverine, a persistent flush failure can leave them unsent until the node restarts |
 | Automatic logging on outbox write | Every integration event is logged with EventType and EventId when written to the outbox |
-| No transaction = the save is the commit | The flush still runs after that save if events were published |
+| No transaction = the save is the commit | The flush still runs after that save if a flush is pending, including one left over from an earlier failed save |
 
 ---
 
@@ -99,6 +99,7 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
     private readonly List<IIntegrationEvent> _queuedIntegrationEvents = [];
     private IDbContextTransaction? _transaction;
     private int _transactionDepth;
+    private bool _flushPending;                       // persisted outbox envelopes not yet handed to the transport
     private bool _rollbackOnly;                       // set when a nested command failed
     private const int MaxDomainEventRounds = 100;
 
@@ -110,11 +111,14 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
     public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         await DispatchDomainEventsAsync(cancellationToken);
-        var publishedEvents = await PublishIntegrationEventsToOutboxAsync(cancellationToken);
+        if (await PublishIntegrationEventsToOutboxAsync(cancellationToken))
+        {
+            _flushPending = true;   // outlives a failed EF save: envelopes stay tracked, events are already dequeued
+        }
 
         var result = await _context.SaveChangesAsync(cancellationToken);
 
-        if (publishedEvents && _transactionDepth == 0)
+        if (_flushPending && _transactionDepth == 0)
         {
             await FlushAfterCommitAsync();
         }

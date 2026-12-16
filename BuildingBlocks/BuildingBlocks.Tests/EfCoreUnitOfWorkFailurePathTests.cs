@@ -388,7 +388,7 @@ public class EfCoreUnitOfWorkFailurePathTests
         uow.RepositoryFor<TestEntity>().Add(new TestEntity { Name = "retry" });
         _saveFaults.FailOnce = true;
 
-        await Should.ThrowAsync<Exception>(async () => await uow.SaveChangesAsync());
+        await Should.ThrowAsync<IOException>(async () => await uow.SaveChangesAsync());
         strategy.Verify(s => s.FlushAsync(), Times.Never);
 
         await uow.SaveChangesAsync(); // no events left to publish, but envelopes are still pending

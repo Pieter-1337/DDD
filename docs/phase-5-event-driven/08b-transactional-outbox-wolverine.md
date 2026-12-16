@@ -24,7 +24,7 @@ namespace BuildingBlocks.Application.Interfaces;
 
 public interface ICommitStrategy
 {
-    Task FlushAsync(CancellationToken ct = default);
+    Task FlushAsync();
 }
 ```
 
@@ -64,12 +64,12 @@ internal sealed class WolverineCommitStrategy<TDbContext> : ICommitStrategy
     public WolverineCommitStrategy(IDbContextOutbox<TDbContext> outbox)
         => _outbox = outbox;
 
-    public async Task FlushAsync(CancellationToken ct = default)
+    public async Task FlushAsync()
         => await _outbox.FlushOutgoingMessagesAsync();
 }
 ```
 
-The unit of work calls `FlushAsync` with `CancellationToken.None`, and the strategy does not forward the token.
+`FlushAsync` takes no `CancellationToken`: the post-commit flush is deliberately not cancellable. The data is already committed, so an aborted request must not stop the messages from being handed to the transport.
 
 ### Step 4: EfCoreUnitOfWork Integration
 

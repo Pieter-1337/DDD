@@ -86,9 +86,9 @@ TransactionBehavior.Handle()
 **Key guarantees:**
 - Domain events dispatch BEFORE DB save (handlers can modify state in same transaction)
 - If a domain event handler throws, the entire transaction rolls back
-- Integration events are written to the outbox inside the transaction and sent only after the commit
+- Integration events are written to the outbox inside the transaction and handed to the broker only after the commit
 - On rollback, queued integration events are discarded (never published)
-- A publish that fails inside the transaction rolls the command back. Only a failed post-commit flush (Wolverine) is logged, not thrown. Those messages stay in the outbox and are sent later, with a restart limitation (see [08b](./08b-transactional-outbox-wolverine.md))
+- A publish that fails inside the transaction rolls the command back. Only a failed post-commit flush (Wolverine) is logged, not thrown. Those messages stay durable in the outbox. A persistent flush failure can leave them unsent until the node restarts (see [08b](./08b-transactional-outbox-wolverine.md))
 
 ### Domain Events (Internal)
 
