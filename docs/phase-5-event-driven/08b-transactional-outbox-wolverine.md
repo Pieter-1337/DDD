@@ -257,6 +257,8 @@ The command builds the full host, so it needs the target's configuration: the co
       → same as (b) (rollback and discard), the exception propagates; no flush
 ```
 
+This holds because `AddWolverineMessaging` makes every sending endpoint durable (`UseDurableOutboxOnAllSendingEndpoints()`, with `UseDurableInboxOnAllListeners()` on the receiving side) and the `DbContext` maps the envelope tables; with Wolverine's default buffered endpoints the envelope would only exist in memory until the flush. `WolverineOutboxDurabilityTests` checks the row on SQL Server.
+
 If the process crashes before step 4a commits, the domain changes and the envelopes roll back together. If it crashes after the commit but before the flush, the envelopes are already durable and are sent after restart. A flush that keeps failing on a running node has the same outcome: the envelopes stay in the outbox and may stay unsent until the node restarts.
 
 **Key difference from MassTransit (historical, see [08a](./08a-transactional-outbox-masstransit.md)):** With MassTransit, the bus outbox writes its row in the same transaction, and delivery happens separately after commit. With Wolverine, the unit of work commits first, and then the strategy flushes the envelopes that the commit made durable.

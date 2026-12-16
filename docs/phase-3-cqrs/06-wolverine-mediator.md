@@ -96,7 +96,7 @@ TransactionMiddleware     commands only; begin → commit, or roll back on any e
         Handler
 ```
 
-- A failed validator throws `ValidationException`. `ExceptionToJsonFilter` / `ValidationErrorWrapper` turn it into a 400, or a 403 when a failure carries `ERR_FORBIDDEN` (the `UserValidator<T>` role rule).
+- A failed validator throws `ValidationException`. If the role rule failed, `ERR_FORBIDDEN` is the only failure reported. `ExceptionToJsonFilter` / `ValidationErrorWrapper` turn it into a 400, or a 403 when a failure carries `ERR_FORBIDDEN` (the `UserValidator<T>` role rule).
 - Any exception, `ValidationException` included, rolls the transaction back. Nothing is flushed to the broker on rollback.
 - Wolverine logs every failed invocation itself; there is no separate unhandled-exception middleware.
 - Commands and queries are never retried. Retries apply to integration-event consumers only.
@@ -105,7 +105,7 @@ Every dispatched message runs in **its own DI scope**: its middleware, validator
 
 ## Transactions and orchestration
 
-A command is one transaction. A handler must not dispatch another transactional command: the inner one would run in its own scope, on its own connection, and could not join the outer transaction. `TransactionMiddleware` rejects it and rolls the outer command back, even if the handler catches the exception.
+A command is one transaction. A command handler must not dispatch a query through the bus (it would run on a second connection and not see the command's uncommitted changes; `QueryInsideTransactionGuard` rejects it), and it must not dispatch another transactional command: the inner one would run in its own scope, on its own connection, and could not join the outer transaction. `TransactionMiddleware` rejects it and rolls the outer command back, even if the handler catches the exception.
 
 To run several commands, use an `OrchestrationCommand`. It gets no transaction; each child gets its own:
 
@@ -220,7 +220,7 @@ builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, "wolverine_
 ]);
 ```
 
-`AddWolverineMessaging` picks the broker from `MessageBroker` (RabbitMQ or Azure Service Bus, see [ADR-0001](../adr/0001-message-broker-selection.md)), sets up the SQL Server outbox in the given schema, and applies the pipeline. Only types implementing `IIntegrationEvent` are routed to the broker.
+`AddWolverineMessaging` makes every sending endpoint and listener durable (outbox and inbox rows in the `wolverine_<context>` schema; the context's `DbContext` must call `MapWolverineEnvelopeStorage`). It picks the broker from `MessageBroker` (RabbitMQ or Azure Service Bus, see [ADR-0001](../adr/0001-message-broker-selection.md)), sets up the SQL Server outbox in the given schema, and applies the pipeline. Only types implementing `IIntegrationEvent` are routed to the broker.
 
 ## Tests
 

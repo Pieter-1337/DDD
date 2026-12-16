@@ -20,6 +20,8 @@ ADR-0001 and ADR-0003 kept two messaging frameworks (MassTransit, Wolverine) beh
 | MassTransit consumer + Wolverine consumer per event | one Wolverine consumer per event |
 | MassTransit inbox/outbox tables in each context | dropped (migration `RemoveMassTransitOutboxTables` in Scheduling and Billing); Wolverine keeps its own tables in the `wolverine_<context>` schema |
 | AppHost `messaging-framework` parameter | removed; `messaging-broker` stays |
+| `Command.SkipTransaction { get; init; }` | `protected init`: only the command type itself can opt out of its transaction |
+| no constraint on `BillingProfiles.PatientId` | unique index (migration `AddUniquePatientIndexToBillingProfile`) |
 
 `Command<TResponse>`, `Query<TResponse>`, `OrchestrationCommand<TResponse>`, `IUnitOfWork`, `IEventBus`, `ICommitStrategy`, `UserValidator<T>`, `ICurrentUser` and the `ValidationErrorWrapper` mapping (400, and 403 for `ERR_FORBIDDEN`) are unchanged for their callers. `BuildingBlocks.Domain` and `BuildingBlocks.Application` no longer reference any mediator or messaging package; everything Wolverine-specific lives in `BuildingBlocks.Infrastructure.Wolverine`.
 
@@ -45,6 +47,12 @@ Wolverine has its own EF Core transaction middleware (`AutoApplyTransactions`). 
 
 Wolverine still provides the outbox itself (`UseEntityFrameworkCoreTransactions`, `PersistMessagesWithSqlServer`, the durability agent that recovers unsent envelopes).
 
+### The outbox is durable because the endpoints are
+
+Wolverine sender endpoints are buffered in memory by default. With such an endpoint `IDbContextOutbox.PublishAsync` writes nothing to the database: the envelope waits in memory for the flush, and a crash or broker outage between the commit and the flush loses the event. `AddWolverineMessaging` therefore sets `UseDurableOutboxOnAllSendingEndpoints()` and `UseDurableInboxOnAllListeners()`, and every `DbContext` that publishes maps the envelope tables (`MapWolverineEnvelopeStorage("wolverine_<context>")`), so the envelope row is saved by the same `SaveChanges` as the aggregate. The durable inbox also de-duplicates redelivered messages by id.
+
+`WolverineOutboxDurabilityTests` (SQL Server LocalDB, `[TestCategory("Integration")]`, broker stubbed) proves it with the production wiring: inside a command's transaction the outgoing envelope row exists before the commit, and it is gone when the command rolls back. Without the durable-endpoint policy that test sees no row.
+
 ## Where Wolverine behaves differently, and what we decided
 
 ### 1. Every dispatched message runs in its own DI scope
@@ -60,6 +68,8 @@ Two consequences follow.
 
 **A transactional command cannot be dispatched from inside another transactional command.** With MediatR the inner command joined the outer transaction (depth counting in the unit of work). With Wolverine it would get a second `DbContext` and an independent transaction on another connection: not atomic with the outer one, and able to block on the outer one's locks. `TransactionMiddleware` therefore rejects it with an `InvalidOperationException` before the inner handler runs, and marks the outer transaction rollback-only: even if the outer handler catches the exception, its transaction is rolled back and the command fails. Compose commands from an `OrchestrationCommand` instead, or do the work in one handler. The unit of work keeps its depth counting and rollback-only logic for code that nests `Begin`/`Close` on one unit of work directly.
 
+**A query cannot be dispatched from inside a transactional command either.** It would run on a second connection, not see the command's uncommitted changes, and could wait on the command's own locks. `QueryInsideTransactionGuard` rejects it with an `InvalidOperationException`, which rolls the command back like any other exception. Read through the handler's own unit of work. Queries dispatched from an orchestration, a consumer or a controller are unaffected.
+
 `OrchestrationCommand` keeps its meaning and gets a simpler implementation: no transaction for the orchestration, and each child dispatched through the bus runs in its own scope with its own unit of work and its own transaction.
 
 ### 2. Retry rules also apply to inline invocations
@@ -71,6 +81,8 @@ Wolverine applies `Retry` and `RetryWithCooldown` rules to `InvokeAsync` calls, 
 Wolverine logs `Invocation of {Message} failed!` at error level for any exception that leaves a handler, under a logger category named after the message type. The `UnhandledExceptionBehavior` is therefore not ported; it would log everything twice.
 
 The cost: the MediatR behaviours skipped `ValidationException` ("expected, client input"), and Wolverine does not. A 400 or 403 now also produces an error-level log entry with a stack trace. Wolverine offers no setting for this: `Executor.InvokeAsync` calls `LogError` for every exception before it consults any error-handling rule, and a logging filter sees only category and level, not the exception. The only way around it is to keep the exception from leaving the generated handler (stop the chain in `ValidationMiddleware` and carry the failures back to the caller through ambient state, to be rethrown by `InvokeCommandAsync`). That would add a second, hidden channel for failures and would not cover callers of plain `InvokeAsync`, so it was not done. Accepted; see open risks.
+
+**A forbidden caller gets only `ERR_FORBIDDEN`.** When the `UserValidator<T>` role rule fails, `ValidationMiddleware` reports that failure alone. The other rules still ran, but their results (for example "not found") would tell an unauthorized caller whether an entity exists.
 
 ### 4. Conventional routing is limited to integration events
 
@@ -86,7 +98,7 @@ ADR-0003 set `ServiceLocationPolicy.AllowedButWarn` to keep the MediatR dispatch
 
 ### 7. A redelivered integration event is a no-op, not a failure
 
-Brokers deliver at least once, so `PatientCreatedIntegrationEvent` can arrive twice. `CreateBillingProfileCommand` used to have a validator rule that rejected an existing profile with `ERR_CONFLICT`; through the pipeline that turned a redelivery into a `ValidationException` and sent the message to the error queue. The rule is removed: the handler returns the existing profile as a success. Proven by `PatientCreatedIntegrationEventHandlerTests.Handle_Should_BeASuccessfulNoOp_WhenTheEventIsDeliveredTwice`.
+Brokers deliver at least once, so `PatientCreatedIntegrationEvent` can arrive twice. `CreateBillingProfileCommand` used to have a validator rule that rejected an existing profile with `ERR_CONFLICT`; through the pipeline that turned a redelivery into a `ValidationException` and sent the message to the error queue. The rule is removed: the handler returns the existing profile as a success. Proven by `PatientCreatedIntegrationEventHandlerTests.Handle_Should_BeASuccessfulNoOp_WhenTheEventIsDeliveredTwice`. Two deliveries racing each other can both pass the handler's check, so `BillingProfiles.PatientId` has a unique index: the second insert fails, the consumer's retry runs the handler again, and it finds the existing profile.
 
 ### 8. Handler tests now run the real pipeline
 
@@ -103,6 +115,13 @@ Brokers deliver at least once, so `PatientCreatedIntegrationEvent` can arrive tw
 | Cascading domain events are dispatched | `EfCoreUnitOfWork.DispatchDomainEventsAsync` + `IDomainEventDispatcher` | `WolverinePipelineTests.DomainEvents_IncludingCascadingOnes_Should_RunInTheCommandsUnitOfWork`, `EfCoreUnitOfWorkFailurePathTests.CascadingDomainEvents_Should_BeDispatched`, `DomainEventDispatcherTests` |
 | `OrchestrationCommand` gets no transaction; each child gets its own | `TransactionMiddleware` (`SkipTransaction`) + Wolverine's per-message scope | `WolverinePipelineTests.OrchestrationCommand_*`, `TransactionMiddlewareTests.OrchestrationCommand_*` |
 
+## Release notes
+
+- **Drain the MassTransit outbox before deploying.** `RemoveMassTransitOutboxTables` drops `<Context>_OutboxMessage`, `<Context>_OutboxState` and `<Context>_InboxState` in Scheduling and Billing. Any message still waiting in `<Context>_OutboxMessage` is lost with the table. Stop writes, let the old version's delivery service empty the table (`SELECT COUNT(*) FROM Scheduling_OutboxMessage` returns 0, same for Billing), then deploy.
+- **Migrations in this change:** Scheduling `RemoveMassTransitOutboxTables`, `MapWolverineEnvelopeStorage` (empty; it only records the mapped envelope tables in the model snapshot, Wolverine creates them); Billing `RemoveMassTransitOutboxTables`, `AddUniquePatientIndexToBillingProfile`. The unique index fails to build if a database already holds two profiles for one patient; remove the duplicates first.
+- **All services must run this version together.** A MassTransit publisher and a Wolverine consumer do not understand each other; the interop bridge is gone.
+- `MessagingFramework` settings and the AppHost `messaging-framework` parameter are ignored and can be deleted. Both WebApi `appsettings.json` files now default `MessageBroker` to `RabbitMq`.
+
 ## Verification
 
 - `dotnet test DDD.sln`: all green, with the handler tests of both contexts running through the Wolverine pipeline.
@@ -113,7 +132,6 @@ Brokers deliver at least once, so `PatientCreatedIntegrationEvent` can arrive tw
 
 - **Validation failures are logged as errors** (decision 3). Options if the noise matters: let `ValidationMiddleware` stop the chain and hand the failures back to `InvokeCommandAsync` instead of throwing, or filter the message-type logger categories.
 - **Runtime code generation.** Handlers are generated and compiled at first use (`WolverineFx.RuntimeCompilation`), so the first request per message type is slow. Pre-generated code (`codegen write` + `TypeLoadMode.Static`) remains out of scope, as in ADR-0003.
-- **Queries inside a transactional command** run in their own scope too: they do not see the command's uncommitted changes and can wait on its locks. Read through the handler's own unit of work instead.
 - **First boot on fresh databases** can fail once: Scheduling and Billing share one database and both run `MigrateAsync` at startup, so one of them can time out in `ALTER DATABASE` while the other connects. Reproduced on master before this change (there Scheduling lost the race), so it is not addressed here; a restart fixes it.
 
 ## Status
