@@ -81,7 +81,7 @@ ServiceDefaults/
 
 ### ServiceDefaults Configuration
 
-This is the standard Aspire template with additions for our event-driven architecture (marked with `// ADDED` comments): messaging metrics and tracing for **both** frameworks (MassTransit and Wolverine), plus EF Core tracing.
+This is the standard Aspire template with additions for our event-driven architecture (marked with `// ADDED` comments): messaging metrics and tracing for Wolverine, plus EF Core tracing.
 
 **Required NuGet package** (EF Core instrumentation is not included in the Aspire template):
 
@@ -141,8 +141,7 @@ namespace Microsoft.Extensions.Hosting
                     metrics.AddAspNetCoreInstrumentation()
                         .AddHttpClientInstrumentation()
                         .AddRuntimeInstrumentation()
-                        .AddMeter("MassTransit")                     // ADDED: MassTransit message metrics
-                        .AddMeter("Wolverine");                      // ADDED: Wolverine message metrics (inactive framework is silent)
+                        .AddMeter("Wolverine");                      // ADDED: Wolverine message metrics
                 })
                 .WithTracing(tracing =>
                 {
@@ -154,7 +153,6 @@ namespace Microsoft.Extensions.Hosting
                         )
                         .AddHttpClientInstrumentation()
                         .AddEntityFrameworkCoreInstrumentation()      // ADDED: EF Core query spans in traces
-                        .AddSource("MassTransit")                    // ADDED: MassTransit publish/consume spans
                         .AddSource("Wolverine");                     // ADDED: Wolverine publish/consume spans
                 });
 
@@ -202,11 +200,11 @@ namespace Microsoft.Extensions.Hosting
 ```
 
 **The additions explained:**
-- **`.AddMeter("MassTransit")` / `.AddMeter("Wolverine")`** — Exposes message consumption rates, fault counts, and duration in the Aspire Metrics tab
-- **`.AddSource("MassTransit")` / `.AddSource("Wolverine")`** — Shows publish and consume spans in traces, so you can follow events from Scheduling through the broker to Billing
+- **`.AddMeter("Wolverine")`** — Exposes message consumption rates, fault counts, and duration in the Aspire Metrics tab
+- **`.AddSource("Wolverine")`** — Shows publish and consume spans in traces, so you can follow events from Scheduling through the broker to Billing
 - **`.AddEntityFrameworkCoreInstrumentation()`** — Shows database query spans nested inside request/message handling traces
 
-> **Why both messaging frameworks are registered.** The active framework is chosen at runtime via the `MessagingFramework` switch (MassTransit or Wolverine — see the [broker×framework matrix](../phase-5-event-driven/09-broker-framework-matrix.md)). OpenTelemetry only exports spans/metrics from sources you subscribe to, and the two frameworks publish under **different `ActivitySource`/meter names** (`"MassTransit"` vs `"Wolverine"`). Registering both means the bus spans reach the dashboard whichever framework is active; the inactive one produces nothing. If only `"MassTransit"` were registered, a Wolverine run would still show the HTTP/EF spans but **drop the publish/consume hop** — making an otherwise-complete trace look broken across the queue.
+> **Only Wolverine is registered.** MassTransit and MediatR were removed in issue #37, and the `MessagingFramework` switch with them (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). OpenTelemetry only exports spans and metrics from the sources you subscribe to. Without `AddSource("Wolverine")` the HTTP and EF Core spans still appear, but the publish/consume hop is missing from the trace.
 
 ### Using ServiceDefaults in Your Projects
 
@@ -236,7 +234,7 @@ Aspire Dashboard shows structured logs from all services with full querying capa
 ### Writing Structured Logs
 
 ```csharp
-public class CreatePatientCommandHandler : IRequestHandler<CreatePatientCommand, Guid>
+public class CreatePatientCommandHandler
 {
     private readonly ILogger<CreatePatientCommandHandler> _logger;
 
@@ -336,7 +334,7 @@ Traces show the complete request flow across all services, including message bro
 |          |                                                                       |
 |          +-- EF Core: INSERT INTO Patients (23ms)                                |
 |          |                                                                       |
-|          +-- MassTransit: Publish PatientCreatedIntegrationEvent (12ms)          |
+|          +-- Wolverine: Publish PatientCreatedIntegrationEvent (12ms)          |
 |                                                                                   |
 |  rabbitmq                                                                        |
 |  |                                                                               |
@@ -359,19 +357,18 @@ OpenTelemetry propagates trace context automatically:
 
 1. **HTTP Request** - TraceId created when request arrives
 2. **Database Calls** - EF Core instrumentation adds spans
-3. **Message Publishing** - the messaging framework (MassTransit or Wolverine) adds the TraceId to the message headers
-4. **Message Consuming** - the framework extracts the TraceId and continues the trace
+3. **Message Publishing** - Wolverine adds the TraceId to the message headers
+4. **Message Consuming** - Wolverine extracts the TraceId and continues the trace
 
 > **Outbox note.** With the transactional outbox the TraceId travels in the persisted message headers (the `Headers` column of the outbox table) and is replayed when the background delivery service publishes the message. So the consumer still links back to the originating request — though the physical publish happens *later*, so that hop can render as a **linked** span rather than a continuous parent→child chain. The producer↔consumer linkage (same TraceId) is preserved either way.
 
 ```csharp
-// This happens automatically with MassTransit/Wolverine + OpenTelemetry
-// No code required - just register the framework's ActivitySource
+// This happens automatically with Wolverine + OpenTelemetry
+// No code required - just register Wolverine's ActivitySource
 builder.Services.AddOpenTelemetry()
     .WithTracing(tracing =>
     {
-        tracing.AddSource("MassTransit")   // MassTransit publish/consume spans
-               .AddSource("Wolverine");    // Wolverine publish/consume spans
+        tracing.AddSource("Wolverine");    // Wolverine publish/consume spans
     });
 ```
 
@@ -452,7 +449,7 @@ ServiceDefaults configures these automatically:
 | **ASP.NET Core** | Request duration, active requests, errors |
 | **HttpClient** | Outbound request duration, connection pool |
 | **Runtime** | GC collections, memory, thread pool |
-| **MassTransit** / **Wolverine** | Messages consumed, faults, duration (whichever framework is active) |
+| **Wolverine** | Messages consumed, faults, duration |
 
 ### Viewing Metrics in the Dashboard
 
@@ -474,7 +471,7 @@ ServiceDefaults configures these automatically:
 |  +-----------------------------------------------------------------------+       |
 |  p50: 45ms  |  p95: 125ms  |  p99: 245ms                                         |
 |                                                                                   |
-|  MassTransit Message Consumption                                                 |
+|  Wolverine Message Consumption                                                    |
 |  +-----------------------------------------------------------------------+       |
 |  | Messages/sec: 24.5                                                     |       |
 |  | Avg Duration: 85ms                                                     |       |
@@ -528,7 +525,7 @@ builder.Services.AddOpenTelemetry()
 Using the metrics:
 
 ```csharp
-public class CreatePatientCommandHandler : IRequestHandler<CreatePatientCommand, Guid>
+public class CreatePatientCommandHandler
 {
     private readonly PatientMetrics _metrics;
     private readonly Stopwatch _stopwatch = new();
@@ -573,15 +570,14 @@ public static IHostApplicationBuilder AddDefaultHealthChecks(this IHostApplicati
 
 ```csharp
 // Check database connectivity
-// NOTE: In this project, SQL Server health checks use the connection string from user secrets
-// RabbitMQ health checks are provided automatically by MassTransit
+// NOTE: In this project, SQL Server health checks use the connection string from user secrets.
+// No RabbitMQ or Azure Service Bus health check is registered: the hosts only add the SQL Server check.
 builder.Services.AddHealthChecks()
     .AddCheck("self", () => HealthCheckResult.Healthy(), ["live"])
     .AddSqlServer(
         connectionString: builder.Configuration.GetConnectionString("DefaultConnection")!,
         name: "sqlserver",
         tags: ["ready", "db"]);
-    // MassTransit automatically adds RabbitMQ health checks (no manual AddRabbitMQ needed)
 ```
 
 ### Health Check Endpoints
@@ -618,7 +614,6 @@ app.MapHealthChecks("/ready", new HealthCheckOptions
 |  |  /health: Healthy                                                       |      |
 |  |    - self: Healthy                                                      |      |
 |  |    - sqlserver: Healthy (response time: 12ms)                           |      |
-|  |    - rabbitmq: Healthy (response time: 5ms)                             |      |
 |  +-------------------------------------------------------------------------+      |
 |                                                                                   |
 +-----------------------------------------------------------------------------------+
@@ -681,7 +676,7 @@ Log Entry:
 4. Check **Traces** - Is the publish span succeeding?
 
 ```
-+-- MassTransit: Publish PatientCreatedIntegrationEvent (12ms) [SUCCESS]
++-- Wolverine: Publish PatientCreatedIntegrationEvent (12ms) [SUCCESS]
 
 But no corresponding consume span in billing-webapi...
 
@@ -790,11 +785,11 @@ _patientsCreated.Add(1, new KeyValuePair<string, object?>("status", "active"));
 - [ ] `builder.AddServiceDefaults()` called in each project
 - [ ] `app.MapDefaultEndpoints()` called for health checks
 - [ ] OpenTelemetry exporters configured for OTLP
-- [ ] Messaging instrumentation enabled for both frameworks (`AddSource("MassTransit")` and `AddSource("Wolverine")`)
+- [ ] Messaging instrumentation enabled (`AddSource("Wolverine")`)
 - [ ] EF Core instrumentation enabled
 - [ ] Custom activity sources registered (if using)
 - [ ] Custom meters registered (if using)
-- [ ] Health checks added for dependencies (SQL Server, RabbitMQ)
+- [ ] Health checks added for dependencies (SQL Server; no broker check is registered)
 - [ ] Dashboard accessible and showing all resources
 - [ ] Logs visible in Structured Logs tab
 - [ ] Traces showing cross-service correlation

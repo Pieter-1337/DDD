@@ -1,5 +1,7 @@
 # Learning Progress Tracker
 
+> Phase entries record the work as it was done. Where they name MediatR or MassTransit, that is history: both were removed in issue #37 and Wolverine is the mediator and the only messaging framework ([ADR-0004](adr/0004-wolverine-only-messaging-and-mediator.md)). The cross-phase change at the end of this file has the current state.
+
 ## Overall Status
 
 | Phase | Status | Started | Completed |
@@ -41,7 +43,7 @@
 2. **Primitives for simple values** - Email as string, not value object
 3. **Complex values get IDs** - If it needs its own table, make it an entity
 4. **Generic repository base** - `IRepository<T>` and `IUnitOfWork.RepositoryFor<T>()`
-5. **Domain events** - Internal via MediatR, integration events via MassTransit (see Phase 5)
+5. **Domain events** - Internal, dispatched in-process by the unit of work (`IDomainEventDispatcher`); integration events via Wolverine (see Phase 5 and [ADR-0004](adr/0004-wolverine-only-messaging-and-mediator.md))
 
 ---
 
@@ -261,9 +263,9 @@ This allows using `nameof(GetPatientAsync)` in `CreatedAtAction` calls.
 
 ### Key Decisions Made
 
-1. **Two-tier event system**:
-   - **Domain events**: Internal via MediatR for decoupling within bounded context
-   - **Integration events**: External via MassTransit/RabbitMQ for cross-BC communication
+1. **Two-tier event system** (as built in Phase 5; MediatR and MassTransit are historical, see the note at the top):
+   - **Domain events**: Internal for decoupling within bounded context (now `IDomainEventDispatcher`)
+   - **Integration events**: External via RabbitMQ for cross-BC communication (now Wolverine)
    - Domain event handlers can queue integration events when crossing boundaries
 
 2. **Event publishing flow**:
@@ -272,15 +274,15 @@ This allows using `nameof(GetPatientAsync)` in `CreatedAtAction` calls.
        ↓
    SaveChangesAsync()
        ↓
-   DispatchDomainEventsAsync() → MediatR → Domain event handlers (internal)
+   DispatchDomainEventsAsync() → Domain event handlers (internal)
        ↓
-   PublishQueuedIntegrationEventsAsync() → MassTransit → RabbitMQ (external)
+   FlushAfterCommitAsync() → Wolverine outbox → RabbitMQ (external)
    ```
 
 3. **Project structure**:
    - `BuildingBlocks.Domain` - IDomainEvent, IHasDomainEvents interfaces
    - `BuildingBlocks.Application/Messaging` - IEventBus abstraction
-   - `BuildingBlocks.Infrastructure.MassTransit` - MassTransitEventBus, IntegrationEventHandler<T>
+   - `BuildingBlocks.Infrastructure.MassTransit` - MassTransitEventBus, IntegrationEventHandler<T> (deleted in #37; now `BuildingBlocks.Infrastructure.Wolverine`)
    - `BC.Domain/Entity/Events/` - Domain events (internal)
    - `Shared/IntegrationEvents/` - Integration event contracts (external)
    - `BC.Infrastructure/Consumers` - Integration event handlers
@@ -295,19 +297,19 @@ This allows using `nameof(GetPatientAsync)` in `CreatedAtAction` calls.
 ### Docs Available
 
 - `phase-5-event-driven/01-event-driven-overview.md` - Domain events vs integration events, full architecture
-- `phase-5-event-driven/02-rabbitmq-masstransit-setup.md` - Infrastructure setup, project structure (includes Wolverine sections)
-- `phase-5-event-driven/03-rabbitmq-wolverine-setup.md` - Wolverine alternative setup (PLANNED)
-- `phase-5-event-driven/04-integration-events.md` - Publishing and consuming integration events (includes Wolverine sections)
-- `phase-5-event-driven/05-idempotency-error-handling.md` - DLQ, retries, idempotent handlers (includes Wolverine sections)
+- `phase-5-event-driven/02-rabbitmq-masstransit-setup.md` - Historical: the MassTransit setup (replaced in issue #37)
+- `phase-5-event-driven/03-rabbitmq-wolverine-setup.md` - Wolverine setup, the current broker wiring
+- `phase-5-event-driven/04-integration-events.md` - Publishing and consuming integration events
+- `phase-5-event-driven/05-idempotency-error-handling.md` - DLQ, retries, idempotent handlers
 - `phase-5-event-driven/06-sagas-orchestration.md` - Saga pattern for distributed workflows
 - `phase-5-event-driven/07-event-versioning.md` - Schema evolution and backwards compatibility
-- `phase-5-event-driven/08-transactional-outbox.md` - Transactional outbox pattern with MassTransit EF Core (includes Wolverine sections)
+- `phase-5-event-driven/08-transactional-outbox.md` - Transactional outbox pattern (Wolverine outbox; the MassTransit variant is in 08a)
 
-**Wolverine Documentation**: Key Phase 5 docs now include side-by-side comparisons showing Wolverine setup, handler conventions, retry policies, and auto-provisioned outbox schema. Both frameworks implement the same `IEventBus` abstraction.
+**Current model**: [Wolverine as the Mediator](phase-3-cqrs/06-wolverine-mediator.md). Wolverine is the only messaging framework and the in-process mediator; see [ADR-0004](adr/0004-wolverine-only-messaging-and-mediator.md).
 
 **See also:**
 - `phase-1-ddd-fundamentals/04-domain-events.md` - Domain events concept and implementation
-- `phase-2-ef-core/04-domain-event-dispatching.md` - How domain events are dispatched via MediatR
+- `phase-2-ef-core/04-domain-event-dispatching.md` - How domain events are dispatched (`IDomainEventDispatcher`, from the unit of work)
 
 ---
 
@@ -486,3 +488,18 @@ This allows using `nameof(GetPatientAsync)` in `CreatedAtAction` calls.
 
 - `phase-9-api-gateway-bff/01-api-gateway-optional.md` - YARP API Gateway (optional)
 - `phase-9-api-gateway-bff/02-bff-pattern-optional.md` - BFF pattern (optional)
+
+---
+
+## Cross-phase change: issue #37 (MassTransit and MediatR removed)
+
+MassTransit and MediatR were removed for licensing reasons. Wolverine is now the in-process mediator and the only messaging framework. The phase sections above are kept as they were written; where they name MassTransit or MediatR, that is history. See [ADR-0004](adr/0004-wolverine-only-messaging-and-mediator.md).
+
+- [x] `BuildingBlocks.Infrastructure.MassTransit` deleted; `AddWolverineMessaging<TDbContext>` in `BuildingBlocks.Infrastructure.Wolverine` is the single wiring entry point
+- [x] Commands and queries dispatched through `IMessageBus` (`InvokeCommandAsync` / `InvokeQueryAsync`); handlers are plain classes
+- [x] MediatR pipeline behaviours replaced by Wolverine middleware (`TransactionMiddleware`, `LoggingMiddleware`, `PerformanceMiddleware`, `ValidationMiddleware`)
+- [x] Domain-event handlers dispatched in-process by `IDomainEventDispatcher` inside the unit of work
+- [x] Integration-event consumers are plain Wolverine handlers in `<Context>.Infrastructure/Consumers/`; today the only one is `PatientCreatedIntegrationEventHandler` in `Billing.Infrastructure` (Scheduling has no consumers)
+- [x] `MessagingFramework` setting and AppHost `messaging-framework` parameter removed; `messaging-broker` (RabbitMQ or Azure Service Bus) kept
+- [x] Migration `RemoveMassTransitOutboxTables` drops the MassTransit inbox/outbox tables in Scheduling and Billing
+- [x] Current model: [Wolverine as the Mediator](phase-3-cqrs/06-wolverine-mediator.md)

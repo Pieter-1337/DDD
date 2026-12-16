@@ -27,7 +27,7 @@ Each bounded context is four projects under `Core/<Context>/`:
 | `<Context>.Infrastructure` | DbContext, `IEntityTypeConfiguration<T>`, consumers, migrations | Application, `BuildingBlocks.Infrastructure.*` |
 | `<Context>.Tests` (or `.Domain.Tests`) | Domain/handler/validator/event-handler tests | the three above + `BuildingBlocks.Tests` |
 
-Persistence is generic: there are **no `DbSet<T>` properties**. The DbContext calls `modelBuilder.ApplyConfigurationsFromAssembly(...)`, and everything is reached through `IUnitOfWork.RepositoryFor<T>()` → `context.Set<T>()`. So adding an aggregate is: write the entity, write its configuration, write its DTO, generate a migration. No DbContext edit, no DI edit (handlers/validators are assembly-scanned by `AddBoundedContext`).
+Persistence is generic: there are **no `DbSet<T>` properties**. The DbContext calls `modelBuilder.ApplyConfigurationsFromAssembly(...)`, and everything is reached through `IUnitOfWork.RepositoryFor<T>()` → `context.Set<T>()`. So adding an aggregate is: write the entity, write its configuration, write its DTO, generate a migration. No DbContext edit, no DI edit (validators and domain-event handlers are scanned by `AddBoundedContext`; command, query and consumer handlers are found by Wolverine).
 
 ## Conventions
 - Entity inherits `Entity` (`BuildingBlocks.Domain`) which supplies `Guid Id`, `AddDomainEvent`, `DomainEvents`, `ClearDomainEvents`.
@@ -123,7 +123,7 @@ public record <Aggregate>CreatedEvent(Guid <Aggregate>Id, string Name) : IDomain
 }
 ```
 
-> Domain events are dispatched by `EfCoreUnitOfWork.SaveChangesAsync()` via MediatR **before** `SaveChanges` — there is no SaveChanges interceptor. An `INotificationHandler<<Aggregate>CreatedEvent>` in `<Context>.Application/.../EventHandlers/` can react (e.g. queue an integration event via `uow.QueueIntegrationEvent(...)`). Add those handlers with `ddd-backend-slice`.
+> Domain events are dispatched by `EfCoreUnitOfWork.SaveChangesAsync()` through `IDomainEventDispatcher`, **before** `SaveChanges`. There is no SaveChanges interceptor and no message bus involved. An `internal` `IDomainEventHandler<<Aggregate>CreatedEvent>` in `<Context>.Application/.../EventHandlers/` can react (e.g. queue an integration event via `_unitOfWork.QueueIntegrationEvent(...)`). Add those handlers with `ddd-domain-event`.
 
 ## Step 5 — DTO
 
@@ -223,9 +223,10 @@ No registration needed — `<Context>DbContext.OnModelCreating` already calls `A
 `WebApplications/<Context>.WebApi/Controllers/<Aggregate>sController.cs`:
 
 ```csharp
+using BuildingBlocks.Infrastructure.Wolverine;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using MediatR;
+using Wolverine;
 
 namespace <Context>.WebApi.Controllers;
 
@@ -234,8 +235,11 @@ namespace <Context>.WebApi.Controllers;
 [ApiController]
 public class <Aggregate>sController : ControllerBase
 {
-    private readonly IMediator _mediator;
-    public <Aggregate>sController(IMediator mediator) => _mediator = mediator;
+    private readonly IMessageBus _bus;
+    public <Aggregate>sController(IMessageBus bus)
+    {
+        _bus = bus;
+    }
 
     // Endpoints go here — add them with ddd-backend-slice.
 }
@@ -284,8 +288,8 @@ dotnet ef migrations add Add<Aggregate> --project Core\<Context>\<Context>.Infra
 Only when the concept is a genuinely separate context (its own database, its own WebApi host). This is a much bigger job; copy `Core/Billing` (the simpler context) as the template and adapt. Beyond Steps 2–11 you also need:
 
 1. **Four `.csproj` projects** under `Core/<Context>/` mirroring Billing's references; add them to `DDD.sln`.
-2. **`<Context>DbContext`** in `<Context>.Infrastructure/Persistence/` with `ApplyConfigurationsFromAssembly(typeof(<Context>DbContext).Assembly)` plus the MassTransit outbox tables (`AddInboxStateEntity`/`AddOutboxMessageEntity`/`AddOutboxStateEntity`, prefixed `<Context>_`). Copy `BillingDbContext.cs`.
+2. **`<Context>DbContext`** in `<Context>.Infrastructure/Persistence/` with `ApplyConfigurationsFromAssembly(typeof(<Context>DbContext).Assembly)`. No outbox tables are written by hand: the DbContext calls `modelBuilder.MapWolverineEnvelopeStorage("wolverine_<context>")` in `OnModelCreating`, and Wolverine's tables live in that schema. Required for any context that publishes or consumes integration events (see `ddd-integration-event`). Copy `SchedulingDbContext.cs`.
 3. **DI extensions**: `Add<Context>Application()` (calls `services.AddBoundedContext(typeof(...).Assembly)`) and `Add<Context>Infrastructure(connectionString)` (`AddDbContext<<Context>DbContext>(UseSqlServer)` + `AddScoped<IUnitOfWork, EfCoreUnitOfWork<<Context>DbContext>>()`).
-4. **`WebApplications/<Context>.WebApi`** host: copy `Scheduling.WebApi/Program.cs` — `AddServiceDefaults`, controllers + `ExceptionToJsonFilter`, `SmartEnumJsonConverterFactory`, OpenAPI/Scalar, health checks, `Add<Context>Infrastructure` + `Add<Context>Application` + `AddDefaultPipelineBehaviors`, `AddMassTransitEventBus<<Context>DbContext>`, `AddOidcCookieAuth`, CORS `"Spa"`.
+4. **`WebApplications/<Context>.WebApi`** host: copy `Scheduling.WebApi/Program.cs` — `AddServiceDefaults`, controllers + `ExceptionToJsonFilter`, `SmartEnumJsonConverterFactory`, OpenAPI/Scalar, health checks, `Add<Context>Infrastructure` + `Add<Context>Application`, the dev-only `DatabaseMigrator` hosted service, `builder.AddWolverineMessaging<<Context>DbContext>(connectionString, "wolverine_<context>", [<Context>.Application and <Context>.Infrastructure assemblies])` (this one call also sets up the mediator, the pipeline, the broker and the outbox), `AddOidcCookieAuth`, CORS `"Spa"`.
 5. **Aspire**: register the new WebApi in `Aspire.AppHost/AppHost.cs`.
 6. **Connection string** via user secrets (shared `UserSecretsId`), and an **initial migration** (`ddd-ef-migration`).

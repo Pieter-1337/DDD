@@ -116,7 +116,7 @@ DTOs map straight to/from entities with `CreateMap<School, SchoolDto>().ReverseM
 | **Entity generation** | `efg8` tool from tables | Hand-crafted domain models |
 | **Cross-cutting** | Soft deletes, audit fields on all entities | Per-aggregate decisions |
 | **IoC container** | LightInject with CompositionRoot pattern | Built-in .NET DI |
-| **Communication between concerns** | Direct project references, shared Domain | Integration events (MassTransit/RabbitMQ) |
+| **Communication between concerns** | Direct project references, shared Domain | Integration events (Wolverine over RabbitMQ or Azure Service Bus) |
 | **Deployment** | Single deployable | Multiple services (microservices) |
 | **Orchestration** | N/A (single process) | .NET Aspire |
 | **Testing approach** | In-memory database | SQLite in-memory + mocked UoW |
@@ -172,9 +172,9 @@ Common/
 ```
 BuildingBlocks/
 ├── BuildingBlocks.Domain/              # Base entities, value objects, domain event interfaces
-├── BuildingBlocks.Application/         # CQRS behaviors, pipeline, interfaces
+├── BuildingBlocks.Application/         # CQRS base records, interfaces
 ├── BuildingBlocks.Infrastructure.EfCore/  # Unit of Work, repository base
-├── BuildingBlocks.Infrastructure.MassTransit/  # Event bus, integration event consumers
+├── BuildingBlocks.Infrastructure.Wolverine/  # Mediator, pipeline middleware, integration event wiring
 ├── BuildingBlocks.WebApplications/     # API filters, JSON config, OpenAPI
 ├── BuildingBlocks.Enumerations/        # Smart enum base
 └── BuildingBlocks.Tests/               # Shared test base classes
@@ -253,11 +253,11 @@ POST /api/schools (Controller)
 ```
 POST /api/patients (Controller)
   |
-  ├─> CreatePatientCommand dispatched (MediatR)
+  ├─> CreatePatientCommand dispatched (IMessageBus.InvokeCommandAsync, Wolverine)
   |
-  ├─> ValidationBehavior validates command (FluentValidation)
+  ├─> TransactionMiddleware wraps in transaction
   |
-  ├─> TransactionBehavior wraps in transaction
+  ├─> ValidationMiddleware validates command (FluentValidation)
   |
   ├─> CreatePatientCommandHandler.Handle()
   |     |
@@ -273,17 +273,17 @@ POST /api/patients (Controller)
   |
   ├─> SaveChangesAsync()
   |
-  ├─> DispatchDomainEventsAsync() (MediatR, in-process)
+  ├─> DispatchDomainEventsAsync() (IDomainEventDispatcher, in-process)
   |     |
   |     └─> Domain event handlers execute
   |           |
   |           └─> Queue integration events
   |
-  ├─> PublishQueuedIntegrationEventsAsync() (MassTransit, cross-service)
+  ├─> Transaction commits
+  |
+  ├─> FlushAfterCommitAsync() (Wolverine outbox, cross-service)
   |     |
   |     └─> PatientRegisteredIntegrationEvent published to RabbitMQ
-  |
-  ├─> Transaction commits
   |
   └─> Response returned
 ```
@@ -301,10 +301,10 @@ POST /api/patients (Controller)
 
 Despite the architectural differences, both approaches share several patterns:
 
-- **CQRS via MediatR**: Commands and queries are separated
+- **CQRS via a mediator**: Commands and queries are separated (MediatR in the ref-arch, Wolverine in this project)
 - **Unit of Work + Repository**: Abstraction over data access
 - **FluentValidation**: Command/query validation in pipeline
-- **Pipeline Behaviors**: Transaction, validation, logging
+- **Pipeline Behaviors / Middleware**: Transaction, validation, logging
 - **Structured Project Organization**: Clear separation of concerns
 - **Dependency Injection**: Both use DI containers (LightInject vs built-in)
 - **EF Core**: Both use Entity Framework Core for persistence

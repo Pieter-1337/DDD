@@ -1,10 +1,9 @@
 using BuildingBlocks.Application.Interfaces;
-using MediatR;
 using Scheduling.Domain.Patients;
 
 namespace Scheduling.Application.Patients.Commands;
 
-internal class DeletePatientCommandHandler : IRequestHandler<DeletePatientCommand, DeletePatientCommandResponse>
+public class DeletePatientCommandHandler
 {
     private readonly IUnitOfWork _uow;
 

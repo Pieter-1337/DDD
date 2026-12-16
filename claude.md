@@ -52,7 +52,7 @@ This is a comprehensive learning project to master Domain-Driven Design (DDD) an
 - Separate read and write database models
 - Command validation
 - Query optimization
-- MediatR for CQRS implementation
+- CQRS dispatch through a mediator: MediatR in the original tutorial, replaced by Wolverine (ADR-0004; see `docs/phase-3-cqrs/06-wolverine-mediator.md` for the current model)
 
 ### Phase 4: Testing
 **Goal**: Establish test infrastructure for confidence and regression prevention
@@ -60,9 +60,9 @@ This is a comprehensive learning project to master Domain-Driven Design (DDD) an
 **Concepts to implement**:
 - Two-tier test base hierarchy (ValidatorTestBase, TestBase<TContext>)
 - Validator unit tests with mocked IUnitOfWork
-- Handler integration tests with SQLite in-memory
+- Handler integration tests with SQLite in-memory, through a real Wolverine host in mediator-only mode (`TestBase<TContext>`, ADR-0004)
 - Domain entity unit tests
-- Per-test fresh SQLite in-memory database isolation (no outer test transaction; each top-level command opens its own transaction)
+- Per-test fresh SQLite in-memory database isolation (no outer test transaction; each dispatched command runs in its own scope and opens its own transaction)
 - MSTest, Shouldly, Moq, NBuilder
 
 ### Phase 5: Event-Driven Architecture
@@ -71,14 +71,14 @@ This is a comprehensive learning project to master Domain-Driven Design (DDD) an
 **Concepts to implement**:
 - Domain events vs Integration events
 - RabbitMQ for message bus
-- MassTransit for .NET integration
+- Wolverine for messaging (MassTransit in the original tutorial, replaced by Wolverine: ADR-0004)
 - Event publishing and subscribing
 - Saga patterns for distributed transactions
 - Event versioning and schema evolution
 - Idempotent message handlers
 - Dead letter queues and error handling
 
-**Message Broker**: RabbitMQ (running in Docker)
+**Message Broker**: RabbitMQ (Docker or Aspire). Azure Service Bus is the alternative, selected per WebApi by `MessageBroker`
 
 > **Note**: Docker container orchestration has been migrated to .NET Aspire in Phase 6. The `docker-compose.yml` is kept as a CI/CD fallback.
 
@@ -136,10 +136,10 @@ This is a comprehensive learning project to master Domain-Driven Design (DDD) an
 ```
 BuildingBlocks/
 ├── BuildingBlocks.Domain/              # Base entities, value objects, domain event interfaces
-├── BuildingBlocks.Application/         # CQRS behaviors, pipeline, interfaces
+├── BuildingBlocks.Application/         # CQRS base records (Command, Query, OrchestrationCommand), IDomainEventHandler/IDomainEventDispatcher, interfaces
 ├── BuildingBlocks.Infrastructure.EfCore/  # Unit of Work, repository base
-├── BuildingBlocks.Infrastructure.MassTransit/  # Event bus, integration event consumers
-├── BuildingBlocks.Infrastructure.Wolverine/  # Wolverine event bus, MIT-licensed alternative
+├── BuildingBlocks.Infrastructure.Wolverine/  # Mediator and messaging wiring: pipeline middleware, broker selection, outbox, InvokeCommandAsync/InvokeQueryAsync
+├── BuildingBlocks.Infrastructure.Auth/  # OIDC cookie auth wiring
 ├── BuildingBlocks.WebApplications/     # API filters, JSON config, OpenAPI
 ├── BuildingBlocks.Enumerations/        # Smart enum base
 └── BuildingBlocks.Tests/               # Shared test base classes
@@ -158,7 +158,8 @@ Shared/
 └── IntegrationEvents/                 # Cross-bounded-context integration events
 WebApplications/
 ├── Scheduling.WebApi/                 # Scheduling API host
-└── Billing.WebApi/                    # Billing API host
+├── Billing.WebApi/                    # Billing API host
+└── Identity.WebApi/                   # Duende IdentityServer host
 Frontend/
 ├── Blazor/
 │   └── Scheduling.BlazorApp/         # Blazor Server frontend
@@ -179,7 +180,9 @@ Aspire.ServiceDefaults/                # Shared OpenTelemetry, health checks, re
 ### Naming Conventions
 - Commands: `CreateAppointmentCommand`, `CancelAppointmentCommand`
 - Events: `AppointmentCreatedEvent`, `AppointmentCancelledEvent`
-- Handlers: `CreateAppointmentCommandHandler`, `AppointmentCreatedEventHandler`
+- Command and query handlers: `CreateAppointmentCommandHandler`, `GetAppointmentByIdQueryHandler`. Public class with a `Handle` method, no interface (Wolverine convention, ADR-0004)
+- Domain-event handlers: `AppointmentCreatedEventHandler : IDomainEventHandler<AppointmentCreatedEvent>`, `internal`, in `Application/.../EventHandlers`
+- Integration-event consumers: `<Event>Handler` in `<Context>.Infrastructure/Consumers`, e.g. `PatientCreatedIntegrationEventHandler`; public class with `Handle(message, IMessageBus, ...)`
 - Queries: `GetAppointmentByIdQuery`, `GetPatientAppointmentsQuery`
 
 ## Technology Decisions
@@ -189,15 +192,22 @@ Aspire.ServiceDefaults/                # Shared OpenTelemetry, health checks, re
 - **C# 12** - Latest language features
 - **EF Core 9** - ORM for SQL Server
 - **SQL Server** - Primary database
-- **RabbitMQ** - Message broker
-- **MassTransit** - .NET service bus abstraction (default messaging framework)
-- **Wolverine** - MIT-licensed messaging alternative (switchable via `MessagingFramework` config)
+- **RabbitMQ** - Message broker (default). Azure Service Bus is the alternative, selected per WebApi by `MessageBroker`
+- **Wolverine** - Messaging and in-process mediator (ADR-0004). The only messaging framework; MassTransit and MediatR were removed
+  - Commands and queries: `IMessageBus.InvokeCommandAsync` / `InvokeQueryAsync`. Integration events: transactional outbox in SQL Server, schema `wolverine_<context>`
   - Outbox tables are auto-created only in Development. Outside it, set `Wolverine:AutoBuildMessageStorageOnStartup` (e.g. `CreateOrUpdate`, needs DDL rights) or provision at deploy time. Billing/Scheduling WebApi support `dotnet run --project WebApplications/<Ctx>.WebApi -- resources setup` (needs the target's connection string/environment). See `docs/phase-5-event-driven/08b-transactional-outbox-wolverine.md#message-storage-outside-development`.
-- **MediatR** - CQRS implementation
 - **FluentValidation** - Command/query validation
 - **Polly** - Resilience and transient fault handling
 - **Ardalis.SmartEnum** - Smart enumerations
 - **.NET Aspire** - Orchestration and service defaults
+
+### Messaging Model (ADR-0004)
+- Commands and queries: `IMessageBus.InvokeCommandAsync` / `InvokeQueryAsync`, in-process through the Wolverine pipeline. Controllers inject `IMessageBus`.
+- Pipeline, outermost first: `TransactionMiddleware` (commands only, skipped when `SkipTransaction`) → `LoggingMiddleware` → `PerformanceMiddleware` (warns above 500 ms) → `ValidationMiddleware` (every `IValidator<T>`; throws `ValidationException`) → handler. Configured once by `UseBuildingBlocksPipeline`.
+- Each dispatched message runs in its own DI scope with its own `IUnitOfWork`. A transactional command dispatched from inside another transactional command is rejected (`InvalidOperationException`) and rolls back the outer one. Compose commands with `OrchestrationCommand`.
+- Domain events are not bus messages: `IDomainEventHandler<T>` runs in-process, in the unit of work that raised it, before the save.
+- Integration events: `IUnitOfWork.QueueIntegrationEvent` → Wolverine outbox (same transaction) → broker → Wolverine consumer. Only `IIntegrationEvent` types are routed to the broker.
+- Retries apply to integration-event consumers only (1 s, 5 s, 15 s, 30 s). `ValidationException` and `ArgumentException` go to the error queue. Commands and queries are never retried.
 
 ### Testing
 - **MSTest** - Test framework
@@ -231,7 +241,7 @@ RabbitMQ is managed by .NET Aspire for local development. The `docker-compose.ym
 - ✅ Phase 2: Persistence with EF Core
 - ✅ Phase 3: CQRS Pattern
 - ✅ Phase 4: Testing
-- ✅ Phase 5: Event-Driven Architecture (MassTransit, RabbitMQ, Integration Events)
+- ✅ Phase 5: Event-Driven Architecture (RabbitMQ, Integration Events; MassTransit at the time, replaced by Wolverine in ADR-0004)
 - ✅ Phase 6: Integration (Aspire orchestration, Billing BC, Observability)
 - ✅ Phase 7: Frontend — Angular track (patient list/detail, routing, guards, interceptors, navbar)
 - ✅ Phase 8: Authentication & Authorization (Duende IdentityServer, OIDC+cookies, role-based `UserValidator<T>`, Angular role-gated UI)

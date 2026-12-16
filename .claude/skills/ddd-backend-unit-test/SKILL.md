@@ -17,7 +17,7 @@ Isolated tests of a single class. Three shapes:
 2. **Domain entity** — no base class; exercise `Create` + named mutators + raised events.
 3. **Domain-event handler** — no base class; manual Moq mocks + `Verify`.
 
-For handler-through-MediatR tests against a real (SQLite) DB, use `ddd-backend-integration-test` instead.
+For handler tests through the Wolverine pipeline against a real (SQLite) DB, use `ddd-backend-integration-test` instead.
 
 ## Conventions
 - Test project: `Core/<Context>/<Context>.Tests` (Scheduling's is `Scheduling.Domain.Tests`, assembly `Scheduling.Tests`).
@@ -59,7 +59,7 @@ public abstract class <Context>ValidatorTestBase : ValidatorTestBase
 
     protected override void RegisterServices(IServiceCollection services)
     {
-        services.Add<Context>Application(); // registers MediatR + validators (incl. internal)
+        services.Add<Context>Application(); // registers validators (incl. internal) and domain-event handlers
 
         <Aggregate>RepositoryMock = new Mock<IRepository<<Aggregate>>>();
         UnitOfWorkMock.Setup(u => u.RepositoryFor<<Aggregate>>())
@@ -203,7 +203,7 @@ public class <Aggregate>CreatedEventHandlerTests
 }
 ```
 
-(Match the real handler's constructor — `PatientCreatedEventHandler` takes `(ILogger<...>, IUnitOfWork)`.)
+(Match the real handler's constructor — `PatientCreatedEventHandler` takes `(ILogger<...>, IUnitOfWork)`. Domain-event handlers are `internal`; the Application csproj grants `<Context>.Tests` access via `InternalsVisibleTo`, so the test can construct them directly.)
 
 ## Step 6 — Run
 

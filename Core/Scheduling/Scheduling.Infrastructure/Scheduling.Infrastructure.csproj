@@ -9,14 +9,13 @@
 
     <ItemGroup>
         <PackageReference Include="Ardalis.SmartEnum.EFCore" />
-        <PackageReference Include="MassTransit.EntityFrameworkCore" />
     </ItemGroup>
 
     <ItemGroup>
         <ProjectReference Include="..\Scheduling.Domain\Scheduling.Domain.csproj" />
         <ProjectReference Include="..\Scheduling.Application\Scheduling.Application.csproj" />
         <ProjectReference Include="..\..\..\BuildingBlocks\BuildingBlocks.Infrastructure.EfCore\BuildingBlocks.Infrastructure.EfCore.csproj" />
-        <ProjectReference Include="..\..\..\BuildingBlocks\BuildingBlocks.Infrastructure.MassTransit\BuildingBlocks.Infrastructure.MassTransit.csproj" />
+        <ProjectReference Include="..\..\..\BuildingBlocks\BuildingBlocks.Infrastructure.Wolverine\BuildingBlocks.Infrastructure.Wolverine.csproj" />
         <ProjectReference Include="..\..\..\Shared\IntegrationEvents\IntegrationEvents.csproj" />
     </ItemGroup>
 

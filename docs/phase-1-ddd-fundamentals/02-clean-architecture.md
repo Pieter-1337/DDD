@@ -81,16 +81,12 @@ Location: `BuildingBlocks/BuildingBlocks.Domain/BuildingBlocks.Domain.csproj`
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
-  <ItemGroup>
-    <PackageReference Include="MediatR" />
-  </ItemGroup>
-
 </Project>
 ```
 
 This project contains pure domain building blocks: `Entity`, `IEntityBase`.
 
-**Note:** This is a minimal project with only the base `Entity` class and `IEntityBase` interface. No MediatR dependency needed since we use integration events only (published via MassTransit, not MediatR).
+**Note:** This is a minimal project with only the base `Entity` class and `IEntityBase` interface. It references no messaging or mediator package: integration events are queued by application-layer domain-event handlers and published through Wolverine ([Wolverine as the Mediator](../phase-3-cqrs/06-wolverine-mediator.md)).
 
 ### Step 3: Create BuildingBlocks.Infrastructure project
 
@@ -106,7 +102,6 @@ Location: `BuildingBlocks/BuildingBlocks.Infrastructure/BuildingBlocks.Infrastru
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="MediatR" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
   </ItemGroup>
@@ -221,7 +216,8 @@ Location: `Core/Scheduling/Scheduling.Application/Scheduling.Application.csproj`
     </PropertyGroup>
 
     <ItemGroup>
-        <PackageReference Include="MediatR" />
+        <PackageReference Include="FluentValidation" />
+        <PackageReference Include="FluentValidation.DependencyInjectionExtensions" />
         <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     </ItemGroup>
 
@@ -232,7 +228,7 @@ Location: `Core/Scheduling/Scheduling.Application/Scheduling.Application.csproj`
 </Project>
 ```
 
-**Why MediatR?** Application layer uses MediatR for commands, queries, and event handlers.
+**Why these packages?** The application layer holds commands, queries, handlers, FluentValidation validators and domain-event handlers. Wolverine dispatches them; it is wired in the WebApi host, not in this project ([Wolverine as the Mediator](../phase-3-cqrs/06-wolverine-mediator.md)).
 
 ### Step 6: Create Scheduling.Infrastructure.csproj
 
@@ -322,8 +318,9 @@ Create `Directory.Packages.props` at solution root to manage package versions ce
     <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="9.0.11" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="9.0.11" />
 
-    <!-- MediatR -->
-    <PackageVersion Include="MediatR" Version="12.4.1" />
+    <!-- Validation -->
+    <PackageVersion Include="FluentValidation" Version="11.11.0" />
+    <PackageVersion Include="FluentValidation.DependencyInjectionExtensions" Version="11.11.0" />
 
     <!-- ASP.NET Core -->
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="9.0.11" />
@@ -338,7 +335,7 @@ Create `Directory.Packages.props` at solution root to manage package versions ce
 </Project>
 ```
 
-This allows `<PackageReference Include="MediatR" />` without version in individual projects.
+This allows `<PackageReference Include="FluentValidation" />` without version in individual projects.
 
 ### Step 10: Create domain folder structure
 
@@ -357,12 +354,16 @@ Patients/
 
 ### Step 11: Configure Scheduling.WebApi Project
 
+`Program.cs` uses `AddWolverineMessaging` from the shared `BuildingBlocks.Infrastructure.Wolverine` project. That project is part of the repo's building blocks (it is not created in this tutorial): add it to the solution and reference it from `Scheduling.WebApi.csproj` (`<ProjectReference Include="..\..\BuildingBlocks\BuildingBlocks.Infrastructure.Wolverine\BuildingBlocks.Infrastructure.Wolverine.csproj" />`). It brings in the `WolverineFx` packages (`WolverineFx`, `.RuntimeCompilation`, `.EntityFrameworkCore`, `.SqlServer`, `.RabbitMQ`, `.AzureServiceBus`), pinned at the version in the repo's `Directory.Packages.props` (6.4.3 at the time of writing).
+
 Location: `WebApplications/Scheduling.WebApi/Program.cs`
 
 ```csharp
+using BuildingBlocks.Infrastructure.Wolverine;
 using BuildingBlocks.WebApplications.OpenApi;
 using Scheduling.Application;
 using Scheduling.Infrastructure;
+using Scheduling.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -379,8 +380,15 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
 // Add Infrastructure (DbContext, UnitOfWork)
 builder.Services.AddSchedulingInfrastructure(connectionString);
 
-// Add Application (MediatR handlers, validators)
+// Add Application (validators, domain-event handlers)
 builder.Services.AddSchedulingApplication();
+
+// Add Wolverine (in-process mediator and messaging)
+builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingDbContext.WolverineSchema,
+[
+    typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
+    typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly
+]);
 
 var app = builder.Build();
 
@@ -399,7 +407,8 @@ app.Run();
 
 **Key configuration:**
 - `AddSchedulingInfrastructure` - Registers DbContext and UnitOfWork
-- `AddSchedulingApplication` - Registers MediatR handlers
+- `AddSchedulingApplication` - Registers FluentValidation validators and domain-event handlers
+- `AddWolverineMessaging` - Registers Wolverine, discovers the handlers and applies the pipeline
 - `UseOpenApiWithScalar("Scheduling API")` - Configures OpenAPI document and Scalar UI
   - Each bounded context passes its own title (e.g., "Scheduling API", "Billing API")
   - Scalar UI available at `/scalar/v1` in development
@@ -419,11 +428,11 @@ Should build with 0 errors.
 
 After completing the steps, verify:
 
-- [ ] `BuildingBlocks.Domain.csproj` exists with MediatR package only
+- [ ] `BuildingBlocks.Domain.csproj` exists with no messaging or mediator package
 - [ ] `BuildingBlocks.Infrastructure.csproj` exists with EF Core packages
 - [ ] `BuildingBlocks.WebApplications.csproj` exists with Scalar.AspNetCore
 - [ ] `Scheduling.Domain.csproj` only references `BuildingBlocks.Domain`
-- [ ] `Scheduling.Application.csproj` references `Scheduling.Domain` and has MediatR
+- [ ] `Scheduling.Application.csproj` references `Scheduling.Domain` and has FluentValidation
 - [ ] `Scheduling.Infrastructure.csproj` references Domain, Application, and `BuildingBlocks.Infrastructure`
 - [ ] `Directory.Packages.props` exists at solution root
 - [ ] Solution builds successfully

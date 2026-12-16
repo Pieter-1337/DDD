@@ -1,6 +1,6 @@
 # RabbitMQ Docker Setup
 
-This document contains the shared Docker and RabbitMQ setup used by both the MassTransit ([02-rabbitmq-masstransit-setup.md](./02-rabbitmq-masstransit-setup.md)) and Wolverine ([03-rabbitmq-wolverine-setup.md](./03-rabbitmq-wolverine-setup.md)) messaging guides. The setup is framework-agnostic — identical regardless of which messaging framework you choose.
+This document contains the Docker and RabbitMQ setup used by the Wolverine messaging guide ([03-rabbitmq-wolverine-setup.md](./03-rabbitmq-wolverine-setup.md)). The setup does not depend on the messaging framework. The MassTransit guide ([02-rabbitmq-masstransit-setup.md](./02-rabbitmq-masstransit-setup.md)) is historical (MassTransit was removed, see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). Under the Aspire AppHost, RabbitMQ is provisioned by the AppHost instead (see [03-rabbitmq-with-aspire](../phase-6-integration/03-rabbitmq-with-aspire.md)).
 
 ---
 

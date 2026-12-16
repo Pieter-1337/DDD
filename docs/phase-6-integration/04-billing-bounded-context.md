@@ -1,5 +1,7 @@
 # Billing Bounded Context - Cross-BC Communication
 
+> **Historical material.** This page was written when the repo used MediatR and MassTransit. Both were removed in issue #37 for licensing reasons; Wolverine is now the mediator and the only messaging framework. The concepts here still apply, but the code does not match the repo any more. See [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md) and [Wolverine as the Mediator](../phase-3-cqrs/06-wolverine-mediator.md).
+
 ## Overview
 
 This document covers adding a second bounded context (Billing) to demonstrate cross-bounded-context communication via integration events. The Billing context reacts to events from the Scheduling context, creating a `BillingProfile` when a new patient is created.
@@ -743,6 +745,8 @@ var messagingFramework = builder.Configuration.GetValue<string>("MessagingFramew
 
 if (messagingFramework == "Wolverine")
 {
+    // Historical: AddWolverineEventBus and the MessagingFramework switch no longer exist.
+    // The current call is AddWolverineMessaging<BillingDbContext>(connectionString, BillingDbContext.WolverineSchema, [assemblies]), see Billing.WebApi/Program.cs.
     builder.AddWolverineEventBus<BillingDbContext>(connectionString, "wolverine_billing", opts =>
     {
         // Handler discovery is filtered by IIntegrationEvent in WolverineExtensions

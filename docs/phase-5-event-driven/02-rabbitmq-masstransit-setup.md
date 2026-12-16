@@ -1,5 +1,7 @@
 # RabbitMQ & MassTransit Setup
 
+> **Historical material.** This page was written when the repo could run MassTransit next to Wolverine. MassTransit was removed in issue #37: version 9 is commercially licensed and version 8 reportedly only receives security patches and critical fixes until the end of 2026 (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). Wolverine is now the only messaging framework. The concepts here still apply, but the code and configuration do not match the repo any more. For the current setup see [RabbitMQ with Wolverine](03-rabbitmq-wolverine-setup.md), [Transactional Outbox with Wolverine](08b-transactional-outbox-wolverine.md) and [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md).
+
 This document provides a complete guide for setting up MassTransit as a messaging framework for event-driven communication between bounded contexts. MassTransit is a mature .NET service bus abstraction that provides enterprise messaging patterns out of the box.
 
 ---

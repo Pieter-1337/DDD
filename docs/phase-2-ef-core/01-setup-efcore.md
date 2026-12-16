@@ -180,13 +180,11 @@ Core/Scheduling/
     |   |   +-- PatientConfiguration.cs
     |   +-- Migrations/
     |       +-- (generated migration files)
-    +-- Consumers/                         <- MassTransit consumers
-    |   +-- PatientCreatedIntegrationEventHandler.cs
     +-- ServiceCollectionExtensions.cs
     +-- Scheduling.Infrastructure.csproj
 ```
 
-**Note:** Integration events are defined in `Shared/IntegrationEvents/` and published via MassTransit/RabbitMQ.
+**Note:** Integration events are defined in `Shared/IntegrationEvents/` and published through Wolverine's outbox to the broker (RabbitMQ or Azure Service Bus).
 
 ### Step 6: Verify it compiles
 

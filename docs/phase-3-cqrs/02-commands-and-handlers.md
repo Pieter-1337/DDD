@@ -1,5 +1,7 @@
 # Commands and Command Handlers
 
+> **Historical material.** This page was written when the repo used MediatR. MediatR was removed in issue #37 because version 13+ is commercially licensed and 12.x is frozen; Wolverine is now the in-process mediator. The concepts here still apply, but the code does not match the repo any more. For the current model see [Wolverine as the Mediator](06-wolverine-mediator.md) and [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md).
+
 ## What Are Commands?
 
 Commands represent an **intent to change** the system state. They're named imperatively (verb + noun).

@@ -1,5 +1,8 @@
+using BuildingBlocks.Enumerations;
 using BuildingBlocks.Tests;
 using FizzWare.NBuilder;
+using FluentValidation;
+using IntegrationEvents.Scheduling;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Scheduling.Application.Patients.Commands;
 using Scheduling.Domain.Patients;
@@ -28,7 +31,7 @@ public class CreatePatientCommandHandlerTests : SchedulingDbTestBase
 
         // Act
         StartStopwatch();
-        var response = await GetMediator().Send(command);
+        var response = await InvokeAsync(command);
         StopStopwatch();
 
         // Assert
@@ -49,6 +52,27 @@ public class CreatePatientCommandHandlerTests : SchedulingDbTestBase
     }
 
     [TestMethod]
+    public async Task Handle_Should_QueuePatientCreatedIntegrationEvent_ForPublishing()
+    {
+        // Arrange
+        var request = Builder<CreatePatientRequest>.CreateNew()
+            .With(p => p.FirstName = "John")
+            .With(p => p.LastName = "Doe")
+            .With(p => p.Email = "john.doe@example.com")
+            .With(p => p.DateOfBirth = new DateTime(1990, 1, 15))
+            .With(p => p.Status = PatientStatus.Active.Name)
+            .Build();
+
+        // Act - command -> PatientCreatedEvent (domain) -> PatientCreatedEventHandler -> outbox
+        var response = await InvokeAsync(new CreatePatientCommand(request));
+
+        // Assert
+        var integrationEvent = PublishedIntegrationEvents.ShouldHaveSingleItem().ShouldBeOfType<PatientCreatedIntegrationEvent>();
+        integrationEvent.PatientId.ShouldBe(response.PatientId);
+        integrationEvent.Email.ShouldBe("john.doe@example.com");
+    }
+
+    [TestMethod]
     public async Task Handle_Should_CreatePatient_WithoutPhoneNumber()
     {
         // Arrange
@@ -64,7 +88,7 @@ public class CreatePatientCommandHandlerTests : SchedulingDbTestBase
         var command = new CreatePatientCommand(request);
 
         // Act
-        var response = await GetMediator().Send(command);
+        var response = await InvokeAsync(command);
 
         // Assert
         response.ShouldNotBeNull();
@@ -91,12 +115,57 @@ public class CreatePatientCommandHandlerTests : SchedulingDbTestBase
         var command = new CreatePatientCommand(request);
 
         // Act
-        var response = await GetMediator().Send(command);
+        var response = await InvokeAsync(command);
 
         // Assert
         response.PatientId.ShouldNotBe(Guid.Empty);
 
         var reloadedPatient = await Uow.RepositoryFor<Patient>().GetByIdAsync(response.PatientId);
         reloadedPatient!.Email.ShouldBe("test.user@example.com");
+    }
+
+    [TestMethod]
+    public async Task Handle_Should_BeForbidden_AndPersistNothing_WhenUserHasNoAllowedRole()
+    {
+        // Arrange - authenticated, but not a Nurse, Doctor or Admin
+        SetupUserRoles("Receptionist");
+
+        var request = Builder<CreatePatientRequest>.CreateNew()
+            .With(p => p.FirstName = "John")
+            .With(p => p.LastName = "Doe")
+            .With(p => p.Email = "john.doe@example.com")
+            .With(p => p.DateOfBirth = new DateTime(1990, 1, 15))
+            .With(p => p.Status = PatientStatus.Active.Name)
+            .Build();
+
+        // Act
+        var exception = await Should.ThrowAsync<ValidationException>(
+            async () => await InvokeAsync(new CreatePatientCommand(request)));
+
+        // Assert
+        exception.Errors.ShouldContain(e => e.ErrorCode == ErrorCode.Forbidden.Value);
+        (await Uow.RepositoryFor<Patient>().GetAllAsListAsync()).ShouldBeEmpty();
+        PublishedIntegrationEvents.ShouldBeEmpty();
+    }
+
+    [TestMethod]
+    public async Task Handle_Should_RejectInvalidRequest_AndPersistNothing()
+    {
+        // Arrange
+        var request = Builder<CreatePatientRequest>.CreateNew()
+            .With(p => p.FirstName = "")
+            .With(p => p.LastName = "Doe")
+            .With(p => p.Email = "john.doe@example.com")
+            .With(p => p.DateOfBirth = new DateTime(1990, 1, 15))
+            .With(p => p.Status = PatientStatus.Active.Name)
+            .Build();
+
+        // Act
+        var exception = await Should.ThrowAsync<ValidationException>(
+            async () => await InvokeAsync(new CreatePatientCommand(request)));
+
+        // Assert
+        exception.Errors.ShouldContain(e => e.ErrorCode == ErrorCode.FirstNameRequired.Value);
+        (await Uow.RepositoryFor<Patient>().GetAllAsListAsync()).ShouldBeEmpty();
     }
 }

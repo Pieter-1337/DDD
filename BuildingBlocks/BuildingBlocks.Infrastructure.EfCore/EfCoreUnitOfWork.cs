@@ -1,8 +1,8 @@
+using BuildingBlocks.Application.DomainEvents;
 using BuildingBlocks.Application.Interfaces;
 using BuildingBlocks.Application.Messaging;
 using BuildingBlocks.Domain;
 using BuildingBlocks.Domain.Events;
-using MediatR;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using Microsoft.EntityFrameworkCore;
@@ -16,7 +16,7 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
 {
     private readonly TContext _context;
     private readonly IEventBus? _eventBus;
-    private readonly IMediator? _mediator;
+    private readonly IDomainEventDispatcher? _domainEventDispatcher;
     private readonly ICommitStrategy? _commitStrategy;
     private readonly ILogger<EfCoreUnitOfWork<TContext>> _logger;
     private readonly List<IIntegrationEvent> _queuedIntegrationEvents = [];
@@ -30,13 +30,13 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
         TContext context,
         IEventBus? eventBus = null,
         ICommitStrategy? commitStrategy = null,
-        IMediator? mediator = null,
+        IDomainEventDispatcher? domainEventDispatcher = null,
         ILogger<EfCoreUnitOfWork<TContext>>? logger = null)
     {
         _context = context;
         _eventBus = eventBus;
         _commitStrategy = commitStrategy;
-        _mediator = mediator;
+        _domainEventDispatcher = domainEventDispatcher;
         _logger = logger ?? NullLogger<EfCoreUnitOfWork<TContext>>.Instance;
     }
 
@@ -51,10 +51,9 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
         await DispatchDomainEventsAsync(cancellationToken);
 
         // Publish integration events to the outbox BEFORE saving.
-        // IEventBus.PublishAsync queues messages for the outbox (MassTransit writes to
-        // OutboxMessage table, Wolverine tracks durable envelopes in the DbContext). The actual
-        // commit happens in CloseTransactionAsync at depth 0; delivery is the background outbox
-        // service (MassTransit) or the commit strategy's flush after the commit (Wolverine).
+        // IEventBus.PublishAsync queues messages for the outbox (Wolverine tracks durable envelopes
+        // in the DbContext). The actual commit happens in CloseTransactionAsync at depth 0; delivery
+        // is the commit strategy's flush after the commit.
         // The marker outlives a failed EF save: the envelopes stay tracked while their events are
         // already dequeued, so a successful retry must still flush them.
         if (await PublishIntegrationEventsToOutboxAsync(cancellationToken))
@@ -81,7 +80,7 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
 
     private async Task DispatchDomainEventsAsync(CancellationToken cancellationToken)
     {
-        if (_mediator is null)
+        if (_domainEventDispatcher is null)
         {
             return;
         }
@@ -105,9 +104,9 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
             {
                 foreach (var domainEvent in entity.DomainEvents.ToList())
                 {
-                    await _mediator.Publish(domainEvent, cancellationToken);
+                    await _domainEventDispatcher.DispatchAsync(domainEvent, cancellationToken);
 
-                    // Removed only after a successful publish, so a throwing handler leaves the
+                    // Removed only after a successful dispatch, so a throwing handler leaves the
                     // event (and everything after it) on the entity for a retry in the same scope.
                     entity.RemoveDomainEvent(domainEvent);
                 }
@@ -141,7 +140,7 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
                 eventType,
                 integrationEvent.EventId);
 
-            // With Bus Outbox, this writes to the OutboxMessage table (not RabbitMQ directly)
+            // Writes to the outbox, not to the broker directly
             // Use reflection to call the generic PublishAsync method with the correct type
             var publishMethod = typeof(IEventBus)
                 .GetMethod(nameof(IEventBus.PublishAsync))!

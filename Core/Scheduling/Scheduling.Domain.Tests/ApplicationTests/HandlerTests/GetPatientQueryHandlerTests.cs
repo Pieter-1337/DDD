@@ -1,4 +1,6 @@
+using BuildingBlocks.Enumerations;
 using FizzWare.NBuilder;
+using FluentValidation;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Scheduling.Application.Patients.Commands;
 using Scheduling.Application.Patients.Queries;
@@ -23,14 +25,14 @@ public class GetPatientQueryHandlerTests : SchedulingDbTestBase
             .With(p => p.Status = PatientStatus.Active.Name)
             .Build();
 
-        var createResponse = await GetMediator().Send(new CreatePatientCommand(createRequest));
+        var createResponse = await InvokeAsync(new CreatePatientCommand(createRequest));
         var patientId = createResponse.PatientId;
 
         var query = new GetPatientQuery { Id = patientId };
 
         // Act
         StartStopwatch();
-        var result = await GetMediator().Send(query);
+        var result = await InvokeAsync(query);
         StopStopwatch();
 
         // Assert
@@ -44,17 +46,17 @@ public class GetPatientQueryHandlerTests : SchedulingDbTestBase
     }
 
     [TestMethod]
-    public async Task Handle_Should_ReturnNull_WhenPatientDoesNotExist()
+    public async Task Handle_Should_BeRejectedByValidation_WhenPatientDoesNotExist()
     {
         // Arrange
         var nonExistentId = Guid.NewGuid();
         var query = new GetPatientQuery { Id = nonExistentId };
 
-        // Act
-        var result = await GetMediator().Send(query);
+        // Act - the validator runs in the pipeline, before the handler
+        var exception = await Should.ThrowAsync<ValidationException>(async () => await InvokeAsync(query));
 
         // Assert
-        result.ShouldBeNull();
+        exception.Errors.ShouldContain(e => e.ErrorCode == ErrorCode.NotFound.Value);
     }
 
     [TestMethod]
@@ -77,13 +79,13 @@ public class GetPatientQueryHandlerTests : SchedulingDbTestBase
             .With(p => p.Status = PatientStatus.Active.Name)
             .Build();
 
-        var response1 = await GetMediator().Send(new CreatePatientCommand(patient1Request));
-        var response2 = await GetMediator().Send(new CreatePatientCommand(patient2Request));
+        var response1 = await InvokeAsync(new CreatePatientCommand(patient1Request));
+        var response2 = await InvokeAsync(new CreatePatientCommand(patient2Request));
 
         var query = new GetPatientQuery { Id = response2.PatientId };
 
         // Act
-        var result = await GetMediator().Send(query);
+        var result = await InvokeAsync(query);
 
         // Assert
         result.ShouldNotBeNull();

@@ -1,5 +1,7 @@
 # Command Validation with FluentValidation
 
+> **Historical material.** This page was written when the repo used MediatR and its pipeline behaviours. MediatR was removed in issue #37 because version 13+ is commercially licensed and 12.x is frozen; Wolverine is now the in-process mediator. The concepts here still apply, but the code does not match the repo any more. For the current model see [Wolverine as the Mediator](06-wolverine-mediator.md) and [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md).
+
 ## Why Validate Commands?
 
 Commands carry user input. Before passing to handlers, we should validate:

@@ -1,7 +1,7 @@
-using BuildingBlocks.Application.Behaviors;
+using BuildingBlocks.Application.DomainEvents;
 using FluentValidation;
-using MediatR;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.Reflection;
 
 namespace BuildingBlocks.Application;
@@ -14,44 +14,39 @@ public static class BuildingBlocksServiceCollectionExtensions
     private static bool _fluentValidationDefaultsConfigured;
 
     /// <summary>
-    /// Registers a bounded context's MediatR handlers and FluentValidation validators.
+    /// Registers a bounded context's FluentValidation validators and domain-event handlers.
     /// Add additional shared config for context services here.
     /// Also configures shared BuildingBlocks defaults (once).
-    /// Does NOT register pipeline behaviors - call AddDefaultPipelineBehaviors() separately.
+    /// Command/query handlers are NOT registered here: Wolverine discovers them by convention
+    /// from the assemblies handed to UseBuildingBlocksPipeline.
     /// </summary>
     /// <param name="services">The service collection.</param>
-    /// <param name="boundedContextAssembly">The assembly containing handlers and validators.</param>
+    /// <param name="boundedContextAssembly">The assembly containing validators and domain-event handlers.</param>
     public static IServiceCollection AddBoundedContext(this IServiceCollection services, Assembly boundedContextAssembly)
     {
         SetFluentValidationDefaults();
 
-        services.AddMediatR(cfg =>
-        {
-            cfg.RegisterServicesFromAssembly(boundedContextAssembly);
-        });
-
         services.AddValidatorsFromAssembly(boundedContextAssembly, includeInternalTypes: true);
 
+        services.TryAddScoped<IDomainEventDispatcher, DomainEventDispatcher>();
+        services.AddDomainEventHandlersFromAssembly(boundedContextAssembly);
+
         return services;
     }
 
-    /// <summary>
-    /// Registers the default pipeline behaviors from BuildingBlocks.
-    /// Call this after AddMediatR to add cross-cutting behaviors.
-    /// Order matters: behaviors execute in the order they are registered (first = outermost).
-    /// </summary>
-    public static IServiceCollection AddDefaultPipelineBehaviors(this IServiceCollection services)
+    private static void AddDomainEventHandlersFromAssembly(this IServiceCollection services, Assembly assembly)
     {
-        // Order: Transaction -> Logging -> Validation -> Performance -> UnhandledException -> Handler
-        // Transaction is first so validators run inside the transaction (if they need DB access)
-        services.AddTransient(typeof(IPipelineBehavior<,>), typeof(TransactionBehavior<,>));
-        services.AddTransient(typeof(IPipelineBehavior<,>), typeof(LoggingBehavior<,>));
-        services.AddTransient(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
-        services.AddTransient(typeof(IPipelineBehavior<,>), typeof(PerformanceBehavior<,>));
-        services.AddTransient(typeof(IPipelineBehavior<,>), typeof(UnhandledExceptionBehavior<,>));
-
-        return services;
+        foreach (var handlerType in assembly.GetTypes().Where(t => t is { IsClass: true, IsAbstract: false, IsGenericTypeDefinition: false }))
+        {
+            foreach (var handlerInterface in handlerType.GetInterfaces().Where(IsDomainEventHandler))
+            {
+                services.TryAddEnumerable(ServiceDescriptor.Scoped(handlerInterface, handlerType));
+            }
+        }
     }
+
+    private static bool IsDomainEventHandler(Type type) =>
+        type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IDomainEventHandler<>);
 
     private static void SetFluentValidationDefaults()
     {

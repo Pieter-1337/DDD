@@ -2,7 +2,7 @@
 
 ## Overview
 
-Integration events enable asynchronous communication between bounded contexts via RabbitMQ/MassTransit.
+Integration events enable asynchronous communication between bounded contexts via the broker (RabbitMQ or Azure Service Bus, chosen by `MessageBroker`) and Wolverine.
 
 This document covers:
 - Defining integration events
@@ -10,7 +10,7 @@ This document covers:
 - Consuming in bounded contexts
 - The publish-subscribe pattern
 
-**Key Pattern:** Command handlers are kept clean (just entity operations + save). Domain event handlers listen for domain events via MediatR and queue integration events for cross-BC communication.
+**Key Pattern:** Command handlers are kept clean (just entity operations + save). Domain event handlers listen for domain events via `IDomainEventDispatcher` and queue integration events for cross-BC communication.
 
 ---
 
@@ -23,12 +23,13 @@ This document covers:
 
 Domain Events (Internal)                Integration Events (External)
 +-----------------------------------+   +-----------------------------------+
-| - Raised by entities               |   | - Published to RabbitMQ           |
-| - Dispatched via MediatR           |   | - Cross bounded context           |
-| - INotificationHandler<T>          |   | - Queued by domain event handlers |
-| - Internal side effects            |-->| - Written to outbox in SaveChanges, sent after commit |
-|   (logging, audit, etc.)           |   | - Discarded on rollback           |
-| - Bridge to integration events     |   | - Durability, retry, DLQ          |
+| - Raised by entities              |   | - Published to the broker         |
+| - Dispatched in-process           |   | - Cross bounded context           |
+| - `IDomainEventHandler<T>`        |   | - Queued by domain event handlers |
+| - Internal side effects           |-->| - Written to outbox on save,      |
+|   (logging, audit, etc.)          |   |   sent after commit               |
+| - Bridge to integration events    |   | - Discarded on rollback           |
+|                                   |   | - Durability, retry, DLQ          |
 +-----------------------------------+   +-----------------------------------+
 
 Flow:
@@ -134,7 +135,7 @@ Entity.Create() -> AddDomainEvent(PatientCreatedEvent)
     v
 SaveChangesAsync()
     |
-    +-- 1. DispatchDomainEventsAsync() -> MediatR (rounds)
+    +-- 1. DispatchDomainEventsAsync() -> IDomainEventDispatcher (rounds)
     |       |
     |       +-- PatientCreatedEventHandler
     |               +-- Logs event
@@ -163,12 +164,11 @@ Command handlers focus only on entity operations and saving:
 ```csharp
 // Core/Scheduling/Scheduling.Application/Patients/Commands/CreatePatientCommandHandler.cs
 using BuildingBlocks.Application.Interfaces;
-using MediatR;
 using Scheduling.Domain.Patients;
 
 namespace Scheduling.Application.Patients.Commands;
 
-public class CreatePatientCommandHandler : IRequestHandler<CreatePatientCommand, Guid>
+public class CreatePatientCommandHandler
 {
     private readonly IUnitOfWork _uow;
 
@@ -177,14 +177,14 @@ public class CreatePatientCommandHandler : IRequestHandler<CreatePatientCommand,
         _uow = uow;
     }
 
-    public async Task<Guid> Handle(CreatePatientCommand cmd, CancellationToken ct)
+    public async Task<CreatePatientCommandResponse> Handle(CreatePatientCommand cmd, CancellationToken ct)
     {
+        var request = cmd.Patient;
+        var status = PatientStatus.FromName(request.Status);
+
         // 1. Create domain entity (raises PatientCreatedEvent internally)
-        var patient = Patient.Create(
-            cmd.FirstName,
-            cmd.LastName,
-            cmd.Email,
-            cmd.DateOfBirth);
+        var patient = Patient.Create(request.FirstName, request.LastName, request.Email,
+            request.DateOfBirth, request.PhoneNumber, status);
 
         // 2. Add to repository
         _uow.RepositoryFor<Patient>().Add(patient);
@@ -192,7 +192,12 @@ public class CreatePatientCommandHandler : IRequestHandler<CreatePatientCommand,
         // 3. Save changes - triggers domain event dispatch
         await _uow.SaveChangesAsync(ct);
 
-        return patient.Id;
+        return new CreatePatientCommandResponse
+        {
+            Success = true,
+            Message = "Patient successfully created",
+            PatientId = patient.Id
+        };
     }
 }
 ```
@@ -203,15 +208,15 @@ Domain event handlers listen for domain events and queue integration events:
 
 ```csharp
 // Core/Scheduling/Scheduling.Application/Patients/EventHandlers/PatientCreatedEventHandler.cs
+using BuildingBlocks.Application.DomainEvents;
 using BuildingBlocks.Application.Interfaces;
-using MediatR;
 using Microsoft.Extensions.Logging;
 using Scheduling.Domain.Patients.Events;
-using Shared.IntegrationEvents.Scheduling;
+using IntegrationEvents.Scheduling;
 
 namespace Scheduling.Application.Patients.EventHandlers;
 
-public class PatientCreatedEventHandler : INotificationHandler<PatientCreatedEvent>
+internal class PatientCreatedEventHandler : IDomainEventHandler<PatientCreatedEvent>
 {
     private readonly ILogger<PatientCreatedEventHandler> _logger;
     private readonly IUnitOfWork _unitOfWork;
@@ -230,20 +235,19 @@ public class PatientCreatedEventHandler : INotificationHandler<PatientCreatedEve
         _logger.LogInformation("Patient created: {PatientId}", notification.PatientId);
 
         // Queue integration event for cross-BC communication
-        _unitOfWork.QueueIntegrationEvent(new PatientCreatedIntegrationEvent
-        {
-            PatientId = notification.PatientId,
-            Email = notification.Email,
-            FullName = $"{notification.FirstName} {notification.LastName}",
-            DateOfBirth = notification.DateOfBirth
-        });
+        _unitOfWork.QueueIntegrationEvent(new PatientCreatedIntegrationEvent(
+            notification.PatientId,
+            notification.FirstName,
+            notification.LastName,
+            notification.Email,
+            notification.DateOfBirth));
 
         return Task.CompletedTask;
     }
 }
 ```
 
-### Flow Diagram (With TransactionBehavior)
+### Flow Diagram (With TransactionMiddleware)
 
 ```
 +-----------------------------------------------------------------------------+
@@ -257,11 +261,11 @@ public class PatientCreatedEventHandler : INotificationHandler<PatientCreatedEve
 |   Controller     |
 |   POST /patients |
 +--------+---------+
-         | MediatR.Send()
+         | IMessageBus.InvokeCommandAsync()
          v
-+------------------+
-| TransactionBehavior                                                         |
-+--------+---------+
++-----------------------+
+| TransactionMiddleware |
++--------+--------------+
          |
          +-- BeginTransactionAsync()
          |
@@ -292,7 +296,8 @@ public class PatientCreatedEventHandler : INotificationHandler<PatientCreatedEve
          |
          v
 +--------------------------------------------------+
-| TransactionBehavior.CloseTransactionAsync()      |
+| TransactionMiddleware.AfterAsync()               |
+|   -> CloseTransactionAsync()                     |
 |   +-- CommitAsync()                              |
 |   +-- FlushAfterCommitAsync() (Wolverine)        |
 |           +-- failure is logged, not thrown      |
@@ -316,14 +321,14 @@ public class PatientCreatedEventHandler : INotificationHandler<PatientCreatedEve
 
 ### Automatic Logging
 
-The `EfCoreUnitOfWork` logs every integration event as it is written to the outbox (`EfCoreUnitOfWork.cs:127`):
+The `EfCoreUnitOfWork` logs every integration event as it is written to the outbox (`EfCoreUnitOfWork.cs:138`):
 
 ```
 info: BuildingBlocks.Infrastructure.EfCore.EfCoreUnitOfWork[0]
       Writing integration event PatientCreatedIntegrationEvent with EventId 2046b276-be9f-4945-b3ee-315053a0e969 to outbox
 ```
 
-A failed flush after commit is logged at error level and not rethrown (`EfCoreUnitOfWork.cs:269-272`). The data is already committed, so the command still succeeds, and the messages stay in the outbox to be sent later. The logged text is the code's own wording (its "recovered" claim is stronger than the behavior; a persistent failure on Wolverine can leave messages unsent until the node restarts):
+A failed flush after commit is logged at error level and not rethrown (`EfCoreUnitOfWork.cs:290-293`). The data is already committed, so the command still succeeds, and the messages stay in the outbox to be sent later. The logged text is the code's own wording (its "recovered" claim is stronger than the behavior; a persistent failure on Wolverine can leave messages unsent until the node restarts):
 
 ```
 err: BuildingBlocks.Infrastructure.EfCore.EfCoreUnitOfWork[0]
@@ -334,7 +339,7 @@ A failed publish during `SaveChangesAsync()` is not logged here as a separate ev
 
 This provides visibility into all integration events leaving your bounded context without adding logging to each handler.
 
-### IntegrationEventHandler Base Class (MassTransit)
+### IntegrationEventHandler Base Class (MassTransit, removed)
 
 Handlers inherit from `IntegrationEventHandler<TEvent>` which provides automatic logging on the consumer side:
 
@@ -392,7 +397,7 @@ info: Scheduling.Infrastructure.Consumers.MassTransit.PatientCreatedIntegrationE
 
 ## Consuming Integration Events
 
-### Creating a Handler (MassTransit)
+### Creating a Handler (MassTransit, historical)
 
 Handlers inherit from `IntegrationEventHandler<TEvent>` which provides automatic logging:
 
@@ -442,37 +447,37 @@ public class PatientCreatedIntegrationEventHandler
 Wolverine handlers are plain classes with no interface or base class. The framework discovers them by convention:
 
 ```csharp
-// Billing.Infrastructure/Consumers/Wolverine/PatientCreatedHandler.cs
+// Billing.Infrastructure/Consumers/PatientCreatedIntegrationEventHandler.cs
+using Billing.Application.BillingProfiles.Commands;
+using BuildingBlocks.Infrastructure.Wolverine;
 using IntegrationEvents.Scheduling;
-using MediatR;
 using Microsoft.Extensions.Logging;
+using Wolverine;
 
-namespace Billing.Infrastructure.Consumers.Wolverine;
+namespace Billing.Infrastructure.Consumers;
 
-public class PatientCreatedHandler
+public class PatientCreatedIntegrationEventHandler
 {
     public async Task Handle(
         PatientCreatedIntegrationEvent message,
-        IMediator mediator,
-        ILogger<PatientCreatedHandler> logger,
+        IMessageBus bus,
+        ILogger<PatientCreatedIntegrationEventHandler> logger,
         CancellationToken cancellationToken)
     {
         logger.LogInformation(
-            "Wolverine: Received PatientCreatedIntegrationEvent for {PatientId}",
-            message.PatientId);
+            "Creating billing profile for patient {PatientId} ({FullName})",
+            message.PatientId,
+            $"{message.FirstName} {message.LastName}");
 
-        await mediator.Send(
-            new CreateBillingProfileCommand
+        var command = new CreateBillingProfileCommand(
+            new CreateBillingProfileRequest
             {
-                ExternalPatientId = message.PatientId,
+                PatientId = message.PatientId,
                 Email = message.Email,
-                FullName = message.FullName
-            },
-            cancellationToken);
+                FullName = $"{message.FirstName} {message.LastName}"
+            });
 
-        logger.LogInformation(
-            "Created billing profile for patient {PatientId}",
-            message.PatientId);
+        await bus.InvokeCommandAsync(command, cancellationToken);
     }
 }
 ```
@@ -480,11 +485,11 @@ public class PatientCreatedHandler
 **Key differences from MassTransit:**
 - No `IntegrationEventHandler<T>` base class needed
 - No wrapper `HandleAsync` method - just a plain `Handle` method
-- Dependencies are method-injected directly (message, mediator, logger, cancellationToken)
+- Dependencies are method-injected directly (message, bus, logger, cancellationToken)
 - Logging is inline rather than in a base class
 - Wolverine discovers handlers by scanning assemblies for any public class with a public `Handle(TMessage, ...)` method
 
-### Registering Handlers (MassTransit)
+### Registering Handlers (MassTransit, historical)
 
 Handlers are registered in MassTransit configuration:
 
@@ -505,31 +510,24 @@ builder.Services.AddMassTransitEventBus(builder.Configuration, configure =>
 Wolverine discovers handlers by scanning assemblies - no explicit registration per handler:
 
 ```csharp
-// In WolverineExtensions.cs or Program.cs
-builder.UseWolverine(opts =>
-{
-    // Only discover handlers where the first parameter implements IIntegrationEvent
-    opts.Discovery.IncludeTypes(t =>
-        t.GetMethods().Any(m =>
-            m.Name is "Handle" or "HandleAsync" &&
-            m.GetParameters().FirstOrDefault()?.ParameterType
-                .IsAssignableTo(typeof(IIntegrationEvent)) == true));
-
-    // RabbitMQ transport
-    var connectionString = builder.Configuration.GetConnectionString("messaging");
-    opts.UseRabbitMq(new Uri(connectionString!)).AutoProvision();
-});
+// WebApplications/Billing.WebApi/Program.cs
+builder.AddWolverineMessaging<BillingDbContext>(connectionString, BillingDbContext.WolverineSchema,
+[
+    typeof(Billing.Application.ServiceCollectionExtensions).Assembly,
+    typeof(Billing.Infrastructure.ServiceCollectionExtensions).Assembly
+]);
 ```
 
 > **Key differences:**
 > - No `AddConsumer<T>()` calls needed
-> - Discovery is filtered to only find handlers whose first parameter implements `IIntegrationEvent`
-> - This prevents accidental handler registration for non-event types
-> - Any public class with a `Handle(TEvent, ...)` method where `TEvent : IIntegrationEvent` is automatically registered
+> - Discovery takes the public handler classes in the assemblies passed to `AddWolverineMessaging`; domain-event handlers are excluded
+> - Only `IIntegrationEvent` types are routed to the broker, so only they get a queue
 
 ---
 
 ## Multiple Handlers
+
+> The samples below are MassTransit forms (historical). With Wolverine, several handlers for one message type are all discovered, as the Wolverine note at the end of this section says.
 
 Multiple bounded contexts can handle the same event:
 
@@ -674,7 +672,9 @@ builder.UseWolverine(opts =>
 
 ---
 
-## Request-Response (Optional)
+## Request-Response (Optional, MassTransit, historical)
+
+The repo does not use `IRequestClient` today. The sample below is the MassTransit form.
 
 Sometimes you need a response. Use `IRequestClient`:
 
@@ -800,9 +800,9 @@ public record PaymentReceivedIntegrationEvent : IntegrationEventBase
 - [ ] Events inherit from `IntegrationEventBase`
 - [ ] Events located in `Shared/IntegrationEvents/{BoundedContext}/`
 - [ ] Domain event handlers queue integration events via `_uow.QueueIntegrationEvent()`
-- [ ] Domain event handlers implement `INotificationHandler<TDomainEvent>`
+- [ ] Domain event handlers implement `IDomainEventHandler<TDomainEvent>`
 - [ ] Command handlers are clean (just entity ops + save)
-- [ ] Handlers registered in MassTransit
+- [ ] Consumers registered (Wolverine discovers them; `AddWolverineMessaging`)
 - [ ] Each handler has its own queue (verified in RabbitMQ UI)
 - [ ] Handler logs message receipt and processing
 - [ ] Integration events visible in RabbitMQ Management UI
@@ -813,15 +813,15 @@ public record PaymentReceivedIntegrationEvent : IntegrationEventBase
 
 ```csharp
 // Core/Scheduling/Scheduling.Application/Appointments/EventHandlers/AppointmentScheduledEventHandler.cs
+using BuildingBlocks.Application.DomainEvents;
 using BuildingBlocks.Application.Interfaces;
-using MediatR;
 using Microsoft.Extensions.Logging;
 using Scheduling.Domain.Appointments.Events;
 using Shared.IntegrationEvents.Scheduling;
 
 namespace Scheduling.Application.Appointments.EventHandlers;
 
-public class AppointmentScheduledEventHandler : INotificationHandler<AppointmentScheduledEvent>
+internal class AppointmentScheduledEventHandler : IDomainEventHandler<AppointmentScheduledEvent>
 {
     private readonly ILogger<AppointmentScheduledEventHandler> _logger;
     private readonly IUnitOfWork _unitOfWork;
@@ -866,7 +866,7 @@ public class AppointmentScheduledEventHandler : INotificationHandler<Appointment
 | Synchronous request-response | Defeats async benefits | Use events, cache data locally |
 | No event ID | Can't ensure idempotency | Always include unique EventId (IntegrationEventBase provides this) |
 | Queueing in command handler | Mixes concerns, harder to maintain | Use domain event handlers to queue integration events |
-| Publishing in non-transactional flow | Events may publish before data is committed | Use Command<T> base type to ensure TransactionBehavior wraps the handler |
+| Publishing in non-transactional flow | Events may publish before data is committed | Use the `Command<T>` base type so that `TransactionMiddleware` wraps the handler |
 | Missing domain event handler | Other BCs don't get notified | Create domain event handler that queues integration event |
 | Bus unavailable | A failed publish inside `SaveChangesAsync()` rolls the command back; a failed post-commit flush is logged only | Expect a command failure and retry at the caller. Committed-but-unsent messages stay in the outbox and are sent later (on Wolverine, possibly only after a node restart if the flush keeps failing) |
 

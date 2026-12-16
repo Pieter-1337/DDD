@@ -4,6 +4,8 @@
 
 **Purpose**: This document tracks potential improvements and gaps in the DDD learning project. These are not immediate tasks, but areas worth revisiting to deepen understanding or address architectural risks.
 
+**Note**: MassTransit and MediatR were removed in issue #37; Wolverine is the mediator and the only messaging framework ([ADR-0004](adr/0004-wolverine-only-messaging-and-mediator.md)). Items that name them describe the state at the review date (or are marked done); read them as history.
+
 ---
 
 ## High Priority
@@ -46,7 +48,7 @@
 **Why It Matters**:
 - Core pattern for managing distributed transactions in microservices
 - Teaches compensation logic (rollback across services)
-- MassTransit state machines provide natural implementation
+- MassTransit state machines were the original candidate; MassTransit was removed in issue #37, so re-evaluate before choosing
 - Bridges theory and practice for event-driven workflows
 
 **Related Phases**: Phase 5 (Event-Driven Architecture), Phase 6 (Integration)
@@ -57,7 +59,7 @@
 
 **Implementation Notes**:
 - Design saga state machine (e.g., AppointmentBookingSaga)
-- Implement state persistence (MassTransit saga repository)
+- Implement state persistence (saga repository; the MassTransit one went with issue #37)
 - Add compensation commands (CancelAppointment, RefundBilling)
 - Handle timeout scenarios
 - Test happy path and failure scenarios
@@ -233,7 +235,7 @@
 **Implementation Notes**:
 - Add new event version with additional fields
 - Update consumers to handle both v1 and v2
-- Use MassTransit message headers for version routing
+- Use message headers for version routing (originally planned with MassTransit headers; MassTransit was removed in issue #37)
 - Test mixed-version scenarios
 - Document migration strategy
 
@@ -316,7 +318,7 @@
 **Implementation Notes**:
 - Create `Result<T>` and `Error` types in BuildingBlocks.Domain
 - Refactor command handlers to return `Result<TResponse>` instead of throwing `ValidationException`
-- Update `ValidationBehavior` to return `Result.Failure` instead of throwing
+- Update `ValidationMiddleware` (formerly `ValidationBehavior`) to return `Result.Failure` instead of throwing
 - Update API controllers/filters to map `Result.Failure` to appropriate HTTP status codes
 - Consider keeping exceptions for truly unexpected errors only
 - Migrate incrementally (one handler at a time)
@@ -376,7 +378,7 @@
 **Implementation Notes**:
 - Add new event version with additional fields
 - Update consumers to handle both v1 and v2
-- Use MassTransit message headers for version routing
+- Use message headers for version routing (originally planned with MassTransit headers; MassTransit was removed in issue #37)
 - Test mixed-version scenarios
 - Document migration strategy
 
@@ -415,7 +417,7 @@
 
 ### 12. MediatR Replacement Strategy
 
-**Status**: Monitoring
+**Status**: Done in issue #37. MediatR and MassTransit were removed; Wolverine is the mediator and the only messaging framework. See [ADR-0004](adr/0004-wolverine-only-messaging-and-mediator.md). The text below is the original analysis.
 
 **Description**: MediatR is transitioning to a commercial model. Milan Jovanovic has already removed MediatR from his Clean Architecture template. While MediatR still works under its current license, it's worth having a migration plan. Alternatives include building a lightweight in-house mediator, using Wolverine's built-in mediator capabilities, or adopting another open-source library.
 

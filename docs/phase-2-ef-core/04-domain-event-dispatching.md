@@ -1,10 +1,12 @@
 # Domain Event Dispatching
 
+> **Current dispatch model, with some history.** Domain events are dispatched by `IDomainEventDispatcher` (from `EfCoreUnitOfWork`) and integration events go through the Wolverine outbox. This page was first written with MediatR and MassTransit; MediatR was removed in issue #37 (version 13+ is commercially licensed, 12.x is frozen) and MassTransit went with it. Where a sentence or sample still says MediatR, MassTransit or `INotificationHandler`, read it as history. For the current mediator see [Wolverine as the Mediator](../phase-3-cqrs/06-wolverine-mediator.md) and [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md).
+
 ## Overview
 
-This document explains how domain events are dispatched via MediatR during `SaveChangesAsync()`, and how the unit of work hands integration events to the bus. Domain events enable internal decoupling within a bounded context and serve as the bridge to integration events.
+This document explains how domain events are dispatched via IDomainEventDispatcher during `SaveChangesAsync()`, and how the unit of work hands integration events to the bus. Domain events enable internal decoupling within a bounded context and serve as the bridge to integration events.
 
-**Pattern:** Command handlers are kept clean (just entity operations + save). Domain event handlers listen for domain events via MediatR and queue integration events for cross-bounded context communication.
+**Pattern:** Command handlers are kept clean (just entity operations + save). Domain event handlers listen for domain events via IDomainEventDispatcher and queue integration events for cross-bounded context communication.
 
 ---
 
@@ -28,7 +30,7 @@ TransactionBehavior.Handle()
   |     |
   |     +-- _uow.SaveChangesAsync()
   |           |
-  |           +-- 1. DispatchDomainEventsAsync() via MediatR (BEFORE DB save, in rounds)
+  |           +-- 1. DispatchDomainEventsAsync() via IDomainEventDispatcher (BEFORE DB save, in rounds)
   |           |       +-- Handler 1 (audit logging)
   |           |       +-- Handler 2 (send notification)
   |           |       +-- Handler 3 (raises more domain events -> picked up in the next round)
@@ -58,7 +60,7 @@ When there is no active transaction, the `SaveChangesAsync()` call is its own co
 ```
 SaveChangesAsync() (no transaction)
     |
-    +-- 1. DispatchDomainEventsAsync() via MediatR (rounds)
+    +-- 1. DispatchDomainEventsAsync() via IDomainEventDispatcher (rounds)
     |
     +-- 2. PublishIntegrationEventsToOutboxAsync() (one at a time)
     |
@@ -87,7 +89,7 @@ SaveChangesAsync() (no transaction)
 
 ### Step 1: EfCoreUnitOfWork with Domain Event Dispatching
 
-The UnitOfWork collects domain events from entities, dispatches them via MediatR, hands integration events to the bus, and owns the transaction and the post-commit flush.
+The UnitOfWork collects domain events from entities, dispatches them via IDomainEventDispatcher, hands integration events to the bus, and owns the transaction and the post-commit flush.
 
 Location: `BuildingBlocks/BuildingBlocks.Infrastructure.EfCore/EfCoreUnitOfWork.cs`
 
@@ -103,7 +105,7 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
     private bool _rollbackOnly;                       // set when a nested command failed
     private const int MaxDomainEventRounds = 100;
 
-    // ctor(TContext, IEventBus?, ICommitStrategy?, IMediator?, ILogger?) - see source
+    // ctor(TContext, IEventBus?, ICommitStrategy?, IDomainEventDispatcher?, ILogger?) - see source
 
     public void QueueIntegrationEvent(IIntegrationEvent integrationEvent)
         => _queuedIntegrationEvents.Add(integrationEvent);
@@ -128,7 +130,7 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
 
     private async Task DispatchDomainEventsAsync(CancellationToken cancellationToken)
     {
-        if (_mediator is null) return;
+        if (_domainEventDispatcher is null) return;
 
         for (var round = 0; round < MaxDomainEventRounds; round++)
         {
@@ -144,7 +146,7 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
             {
                 foreach (var domainEvent in entity.DomainEvents.ToList())
                 {
-                    await _mediator.Publish(domainEvent, cancellationToken);
+                    await _domainEventDispatcher.DispatchAsync(domainEvent, cancellationToken);
                     entity.RemoveDomainEvent(domainEvent);   // only after a successful publish
                 }
             }
@@ -164,7 +166,7 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
 Key points:
 - Domain events dispatch BEFORE the database save, in rounds. Each round publishes everything pending, and the loop ends when no entity has events left. The cap is `MaxDomainEventRounds` (`EfCoreUnitOfWork.cs:26`).
 - A domain event is removed from its entity only after its handler returns. A failing handler leaves that event, and the ones after it, on the entity.
-- Integration events go to `IEventBus.PublishAsync` one at a time, inside `SaveChangesAsync()`, before the database save. An event leaves the queue only after its publish returns. Nothing is sent to RabbitMQ from this call. With Wolverine the message is buffered in the outbox. With MassTransit the call is `IPublishEndpoint.Publish`, which is what the bus outbox intercepts (see [08a](../phase-5-event-driven/08a-transactional-outbox-masstransit.md)).
+- Integration events go to `IEventBus.PublishAsync` one at a time, inside `SaveChangesAsync()`, before the database save. An event leaves the queue only after its publish returns. Nothing is sent to RabbitMQ from this call. With Wolverine the message is buffered in the outbox.
 - Any exception from the unit of work rolls back, including `ValidationException`.
 - Rollback clears the queue and the change tracker first. If the rollback itself throws, the failure is logged and the original exception is kept.
 - Commit comes first. The Wolverine flush runs after the commit. If it fails, the error is logged with `LogError` and not thrown.
@@ -173,7 +175,7 @@ Key points:
 
 ## Nested Transaction Support
 
-When a command handler calls another command via MediatR, both go through `TransactionBehavior`. `EfCoreUnitOfWork` keeps a depth counter. The database transaction starts at depth 0 -> 1, and is committed or rolled back only when the depth returns to 0.
+`EfCoreUnitOfWork` keeps a depth counter for nested `Begin`/`Close` calls on the same unit of work. The database transaction starts at depth 0 -> 1, and is committed or rolled back only when the depth returns to 0. A transactional command dispatched through the bus from inside another one does not reach this counter: it gets its own unit of work, and `TransactionMiddleware` rejects it (see [Wolverine as the Mediator](../phase-3-cqrs/06-wolverine-mediator.md)).
 
 ### How Nesting Works
 
@@ -237,7 +239,7 @@ For detailed examples and usage guidance, see [Pipeline Behaviors - Nested Trans
 
 ## Domain Event Handlers
 
-Domain event handlers implement MediatR's `INotificationHandler<T>`. They are responsible for:
+Domain event handlers implement `IDomainEventHandler<T>` (`BuildingBlocks/BuildingBlocks.Application/DomainEvents/IDomainEventHandler.cs`). They are internal to the bounded context and resolved from the unit of work's scope, not from the message bus. They are responsible for:
 1. Internal side effects (logging, auditing, cache invalidation)
 2. Queueing integration events for cross-bounded context communication
 
@@ -246,14 +248,13 @@ Domain event handlers implement MediatR's `INotificationHandler<T>`. They are re
 ```csharp
 // Scheduling.Application/Patients/EventHandlers/PatientCreatedEventHandler.cs
 using BuildingBlocks.Application.Interfaces;
-using MediatR;
 using Microsoft.Extensions.Logging;
 using Scheduling.Domain.Patients.Events;
 using Shared.IntegrationEvents.Scheduling;
 
 namespace Scheduling.Application.Patients.EventHandlers;
 
-public class PatientCreatedEventHandler : INotificationHandler<PatientCreatedEvent>
+public class PatientCreatedEventHandler : IDomainEventHandler<PatientCreatedEvent>
 {
     private readonly ILogger<PatientCreatedEventHandler> _logger;
     private readonly IUnitOfWork _unitOfWork;
@@ -290,14 +291,13 @@ public class PatientCreatedEventHandler : INotificationHandler<PatientCreatedEve
 ```csharp
 // Scheduling.Application/Patients/EventHandlers/PatientSuspendedEventHandler.cs
 using BuildingBlocks.Application.Interfaces;
-using MediatR;
 using Microsoft.Extensions.Logging;
 using Scheduling.Domain.Patients.Events;
 using Shared.IntegrationEvents.Scheduling;
 
 namespace Scheduling.Application.Patients.EventHandlers;
 
-public class PatientSuspendedEventHandler : INotificationHandler<PatientSuspendedEvent>
+public class PatientSuspendedEventHandler : IDomainEventHandler<PatientSuspendedEvent>
 {
     private readonly ILogger<PatientSuspendedEventHandler> _logger;
     private readonly IUnitOfWork _unitOfWork;
@@ -335,14 +335,13 @@ public class PatientSuspendedEventHandler : INotificationHandler<PatientSuspende
 ```csharp
 // Scheduling.Application/Patients/EventHandlers/PatientActivatedEventHandler.cs
 using BuildingBlocks.Application.Interfaces;
-using MediatR;
 using Microsoft.Extensions.Logging;
 using Scheduling.Domain.Patients.Events;
 using Shared.IntegrationEvents.Scheduling;
 
 namespace Scheduling.Application.Patients.EventHandlers;
 
-public class PatientActivatedEventHandler : INotificationHandler<PatientActivatedEvent>
+public class PatientActivatedEventHandler : IDomainEventHandler<PatientActivatedEvent>
 {
     private readonly ILogger<PatientActivatedEventHandler> _logger;
     private readonly IUnitOfWork _unitOfWork;
@@ -380,14 +379,13 @@ public class PatientActivatedEventHandler : INotificationHandler<PatientActivate
 ```csharp
 // Scheduling.Application/Patients/EventHandlers/PatientDeletedEventHandler.cs
 using BuildingBlocks.Application.Interfaces;
-using MediatR;
 using Microsoft.Extensions.Logging;
 using Scheduling.Domain.Patients.Events;
 using Shared.IntegrationEvents.Scheduling;
 
 namespace Scheduling.Application.Patients.EventHandlers;
 
-public class PatientDeletedEventHandler : INotificationHandler<PatientDeletedEvent>
+public class PatientDeletedEventHandler : IDomainEventHandler<PatientDeletedEvent>
 {
     private readonly ILogger<PatientDeletedEventHandler> _logger;
     private readonly IUnitOfWork _unitOfWork;
@@ -446,7 +444,7 @@ public async Task<Guid> Handle(CreatePatientCommand cmd, CancellationToken ct)
 }
 
 // 3. Domain event handler queues integration event
-public class PatientCreatedEventHandler : INotificationHandler<PatientCreatedEvent>
+public class PatientCreatedEventHandler : IDomainEventHandler<PatientCreatedEvent>
 {
     private readonly ILogger<PatientCreatedEventHandler> _logger;
     private readonly IUnitOfWork _unitOfWork;
@@ -496,7 +494,7 @@ Entity.Create() -> AddDomainEvent(PatientCreatedEvent)
     v
 SaveChangesAsync()
     |
-    +-- 1. DispatchDomainEventsAsync() -> MediatR (rounds, until no events remain)
+    +-- 1. DispatchDomainEventsAsync() -> IDomainEventDispatcher (rounds, until no events remain)
     |       |
     |       +-- PatientCreatedEventHandler
     |               +-- Logs event
@@ -716,7 +714,7 @@ Shared/
 
 - [ ] `EfCoreUnitOfWork` collects domain events from entities
 - [ ] Domain events removed from entities only after their handler succeeds
-- [ ] Domain events dispatched via MediatR before the save, until none remain
+- [ ] Domain events dispatched via IDomainEventDispatcher before the save, until none remain
 - [ ] Integration events handed to `IEventBus` during `SaveChangesAsync()`, after domain events
 - [ ] Domain event handlers can queue integration events
 - [ ] A failing handler or a `ValidationException` rolls the command back
@@ -729,13 +727,13 @@ You now have:
 - EF Core DbContext with proper configuration
 - Generic Repository and UnitOfWork
 - Database migrations
-- **Domain event dispatching via MediatR**
-- **Integration event publishing via MassTransit**
+- **Domain event dispatching via IDomainEventDispatcher**
+- **Integration event publishing via the Wolverine outbox** (MassTransit in the original phase; removed in #37)
 
 **Next: Phase 3 - CQRS Pattern**
 
 We'll implement:
 - Commands and Command Handlers
 - Queries and Query Handlers
-- MediatR pipeline behaviors
+- Pipeline behaviors (MediatR in the original phase; Wolverine middleware now)
 - Validation with FluentValidation

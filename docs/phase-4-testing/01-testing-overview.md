@@ -19,7 +19,7 @@ This project uses three types of tests:
 |-----------|--------------|-------|----------|
 | **Domain Tests** | Entity behavior, state transitions | Fastest | None |
 | **Validator Tests** | Input validation rules | Fast | Mocked |
-| **Handler Tests** | Full command/query pipeline | Medium | SQLite |
+| **Handler Tests** | Full command/query pipeline (Wolverine, with validation and transactions) | Medium | SQLite |
 
 ---
 
@@ -87,7 +87,7 @@ Core/Scheduling/Scheduling.Domain.Tests/
 | Test Type | Base Class | Database | Speed | Use For |
 |-----------|------------|----------|-------|---------|
 | Validator unit tests | `SchedulingValidatorTestBase` | Mocked | Fast | Testing validation rules |
-| Handler integration tests | `SchedulingDbTestBase` | SQLite | Medium | Testing full command/query pipeline |
+| Handler integration tests | `SchedulingDbTestBase` | SQLite | Medium | Testing the full command/query pipeline (Wolverine) |
 | Domain entity tests | None | None | Fastest | Testing entity behavior |
 
 ### Decision Flow

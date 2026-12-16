@@ -8,7 +8,7 @@ Integration events are contracts between services. When you change an event, you
 - Versioning strategies
 - MassTransit message versioning
 
-> **Framework Note**: The event versioning strategies described in this document (schema evolution, upcasting, versioned event types) are framework-agnostic and apply equally to both MassTransit and Wolverine. Both frameworks serialize events as JSON and support the same versioning patterns at the message contract level.
+> **Framework Note**: The strategies in this document are not tied to a framework. Wolverine is the only messaging framework in the repo (MassTransit was removed, see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). Code samples that use `IntegrationEventHandler<T>` or `IPublishEndpoint` are MassTransit forms and are historical. With Wolverine, the handler is a plain class with a `Handle` method, and events are queued with `_uow.QueueIntegrationEvent()`.
 
 ---
 
@@ -144,7 +144,9 @@ Phase 3: Stop publishing old version
 └────────────────┘         └────────────────┘
 ```
 
-### Publisher Publishes Both
+### Publisher Publishes Both (MassTransit form, historical)
+
+With Wolverine, queue each event with `_uow.QueueIntegrationEvent(...)` instead of `_publishEndpoint.Publish(...)`.
 
 ```csharp
 public async Task Handle(PatientCreatedEvent notification, CancellationToken ct)
@@ -168,7 +170,7 @@ public async Task Handle(PatientCreatedEvent notification, CancellationToken ct)
 }
 ```
 
-### Handler Handles Both
+### Handler Handles Both (MassTransit form, historical)
 
 ```csharp
 // Handles v1 (base class provides logging)
@@ -271,7 +273,7 @@ public class PatientCreatedIntegrationEventHandler
 
 ---
 
-## MassTransit Polymorphism
+## MassTransit Polymorphism (historical)
 
 MassTransit supports interface-based message contracts:
 
@@ -376,7 +378,7 @@ Timeline:
             Clean up code
 ```
 
-### Logging for Deprecation Monitoring
+### Logging for Deprecation Monitoring (MassTransit form, historical)
 
 ```csharp
 public class PatientCreatedV1IntegrationEventHandler

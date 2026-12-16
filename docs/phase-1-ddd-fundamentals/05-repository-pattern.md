@@ -156,7 +156,7 @@ public interface IUnitOfWork
 
 **Key points:**
 - `RepositoryFor<T>()` - Get a repository for any entity type dynamically
-- `SaveChangesAsync()` - Commits all changes and publishes queued events
+- `SaveChangesAsync()` - Dispatches domain events, writes queued integration events to the outbox, then saves the changes. Inside a transaction the commit happens when the outermost transaction closes; a save outside a transaction commits immediately
 
 ### Step 5: Why interfaces are in Application layer?
 
@@ -280,7 +280,7 @@ BuildingBlocks/
     +-- EfCoreUnitOfWork.cs
 ```
 
-**Note:** Integration events are published via MassTransit/RabbitMQ. See Phase 5 documentation for details.
+**Note:** Integration events are written to the Wolverine outbox and sent to the broker (RabbitMQ or Azure Service Bus). See [Wolverine as the Mediator](../phase-3-cqrs/06-wolverine-mediator.md) and the Phase 5 documentation.
 
 ---
 

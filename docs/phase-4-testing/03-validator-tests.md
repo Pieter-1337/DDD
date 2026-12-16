@@ -85,9 +85,32 @@ Core/Scheduling/Scheduling.Domain.Tests/
         └── GetAllPatientsQueryValidatorTests.cs
 ```
 
+### Roles in validator tests
+
+The command validators derive from `UserValidator<T>`, which adds a role rule to every validator. The mocked `ICurrentUser` in `ValidatorTestBase` is authenticated but has **no roles**, so each test first gives the caller an allowed role with `SetupUserRoles(...)`. Without it the result contains an extra `ERR_FORBIDDEN` failure. To test the rule itself, leave the call out:
+
+```csharp
+[TestMethod]
+public async Task Invalid_When_UserHasNoAllowedRole()
+{
+    // Arrange - no SetupUserRoles call: the mock user has no roles by default
+    var patientId = Guid.NewGuid();
+    SetupPatientExists(patientId);
+
+    // Act
+    var result = await ValidatorFor<SuspendPatientCommand>().ValidateAsync(new SuspendPatientCommand { Id = patientId });
+
+    // Assert
+    result.Errors.ShouldContain(e => e.ErrorCode == ErrorCode.Forbidden.Value);
+}
+```
+
+Query validators (`AbstractValidator<T>`) have no role rule and need no setup.
+
 ### Example: CreatePatientCommandValidatorTests
 
 ```csharp
+using Auth;
 using BuildingBlocks.Enumerations;
 using BuildingBlocks.Tests;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -104,6 +127,7 @@ public class CreatePatientCommandValidatorTests : SchedulingValidatorTestBase
     public async Task Invalid_When_PatientIsNull()
     {
         // Arrange
+        SetupUserRoles(AppRoles.Admin);
         var command = new CreatePatientCommand(null!);
 
         // Act
@@ -122,6 +146,7 @@ public class CreatePatientCommandValidatorTests : SchedulingValidatorTestBase
     public async Task Invalid_When_RequiredFieldsAreEmpty()
     {
         // Arrange
+        SetupUserRoles(AppRoles.Admin);
         var command = new CreatePatientCommand(new CreatePatientRequest
         {
             FirstName = "",
@@ -151,6 +176,7 @@ public class CreatePatientCommandValidatorTests : SchedulingValidatorTestBase
     public async Task Invalid_When_EmailIsInvalid()
     {
         // Arrange
+        SetupUserRoles(AppRoles.Admin);
         var command = new CreatePatientCommand(new CreatePatientRequest
         {
             FirstName = "John",
@@ -172,6 +198,7 @@ public class CreatePatientCommandValidatorTests : SchedulingValidatorTestBase
     public async Task Valid_When_AllFieldsAreValid()
     {
         // Arrange
+        SetupUserRoles(AppRoles.Admin);
         var command = new CreatePatientCommand(new CreatePatientRequest
         {
             FirstName = "John",
@@ -196,6 +223,7 @@ public class CreatePatientCommandValidatorTests : SchedulingValidatorTestBase
     public async Task Valid_When_PhoneNumberIsNull()
     {
         // Arrange - PhoneNumber is optional
+        SetupUserRoles(AppRoles.Admin);
         var command = new CreatePatientCommand(new CreatePatientRequest
         {
             FirstName = "John",
@@ -218,6 +246,7 @@ public class CreatePatientCommandValidatorTests : SchedulingValidatorTestBase
 ### Example: Testing Entity Existence
 
 ```csharp
+using Auth;
 using BuildingBlocks.Enumerations;
 using BuildingBlocks.Tests;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -233,6 +262,7 @@ public class SuspendPatientCommandValidatorTests : SchedulingValidatorTestBase
     public async Task Invalid_When_PatientDoesNotExist()
     {
         // Arrange
+        SetupUserRoles(AppRoles.Admin);
         var patientId = Guid.NewGuid();
         SetupPatientNotExists(patientId);  // <-- Mock returns false
 
@@ -253,6 +283,7 @@ public class SuspendPatientCommandValidatorTests : SchedulingValidatorTestBase
     public async Task Valid_When_PatientExists()
     {
         // Arrange
+        SetupUserRoles(AppRoles.Admin);
         var patientId = Guid.NewGuid();
         SetupPatientExists(patientId);  // <-- Mock returns true
 
@@ -274,6 +305,7 @@ public class SuspendPatientCommandValidatorTests : SchedulingValidatorTestBase
 ### Example: ActivatePatientCommandValidatorTests
 
 ```csharp
+using Auth;
 using BuildingBlocks.Enumerations;
 using BuildingBlocks.Tests;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -289,6 +321,7 @@ public class ActivatePatientCommandValidatorTests : SchedulingValidatorTestBase
     public async Task Invalid_When_PatientDoesNotExist()
     {
         // Arrange
+        SetupUserRoles(AppRoles.Admin);
         var patientId = Guid.NewGuid();
         SetupPatientNotExists(patientId);  // <-- Mock returns false
 
@@ -309,6 +342,7 @@ public class ActivatePatientCommandValidatorTests : SchedulingValidatorTestBase
     public async Task Valid_When_PatientExists()
     {
         // Arrange
+        SetupUserRoles(AppRoles.Admin);
         var patientId = Guid.NewGuid();
         SetupPatientExists(patientId);  // <-- Mock returns true
 
@@ -330,6 +364,7 @@ public class ActivatePatientCommandValidatorTests : SchedulingValidatorTestBase
 ### Example: DeletePatientCommandValidatorTests
 
 ```csharp
+using Auth;
 using BuildingBlocks.Enumerations;
 using BuildingBlocks.Tests;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -345,6 +380,7 @@ public class DeletePatientCommandValidatorTests : SchedulingValidatorTestBase
     public async Task Invalid_When_PatientDoesNotExist()
     {
         // Arrange
+        SetupUserRoles(AppRoles.Admin);
         var patientId = Guid.NewGuid();
         SetupPatientNotExists(patientId);
 
@@ -365,6 +401,7 @@ public class DeletePatientCommandValidatorTests : SchedulingValidatorTestBase
     public async Task Valid_When_PatientExists()
     {
         // Arrange
+        SetupUserRoles(AppRoles.Admin);
         var patientId = Guid.NewGuid();
         SetupPatientExists(patientId);
 

@@ -1,12 +1,12 @@
+using BuildingBlocks.Application.DomainEvents;
 using BuildingBlocks.Application.Interfaces;
 using IntegrationEvents.Scheduling;
-using MediatR;
 using Microsoft.Extensions.Logging;
 using Scheduling.Domain.Patients.Events;
 
 namespace Scheduling.Application.Patients.EventHandlers;
 
-internal class PatientDeletedEventHandler : INotificationHandler<PatientDeletedEvent>
+internal class PatientDeletedEventHandler : IDomainEventHandler<PatientDeletedEvent>
 {
     private readonly ILogger<PatientDeletedEventHandler> _logger;
     private readonly IUnitOfWork _unitOfWork;

@@ -2,7 +2,7 @@
 
 > Previous: [02-authorization-server-setup.md](./02-authorization-server-setup.md)
 
-This document covers building a reusable authentication infrastructure layer in BuildingBlocks that both the Scheduling and Billing APIs can consume. We follow the same extension method pattern established by `BuildingBlocks.Infrastructure.MassTransit`.
+This document covers building a reusable authentication infrastructure layer in BuildingBlocks that both the Scheduling and Billing APIs can consume. We follow the same extension method pattern established by `BuildingBlocks.Infrastructure.Wolverine`.
 
 ---
 
@@ -20,7 +20,7 @@ Rather than duplicate this configuration in every API's `Program.cs`, we extract
 
 | BuildingBlock | Purpose | Entry Point |
 |---------------|---------|-------------|
-| `BuildingBlocks.Infrastructure.MassTransit` | Event bus integration | `AddMassTransitEventBus()` |
+| `BuildingBlocks.Infrastructure.Wolverine` | Mediator and event bus integration | `AddWolverineMessaging()` |
 | `BuildingBlocks.Infrastructure.Auth` | Authentication infrastructure | `AddOidcCookieAuth()` |
 
 Both follow the same pattern: a single extension method that APIs call in `Program.cs`, encapsulating all the complexity.
@@ -95,7 +95,7 @@ dotnet sln ../DDD.sln add BuildingBlocks.Infrastructure.Auth/BuildingBlocks.Infr
 
 ## 2. The AddOidcCookieAuth() Extension Method
 
-This is the main entry point, mirroring the pattern from `AddMassTransitEventBus()`. It encapsulates all authentication setup.
+This is the main entry point, mirroring the pattern from `AddWolverineMessaging()`. It encapsulates all authentication setup. (MassTransit and MediatR were removed in issue #37; see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md).)
 
 ```csharp
 // BuildingBlocks/BuildingBlocks.Infrastructure.Auth/AuthExtensions.cs
@@ -729,7 +729,7 @@ internal sealed class HttpContextCurrentUser : ICurrentUser
 
 ```csharp
 // Scheduling.Application/Commands/CreateAppointmentCommandHandler.cs
-public class CreateAppointmentCommandHandler : IRequestHandler<CreateAppointmentCommand, Result<Guid>>
+public class CreateAppointmentCommandHandler
 {
     private readonly ICurrentUser _currentUser; // Injected
 
@@ -963,6 +963,8 @@ Do the same for `Billing.WebApi`.
 ```csharp
 // WebApplications/Scheduling.WebApi/Program.cs
 using BuildingBlocks.Infrastructure.Auth;
+using BuildingBlocks.Infrastructure.Wolverine;
+using Scheduling.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -973,11 +975,11 @@ builder.Services.AddControllers();
 // Existing infrastructure
 builder.Services.AddSchedulingInfrastructure(connectionString);
 builder.Services.AddSchedulingApplication();
-builder.Services.AddDefaultPipelineBehaviors();
-builder.Services.AddMassTransitEventBus(builder.Configuration, configurator =>
-{
-    // ... consumers
-});
+builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingDbContext.WolverineSchema,
+[
+    typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
+    typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly
+]);
 
 // Add authentication (NEW)
 builder.Services.AddOidcCookieAuth(builder.Configuration);

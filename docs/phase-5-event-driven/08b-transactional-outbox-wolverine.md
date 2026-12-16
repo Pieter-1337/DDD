@@ -6,7 +6,7 @@
 
 ## Overview
 
-Wolverine's outbox integration relies on two key abstractions to hook into the UnitOfWork: `ICommitStrategy` and `IEventBus`. Unlike MassTransit's transparent outbox via `UseBusOutbox()`, Wolverine requires explicit coordination between the event bus and the commit strategy.
+Wolverine's outbox integration relies on two key abstractions to hook into the UnitOfWork: `ICommitStrategy` and `IEventBus`. Wolverine is the only outbox in the repo (MassTransit was removed, see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). Unlike the removed MassTransit `UseBusOutbox()`, which intercepted `IPublishEndpoint.Publish()`, Wolverine requires explicit coordination between the event bus and the commit strategy.
 
 The key insight: both `WolverineDbContextEventBus<T>` and `WolverineCommitStrategy<T>` share the same scoped `IDbContextOutbox<T>` instance. Messages published via the EventBus are staged in that outbox during `SaveChangesAsync()`. The strategy flushes them after the outermost transaction has committed (`CloseTransactionAsync()` at depth 0 calls `FlushAfterCommitAsync()`).
 
@@ -16,7 +16,7 @@ The key insight: both `WolverineDbContextEventBus<T>` and `WolverineCommitStrate
 
 ### Step 1: ICommitStrategy Interface
 
-This abstraction lets the UnitOfWork run a post-commit step through a strategy. When Wolverine is active, the strategy's `FlushAsync()` sends the outbox messages after the commit. When no strategy is registered (MassTransit), the UnitOfWork only commits.
+This abstraction lets the UnitOfWork run a post-commit step through a strategy. When Wolverine is active, the strategy's `FlushAsync()` sends the outbox messages after the commit. When no strategy is registered, the UnitOfWork only commits.
 
 ```csharp
 // BuildingBlocks.Application/Interfaces/ICommitStrategy.cs
@@ -30,7 +30,7 @@ public interface ICommitStrategy
 
 ### Step 2: Wolverine Event Bus
 
-The event bus implementation wraps `IDbContextOutbox<TDbContext>` to stage integration events for delivery. When `PublishAsync()` is called, the message is added to the outbox's pending message collection — **not sent to RabbitMQ yet**.
+The event bus implementation wraps `IDbContextOutbox<TDbContext>` to stage integration events for delivery. When `PublishAsync()` is called, the message is added to the outbox's pending message collection — **not sent to the broker yet**.
 
 ```csharp
 // BuildingBlocks.Infrastructure.Wolverine/WolverineDbContextEventBus.cs
@@ -48,7 +48,7 @@ internal sealed class WolverineDbContextEventBus<TDbContext> : IEventBus
 }
 ```
 
-This is scoped per request. All calls to `PublishAsync()` within a single handler invocation share the same outbox instance.
+This is scoped to the DI scope, which Wolverine creates per handled message (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). All calls to `PublishAsync()` within a single handler invocation share the same outbox instance.
 
 ### Step 3: Wolverine Commit Strategy
 
@@ -75,26 +75,27 @@ internal sealed class WolverineCommitStrategy<TDbContext> : ICommitStrategy
 
 The UnitOfWork is modified to accept an optional `ICommitStrategy`. The key architectural points (`BuildingBlocks/BuildingBlocks.Infrastructure.EfCore/EfCoreUnitOfWork.cs`):
 
-1. **`SaveChangesAsync()`** (lines 47–69) — dispatches domain events in rounds, hands each integration event to `IEventBus` (Wolverine buffers it in the outbox), then calls `_context.SaveChangesAsync()`. Outside a transaction that save is its own commit, so the flush follows it directly.
-2. **`CloseTransactionAsync()`** (lines 171–235) — at depth 0 the unit of work either rolls back (any exception, or a nested failure that was caught and carried on) or commits the transaction. Only after a successful commit does it call the strategy's `FlushAsync()`.
-3. **`FlushAfterCommitAsync()`** (lines 258–274) — a flush failure is logged with `LogError`. It is not rethrown, because the command's data is already committed and commands are not idempotent. The messages stay in the outbox and are sent later. A persistent failure can leave them unsent until the node restarts (see [Atomicity Flow](#atomicity-flow)).
+1. **`SaveChangesAsync()`** (lines 48–74) — dispatches domain events in rounds, hands each integration event to `IEventBus` (Wolverine buffers it in the outbox), then calls `_context.SaveChangesAsync()`. Outside a transaction that save is its own commit, so the flush follows it directly.
+2. **`CloseTransactionAsync()`** (lines 182–253) — at depth 0 the unit of work either rolls back (any exception, or a nested failure that was caught and carried on) or commits the transaction. Only after a successful commit does it call the strategy's `FlushAsync()`.
+3. **`FlushAfterCommitAsync()`** (lines 277–295) — a flush failure is logged with `LogError`. It is not rethrown, because the command's data is already committed and commands are not idempotent. The messages stay in the outbox and are sent later. A persistent failure can leave them unsent until the node restarts (see [Atomicity Flow](#atomicity-flow)).
 
 > **Note (updated for #35):** Earlier revisions of this step showed the strategy calling `SaveChangesAndFlushMessagesAsync()` and doing the commit, with the unit of work rolling back on any exception. The unit of work now always does the commit and rollback, and the strategy only flushes. `ValidationException` rolls back like any other exception.
 
-**MassTransit comparison:** With MassTransit, no `ICommitStrategy` is registered. The UnitOfWork commits its transaction directly, and the MassTransit outbox is transparent via `UseBusOutbox()`, which intercepts `IPublishEndpoint.Publish()` at a lower level.
+**MassTransit comparison (historical):** With MassTransit, no `ICommitStrategy` is registered. The UnitOfWork commits its transaction directly, and the MassTransit outbox is transparent via `UseBusOutbox()`, which intercepted `IPublishEndpoint.Publish()` at a lower level.
 
 **Why flush after the outermost commit?** A nested `SaveChangesAsync()` may still be inside a transaction that rolls back. Flushing there would send messages for work that is later discarded. Flushing once, after the outermost commit, means only committed work reaches the broker.
 
 ### Step 5: Extension Method Registration
 
-The `AddWolverineEventBus<TDbContext>()` extension method wires up all the pieces:
+The `AddWolverineMessaging<TDbContext>()` extension method wires up all the pieces:
 
 ```csharp
 // BuildingBlocks.Infrastructure.Wolverine/WolverineExtensions.cs (key registrations)
-public static IHostApplicationBuilder AddWolverineEventBus<TDbContext>(
+public static IHostApplicationBuilder AddWolverineMessaging<TDbContext>(
     this IHostApplicationBuilder builder,
     string dbConnectionString,
     string schemaName,
+    Assembly[] handlerAssemblies,
     Action<WolverineOptions>? configureWolverine = null)
     where TDbContext : DbContext
 {
@@ -108,16 +109,18 @@ public static IHostApplicationBuilder AddWolverineEventBus<TDbContext>(
 
     builder.UseWolverine(opts =>
     {
-        // ... RabbitMQ configuration ...
+        // Transport chosen by MessageBroker (UseRabbitMq or UseAzureServiceBus), AutoProvision(),
+        // conventional routing for IIntegrationEvent types only (WolverineExtensions.cs:98-126)
+
+        opts.UseBuildingBlocksPipeline(handlerAssemblies);
 
         // Per-BC schema for outbox tables
         opts.PersistMessagesWithSqlServer(dbConnectionString, schemaName);
-        opts.AutoBuildMessageStorageOnStartup = autoBuildMessageStorage; // ResolveAutoBuildMessageStorage (WolverineExtensions.cs:47-64): Wolverine:AutoBuildMessageStorageOnStartup if set, else CreateOrUpdate in Development and None elsewhere
+        opts.AutoBuildMessageStorageOnStartup = autoBuildMessageStorage; // ResolveAutoBuildMessageStorage (WolverineExtensions.cs:41-61): Wolverine:AutoBuildMessageStorageOnStartup if set, else CreateOrUpdate in Development and None elsewhere
 
         // EF Core transaction integration
         opts.UseEntityFrameworkCoreTransactions();
 
-        // ... retry configuration ...
         configureWolverine?.Invoke(opts);
     });
 
@@ -147,7 +150,7 @@ protected override void OnModelCreating(ModelBuilder modelBuilder)
 }
 ```
 
-The schema name (e.g., `wolverine_billing`) must match the `schemaName` parameter passed to `AddWolverineEventBus<TDbContext>()` in Program.cs. No EF Core migration is needed for the envelope tables. Wolverine creates them via Weasel on startup when message storage is enabled, which is by default only in Development. See [Message Storage Outside Development](#message-storage-outside-development).
+The schema name (e.g., `wolverine_billing`) must match the `schemaName` parameter passed to `AddWolverineMessaging<TDbContext>()` in Program.cs. No EF Core migration is needed for the envelope tables. Wolverine creates them via Weasel on startup when message storage is enabled, which is by default only in Development. See [Message Storage Outside Development](#message-storage-outside-development).
 
 Wolverine creates three tables in the specified schema:
 
@@ -159,24 +162,24 @@ Wolverine creates three tables in the specified schema:
 
 ### Step 7: Program.cs Registration
 
-Wire up the Wolverine event bus in the API host's `Program.cs`:
+Wire up Wolverine in the API host's `Program.cs`:
 
 ```csharp
 // WebApplications/Billing.WebApi/Program.cs
-var connectionString = builder.Configuration.GetConnectionString("SqlServer")
-    ?? throw new InvalidOperationException("SqlServer connection string is required");
+var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
+    ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
 
-builder.AddWolverineEventBus<BillingDbContext>(connectionString, "wolverine_billing", opts =>
-{
-    opts.Discovery.IncludeAssembly(
-        typeof(Billing.Infrastructure.ServiceCollectionExtensions).Assembly);
-});
+builder.AddWolverineMessaging<BillingDbContext>(connectionString, BillingDbContext.WolverineSchema,
+[
+    typeof(Billing.Application.ServiceCollectionExtensions).Assembly,
+    typeof(Billing.Infrastructure.ServiceCollectionExtensions).Assembly
+]);
 ```
 
-The `AddWolverineEventBus<TDbContext>()` call:
+The `AddWolverineMessaging<TDbContext>()` call:
 - Registers `IEventBus` as `WolverineDbContextEventBus<TDbContext>`
 - Registers `ICommitStrategy` as `WolverineCommitStrategy<TDbContext>`
-- Configures Wolverine with RabbitMQ transport, SQL Server persistence, and EF Core transactions
+- Configures Wolverine with the transport chosen by `MessageBroker` (RabbitMQ or Azure Service Bus), SQL Server persistence, EF Core transactions, and the handler pipeline (`UseBuildingBlocksPipeline`)
 - Sets up per-BC schema for envelope tables
 - Resolves `Wolverine:AutoBuildMessageStorageOnStartup` (see below)
 
@@ -184,7 +187,7 @@ The `AddWolverineEventBus<TDbContext>()` call:
 
 ## Message Storage Outside Development
 
-`AddWolverineEventBus` sets `opts.AutoBuildMessageStorageOnStartup` from the `Wolverine:AutoBuildMessageStorageOnStartup` key (`BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/WolverineExtensions.cs:45-64`):
+`AddWolverineMessaging` sets `opts.AutoBuildMessageStorageOnStartup` from the `Wolverine:AutoBuildMessageStorageOnStartup` key (`BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/WolverineExtensions.cs:41-61`):
 
 | Config value | Effective mode |
 |--------------|----------------|
@@ -223,21 +226,21 @@ dotnet run --project WebApplications/Scheduling.WebApi -- resources setup
 
 Other useful commands are `resources list`, `resources check`, and `help`.
 
-The command builds the full host, so it needs the target's configuration: the connection string for the target database (`ConnectionStrings__DefaultConnection`, using the higher-privilege login that has DDL rights), the `ConnectionStrings__messaging` broker connection string, `MessagingFramework=Wolverine`, and the matching `ASPNETCORE_ENVIRONMENT`. Set these as environment variables (or the target's appsettings) before running. `resources setup` also creates broker resources, so the broker must be reachable. Without it the command logs connection retries to RabbitMQ and does not finish.
+The command builds the full host, so it needs the target's configuration: the connection string for the target database (`ConnectionStrings__DefaultConnection`, using the higher-privilege login that has DDL rights), the `ConnectionStrings__messaging` broker connection string, `MessageBroker` (defaults to `RabbitMq`), and the matching `ASPNETCORE_ENVIRONMENT`. Set these as environment variables (or the target's appsettings) before running. `resources setup` also creates broker resources, so the broker must be reachable. Without it the command logs connection retries to the broker and does not finish.
 
 ---
 
 ## Atomicity Flow
 
 ```
-1. TransactionBehavior calls BeginTransactionAsync()          (depth 1, DB transaction starts)
+1. TransactionMiddleware calls BeginTransactionAsync()        (depth 1, DB transaction starts)
 2. Handler runs → modifies entities → queues integration events
 3. UnitOfWork.SaveChangesAsync():
-   a. DispatchDomainEventsAsync() — MediatR rounds
+   a. DispatchDomainEventsAsync() — domain event rounds (IDomainEventDispatcher)
    b. PublishIntegrationEventsToOutboxAsync():
       → WolverineDbContextEventBus → IDbContextOutbox.PublishAsync() — buffered
    c. _context.SaveChangesAsync() — domain entities and outbox envelopes
-4. TransactionBehavior calls CloseTransactionAsync() at depth 0:
+4. TransactionMiddleware calls CloseTransactionAsync() at depth 0:
    a. Commit path (no exception, not rollback-only):
       i.   _transaction.CommitAsync()
       ii.  Commit succeeded → WolverineCommitStrategy.FlushAsync()
@@ -246,7 +249,7 @@ The command builds the full host, so it needs the target's configuration: the co
    b. Rollback path (any exception, including ValidationException):
       → queued integration events and the change tracker are cleared
       → RollbackAsync(); the envelopes written in step 3c roll back with the domain changes
-      → no flush; the original exception is rethrown by TransactionBehavior
+      → no flush; the original exception is rethrown by TransactionMiddleware
       → a failing rollback is logged as a warning and the original exception is kept
    c. Nested failure the caller caught (rollback-only), outer close has no exception:
       → same as (b), then InvalidOperationException
@@ -254,9 +257,11 @@ The command builds the full host, so it needs the target's configuration: the co
       → same as (b) (rollback and discard), the exception propagates; no flush
 ```
 
+This holds because `AddWolverineMessaging` makes every sending endpoint durable (`UseDurableOutboxOnAllSendingEndpoints()`, with `UseDurableInboxOnAllListeners()` on the receiving side) and the `DbContext` maps the envelope tables; with Wolverine's default buffered endpoints the envelope would only exist in memory until the flush. `WolverineOutboxDurabilityTests` checks the row on SQL Server.
+
 If the process crashes before step 4a commits, the domain changes and the envelopes roll back together. If it crashes after the commit but before the flush, the envelopes are already durable and are sent after restart. A flush that keeps failing on a running node has the same outcome: the envelopes stay in the outbox and may stay unsent until the node restarts.
 
-**Key difference from MassTransit:** With MassTransit, the bus outbox writes its row in the same transaction, and delivery happens separately after commit (see [08a](./08a-transactional-outbox-masstransit.md)). With Wolverine, the unit of work commits first, and then the strategy flushes the envelopes that the commit made durable.
+**Key difference from MassTransit (historical, see [08a](./08a-transactional-outbox-masstransit.md)):** With MassTransit, the bus outbox writes its row in the same transaction, and delivery happens separately after commit. With Wolverine, the unit of work commits first, and then the strategy flushes the envelopes that the commit made durable.
 
 **Why flush only at the outermost commit?** A nested `SaveChangesAsync()` may still be part of a transaction that rolls back. Flushing there would send messages for discarded work. Nested calls share one transaction, so the flush happens once, after the last commit.
 
@@ -276,7 +281,7 @@ After implementing the Wolverine outbox:
 
 ### DbContext Mapping
 - [ ] `MapWolverineEnvelopeStorage("wolverine_<bc_name>")` is in each participating DbContext's `OnModelCreating`
-- [ ] Schema name matches the `schemaName` in `AddWolverineEventBus<TDbContext>()`
+- [ ] Schema name matches the `schemaName` in `AddWolverineMessaging<TDbContext>()`
 
 ### DI Registration
 - [ ] `IEventBus` resolves to `WolverineDbContextEventBus<TDbContext>`
@@ -285,7 +290,7 @@ After implementing the Wolverine outbox:
 
 ### Functional Testing
 - [ ] Trigger a command that publishes an integration event
-- [ ] Verify the event is delivered to RabbitMQ (check RabbitMQ management UI)
+- [ ] Verify the event is delivered to the broker (RabbitMQ management UI, or the Aspire dashboard for Azure Service Bus)
 - [ ] Verify the consuming bounded context processes the event
 - [ ] Check `wolverine_<bc_name>.outgoing_envelopes` (should be empty after delivery)
 
@@ -297,6 +302,6 @@ After implementing the Wolverine outbox:
 
 ---
 
-> **Previous:** [08a — MassTransit Outbox Implementation](./08a-transactional-outbox-masstransit.md)
+> **Previous:** [08a — MassTransit Outbox Implementation](./08a-transactional-outbox-masstransit.md) (historical)
 
 > **Back to concepts:** [08 — Transactional Outbox Pattern](./08-transactional-outbox.md)

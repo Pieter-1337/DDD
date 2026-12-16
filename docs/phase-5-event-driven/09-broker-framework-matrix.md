@@ -1,4 +1,18 @@
-# Supported Messaging-Framework × Broker Matrix
+# Supported Messaging × Broker Matrix
+
+## Current matrix: Wolverine × broker
+
+Wolverine is the only messaging framework. MassTransit and MediatR were removed (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). The one remaining choice is the broker, set by `MessageBroker` (`RabbitMq` by default, or `AzureServiceBus`). `AddWolverineMessaging` picks the transport from it (`BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/WolverineExtensions.cs:98-126`).
+
+| Flow (Scheduling → Billing, `PatientCreatedIntegrationEvent`) | RabbitMq | Azure Service Bus |
+| --- | --- | --- |
+| Wolverine → Wolverine (conventional routing, integration events only) | Verified end to end through the AppHost after ADR-0004 | Wiring as in ADR-0003, plus the integration-event routing filter from ADR-0004. Not re-run after ADR-0004 |
+
+The Azure Service Bus emulator path has no management UI. Use the Aspire dashboard traces to follow messages. The historical two-framework matrix below is kept for the broker-alignment and interop history.
+
+## Historical: the two-framework matrix (before ADR-0004)
+
+Everything below this heading describes the `MessagingFramework` switch and the MassTransit interop bridge, which ADR-0004 removed. Do not use it as a description of the current code.
 
 This is the recorded-knowledge record of **which messaging-framework / message-broker
 combinations actually work in this system, which fail, and which are not wired** — so the
