@@ -30,14 +30,14 @@ public class GetAllPatientsQueryHandlerTests : SchedulingDbTestBase
             .With(p => p.Status = PatientStatus.Active.Name)
             .Build();
 
-        await GetMediator().Send(new CreatePatientCommand(patient1));
-        await GetMediator().Send(new CreatePatientCommand(patient2));
+        await InvokeAsync(new CreatePatientCommand(patient1));
+        await InvokeAsync(new CreatePatientCommand(patient2));
 
         var query = new GetAllPatientsQuery { Status = PatientStatus.Active.Name };
 
         // Act
         StartStopwatch();
-        var result = await GetMediator().Send(query);
+        var result = await InvokeAsync(query);
         StopStopwatch();
 
         // Assert
@@ -60,15 +60,15 @@ public class GetAllPatientsQueryHandlerTests : SchedulingDbTestBase
             .With(p => p.Status = PatientStatus.Active.Name)
             .Build();
 
-        var createResponse = await GetMediator().Send(new CreatePatientCommand(patientRequest));
+        var createResponse = await InvokeAsync(new CreatePatientCommand(patientRequest));
 
         // Suspend the patient
-        await GetMediator().Send(new SuspendPatientCommand { Id = createResponse.PatientId });
+        await InvokeAsync(new SuspendPatientCommand { Id = createResponse.PatientId });
 
         var query = new GetAllPatientsQuery { Status = PatientStatus.Suspended.Name };
 
         // Act
-        var result = await GetMediator().Send(query);
+        var result = await InvokeAsync(query);
 
         // Assert
         result.ShouldNotBeNull();
@@ -89,13 +89,13 @@ public class GetAllPatientsQueryHandlerTests : SchedulingDbTestBase
             .With(p => p.Status = PatientStatus.Active.Name)
             .Build();
 
-        await GetMediator().Send(new CreatePatientCommand(patientRequest));
+        await InvokeAsync(new CreatePatientCommand(patientRequest));
 
         // Query for deleted patients (none exist)
         var query = new GetAllPatientsQuery { Status = PatientStatus.Deleted.Name };
 
         // Act
-        var result = await GetMediator().Send(query);
+        var result = await InvokeAsync(query);
 
         // Assert
         result.ShouldNotBeNull();
@@ -122,17 +122,17 @@ public class GetAllPatientsQueryHandlerTests : SchedulingDbTestBase
             .With(p => p.Status = PatientStatus.Active.Name)
             .Build();
 
-        await GetMediator().Send(new CreatePatientCommand(activeRequest));
-        var suspendResponse = await GetMediator().Send(new CreatePatientCommand(toSuspendRequest));
+        await InvokeAsync(new CreatePatientCommand(activeRequest));
+        var suspendResponse = await InvokeAsync(new CreatePatientCommand(toSuspendRequest));
 
         // Suspend one patient
-        await GetMediator().Send(new SuspendPatientCommand { Id = suspendResponse.PatientId });
+        await InvokeAsync(new SuspendPatientCommand { Id = suspendResponse.PatientId });
 
         // Query for active only
         var query = new GetAllPatientsQuery { Status = PatientStatus.Active.Name };
 
         // Act
-        var result = await GetMediator().Send(query);
+        var result = await InvokeAsync(query);
 
         // Assert
         result.ShouldNotBeNull();

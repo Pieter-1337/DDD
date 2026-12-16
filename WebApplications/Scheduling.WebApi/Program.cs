@@ -37,17 +37,18 @@ builder.Services.AddHealthChecks()
 // Add infrastructure
 builder.Services.AddSchedulingInfrastructure(connectionString);
 builder.Services.AddSchedulingApplication();
-builder.Services.AddDefaultPipelineBehaviors();
 
 // Dev-only: create + migrate the Scheduling database on startup so booting a new
 // worktree slot requires no manual 'dotnet ef database update' step.
 builder.Services.AddHostedService<DatabaseMigrator>();
 
-// Add event-driven messaging (Wolverine; the broker comes from 'MessageBroker')
-builder.AddWolverineEventBus<SchedulingDbContext>(connectionString, "wolverine_scheduling", opts =>
-{
-    opts.Discovery.IncludeAssembly(typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly);
-});
+// Wolverine is the in-process mediator (commands/queries) and the messaging framework
+// (integration events; the broker comes from 'MessageBroker').
+builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, "wolverine_scheduling",
+[
+    typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
+    typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly
+]);
 
 // Add cookie auth
 builder.Services.AddOidcCookieAuth(builder.Configuration);

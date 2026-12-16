@@ -37,17 +37,18 @@ builder.Services.AddHealthChecks()
 //Add infrastructure
 builder.Services.AddBillingInfrastructure(connectionString);
 builder.Services.AddBillingApplication();
-builder.Services.AddDefaultPipelineBehaviors();
 
 // Dev-only: create + migrate the Billing database on startup so booting a new
 // worktree slot requires no manual 'dotnet ef database update' step.
 builder.Services.AddHostedService<DatabaseMigrator>();
 
-// Add event-driven messaging (Wolverine; the broker comes from 'MessageBroker')
-builder.AddWolverineEventBus<BillingDbContext>(connectionString, "wolverine_billing", opts =>
-{
-    opts.Discovery.IncludeAssembly(typeof(Billing.Infrastructure.ServiceCollectionExtensions).Assembly);
-});
+// Wolverine is the in-process mediator (commands/queries) and the messaging framework
+// (integration events; the broker comes from 'MessageBroker').
+builder.AddWolverineMessaging<BillingDbContext>(connectionString, "wolverine_billing",
+[
+    typeof(Billing.Application.ServiceCollectionExtensions).Assembly,
+    typeof(Billing.Infrastructure.ServiceCollectionExtensions).Assembly
+]);
 
 // Add cookie auth
 builder.Services.AddOidcCookieAuth(builder.Configuration);

@@ -1,5 +1,6 @@
 using BuildingBlocks.Tests;
 using Microsoft.Extensions.DependencyInjection;
+using System.Reflection;
 using Billing.Application;
 using Billing.Infrastructure.Persistence;
 
@@ -11,4 +12,10 @@ public class BillingDbTestBase : TestBase<BillingDbContext>
     {
         services.AddBillingApplication();
     }
+
+    protected override Assembly[] HandlerAssemblies =>
+    [
+        typeof(Billing.Application.ServiceCollectionExtensions).Assembly,
+        typeof(Billing.Infrastructure.ServiceCollectionExtensions).Assembly
+    ];
 }

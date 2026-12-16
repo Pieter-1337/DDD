@@ -1,4 +1,6 @@
+using BuildingBlocks.Enumerations;
 using BuildingBlocks.Tests;
+using FluentValidation;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Billing.Application.BillingProfiles.Commands;
 using Billing.Domain.BillingProfiles;
@@ -22,7 +24,7 @@ public class CreateBillingProfileCommandHandlerTests : BillingDbTestBase
 
         // Act
         StartStopwatch();
-        var response = await GetMediator().Send(command);
+        var response = await InvokeAsync(command);
         StopStopwatch();
 
         // Assert
@@ -51,9 +53,10 @@ public class CreateBillingProfileCommandHandlerTests : BillingDbTestBase
             FullName = "John Doe"
         });
 
-        var firstResponse = await GetMediator().Send(command);
+        var firstResponse = await InvokeAsync(command);
 
-        // Act - send same patient ID again
+        // Act - call the handler directly with the same patient ID: through the pipeline the
+        // validator rejects the duplicate first (see the next test)
         var duplicateCommand = new CreateBillingProfileCommand(new CreateBillingProfileRequest
         {
             PatientId = patientId,
@@ -61,10 +64,31 @@ public class CreateBillingProfileCommandHandlerTests : BillingDbTestBase
             FullName = "John Doe"
         });
 
-        var secondResponse = await GetMediator().Send(duplicateCommand);
+        var secondResponse = await new CreateBillingProfileCommandHandler(Uow).Handle(duplicateCommand, CancellationToken.None);
 
         // Assert - should return same profile (idempotent)
         secondResponse.Success.ShouldBeTrue();
         secondResponse.BillingProfileId.ShouldBe(firstResponse.BillingProfileId);
+    }
+
+    [TestMethod]
+    public async Task Handle_Should_BeRejectedByValidation_WhenDuplicate()
+    {
+        // Arrange
+        var command = new CreateBillingProfileCommand(new CreateBillingProfileRequest
+        {
+            PatientId = Guid.NewGuid(),
+            Email = "john@example.com",
+            FullName = "John Doe"
+        });
+
+        await InvokeAsync(command);
+
+        // Act
+        var exception = await Should.ThrowAsync<ValidationException>(async () => await InvokeAsync(command));
+
+        // Assert
+        exception.Errors.ShouldContain(e => e.ErrorCode == ErrorCode.Conflict.Value);
+        (await Uow.RepositoryFor<BillingProfile>().GetAllAsListAsync()).Count().ShouldBe(1);
     }
 }

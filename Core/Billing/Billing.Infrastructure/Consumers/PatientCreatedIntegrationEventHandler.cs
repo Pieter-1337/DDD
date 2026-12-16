@@ -1,7 +1,8 @@
 using Billing.Application.BillingProfiles.Commands;
 using IntegrationEvents.Scheduling;
-using MediatR;
+using BuildingBlocks.Infrastructure.Wolverine;
 using Microsoft.Extensions.Logging;
+using Wolverine;
 
 namespace Billing.Infrastructure.Consumers;
 
@@ -9,7 +10,7 @@ public class PatientCreatedIntegrationEventHandler
 {
     public async Task Handle(
         PatientCreatedIntegrationEvent message,
-        IMediator mediator,
+        IMessageBus bus,
         ILogger<PatientCreatedIntegrationEventHandler> logger,
         CancellationToken cancellationToken)
     {
@@ -26,6 +27,6 @@ public class PatientCreatedIntegrationEventHandler
                 FullName = $"{message.FirstName} {message.LastName}"
             });
 
-        await mediator.Send(command, cancellationToken);
+        await bus.InvokeCommandAsync(command, cancellationToken);
     }
 }

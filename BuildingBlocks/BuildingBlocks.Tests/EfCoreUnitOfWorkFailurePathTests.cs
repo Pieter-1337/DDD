@@ -4,7 +4,7 @@ using BuildingBlocks.Application.Interfaces;
 using BuildingBlocks.Application.Messaging;
 using BuildingBlocks.Domain.Events;
 using BuildingBlocks.Infrastructure.EfCore;
-using MediatR;
+using BuildingBlocks.Application.DomainEvents;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -95,15 +95,14 @@ public class EfCoreUnitOfWorkFailurePathTests
     }
 
     [TestMethod]
-    public async Task Rollback_ThatThrows_Should_NotMaskOriginalException_ThroughTransactionBehavior()
+    public async Task Rollback_ThatThrows_Should_NotMaskOriginalException_ThroughTransactionMiddleware()
     {
         var uow = new EfCoreUnitOfWork<TestDbContext>(_context);
-        var behavior = new BuildingBlocks.Application.Behaviors.TransactionBehavior<RollbackProbeCommand, int>(uow);
         _faults.FailRollback = true;
         var original = new InvalidOperationException("original");
 
         var thrown = await Should.ThrowAsync<InvalidOperationException>(async () =>
-            await behavior.Handle(new RollbackProbeCommand(), () => throw original, CancellationToken.None));
+            await RunThroughTransactionMiddlewareAsync(uow, () => throw original));
 
         thrown.ShouldBeSameAs(original);
     }
@@ -299,12 +298,12 @@ public class EfCoreUnitOfWorkFailurePathTests
     [TestMethod]
     public async Task CascadingDomainEvents_Should_BeDispatched()
     {
-        var mediator = new Mock<IMediator>();
+        var dispatcher = new Mock<IDomainEventDispatcher>();
         var entity = new EventfulEntity();
         var second = new TestDomainEvent("second");
         entity.Raise(new TestDomainEvent("first"));
         var published = new List<string>();
-        mediator.Setup(m => m.Publish(It.IsAny<IDomainEvent>(), It.IsAny<CancellationToken>()))
+        dispatcher.Setup(m => m.DispatchAsync(It.IsAny<IDomainEvent>(), It.IsAny<CancellationToken>()))
             .Callback<IDomainEvent, CancellationToken>((e, _) =>
             {
                 var name = ((TestDomainEvent)e).Name;
@@ -312,7 +311,7 @@ public class EfCoreUnitOfWorkFailurePathTests
                 if (name == "first") entity.Raise(second);
             })
             .Returns(Task.CompletedTask);
-        var uow = new EfCoreUnitOfWork<TestDbContext>(_context, mediator: mediator.Object);
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context, domainEventDispatcher: dispatcher.Object);
         uow.RepositoryFor<EventfulEntity>().Add(entity);
 
         await uow.SaveChangesAsync();
@@ -324,13 +323,13 @@ public class EfCoreUnitOfWorkFailurePathTests
     [TestMethod]
     public async Task DomainEvent_Should_StayOnEntity_WhenHandlerThrows_AndBeRedispatchedOnRetry()
     {
-        var mediator = new Mock<IMediator>();
+        var dispatcher = new Mock<IDomainEventDispatcher>();
         var entity = new EventfulEntity();
         entity.Raise(new TestDomainEvent("a"));
         entity.Raise(new TestDomainEvent("b"));
         var fail = true;
         var published = new List<string>();
-        mediator.Setup(m => m.Publish(It.IsAny<IDomainEvent>(), It.IsAny<CancellationToken>()))
+        dispatcher.Setup(m => m.DispatchAsync(It.IsAny<IDomainEvent>(), It.IsAny<CancellationToken>()))
             .Returns<IDomainEvent, CancellationToken>((e, _) =>
             {
                 var name = ((TestDomainEvent)e).Name;
@@ -338,7 +337,7 @@ public class EfCoreUnitOfWorkFailurePathTests
                 published.Add(name);
                 return Task.CompletedTask;
             });
-        var uow = new EfCoreUnitOfWork<TestDbContext>(_context, mediator: mediator.Object);
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context, domainEventDispatcher: dispatcher.Object);
         uow.RepositoryFor<EventfulEntity>().Add(entity);
 
         await Should.ThrowAsync<InvalidOperationException>(async () => await uow.SaveChangesAsync());
@@ -428,15 +427,14 @@ public class EfCoreUnitOfWorkFailurePathTests
     }
 
     [TestMethod]
-    public async Task DisposeFailure_Should_NotMaskOriginalException_ThroughTransactionBehavior()
+    public async Task DisposeFailure_Should_NotMaskOriginalException_ThroughTransactionMiddleware()
     {
         var uow = new EfCoreUnitOfWork<TestDbContext>(_context);
-        var behavior = new BuildingBlocks.Application.Behaviors.TransactionBehavior<RollbackProbeCommand, int>(uow);
         FailingDisposeTransaction.Enabled = true;
         var original = new InvalidOperationException("original");
 
         var thrown = await Should.ThrowAsync<InvalidOperationException>(async () =>
-            await behavior.Handle(new RollbackProbeCommand(), () => throw original, CancellationToken.None));
+            await RunThroughTransactionMiddlewareAsync(uow, () => throw original));
 
         thrown.ShouldBeSameAs(original);
     }
@@ -444,41 +442,41 @@ public class EfCoreUnitOfWorkFailurePathTests
     [TestMethod]
     public async Task DomainEventChain_OfExactlyMaxRounds_Should_Succeed()
     {
-        var (mediator, entity) = ChainedEvents(totalRounds: 100);
-        var uow = new EfCoreUnitOfWork<TestDbContext>(_context, mediator: mediator.Object);
+        var (dispatcher, entity) = ChainedEvents(totalRounds: 100);
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context, domainEventDispatcher: dispatcher.Object);
         uow.RepositoryFor<EventfulEntity>().Add(entity);
 
         await uow.SaveChangesAsync();
 
         entity.DomainEvents.ShouldBeEmpty();
-        mediator.Invocations.Count(i => i.Method.Name == nameof(IMediator.Publish)).ShouldBe(100);
+        dispatcher.Invocations.Count(i => i.Method.Name == nameof(IDomainEventDispatcher.DispatchAsync)).ShouldBe(100);
     }
 
     [TestMethod]
     public async Task EndlessDomainEventChain_Should_Throw_AndStop()
     {
-        var (mediator, entity) = ChainedEvents(totalRounds: int.MaxValue);
-        var uow = new EfCoreUnitOfWork<TestDbContext>(_context, mediator: mediator.Object);
+        var (dispatcher, entity) = ChainedEvents(totalRounds: int.MaxValue);
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context, domainEventDispatcher: dispatcher.Object);
         uow.RepositoryFor<EventfulEntity>().Add(entity);
 
         await Should.ThrowAsync<InvalidOperationException>(async () => await uow.SaveChangesAsync());
 
-        mediator.Invocations.Count(i => i.Method.Name == nameof(IMediator.Publish)).ShouldBe(100);
+        dispatcher.Invocations.Count(i => i.Method.Name == nameof(IDomainEventDispatcher.DispatchAsync)).ShouldBe(100);
     }
 
-    private static (Mock<IMediator> Mediator, EventfulEntity Entity) ChainedEvents(int totalRounds)
+    private static (Mock<IDomainEventDispatcher> Dispatcher, EventfulEntity Entity) ChainedEvents(int totalRounds)
     {
         var entity = new EventfulEntity();
         entity.Raise(new TestDomainEvent("1"));
-        var mediator = new Mock<IMediator>();
-        mediator.Setup(m => m.Publish(It.IsAny<IDomainEvent>(), It.IsAny<CancellationToken>()))
+        var dispatcher = new Mock<IDomainEventDispatcher>();
+        dispatcher.Setup(m => m.DispatchAsync(It.IsAny<IDomainEvent>(), It.IsAny<CancellationToken>()))
             .Callback<IDomainEvent, CancellationToken>((e, _) =>
             {
                 var n = int.Parse(((TestDomainEvent)e).Name);
                 if (n < totalRounds) entity.Raise(new TestDomainEvent((n + 1).ToString()));
             })
             .Returns(Task.CompletedTask);
-        return (mediator, entity);
+        return (dispatcher, entity);
     }
 
     // H: cancellation
@@ -505,24 +503,39 @@ public class EfCoreUnitOfWorkFailurePathTests
     // D at integration level: ValidationException after a save
 
     [TestMethod]
-    public async Task ValidationException_AfterSave_Should_RollBack_ThroughTransactionBehavior()
+    public async Task ValidationException_AfterSave_Should_RollBack_ThroughTransactionMiddleware()
     {
         var bus = NewEventBus();
         var uow = new EfCoreUnitOfWork<TestDbContext>(_context, eventBus: bus.Object);
-        var behavior = new BuildingBlocks.Application.Behaviors.TransactionBehavior<RollbackProbeCommand, int>(uow);
 
         await Should.ThrowAsync<FluentValidation.ValidationException>(async () =>
-            await behavior.Handle(new RollbackProbeCommand(), async () =>
+            await RunThroughTransactionMiddlewareAsync(uow, async () =>
             {
                 uow.QueueIntegrationEvent(NewEvent());
                 await AddAndSaveAsync(uow, "partial");
                 throw new FluentValidation.ValidationException("invalid");
-            }, CancellationToken.None));
+            }));
 
         (await ExistsInDatabaseAsync("partial")).ShouldBeFalse();
     }
 
     private record RollbackProbeCommand : BuildingBlocks.Application.Cqrs.Command<int>;
+
+    // The code Wolverine generates around a command handler: Before, try { handler; After } finally { Finally }.
+    private static async Task RunThroughTransactionMiddlewareAsync(IUnitOfWork uow, Func<Task> handler)
+    {
+        var middleware = new BuildingBlocks.Infrastructure.Wolverine.Middleware.TransactionMiddleware();
+        await middleware.BeforeAsync(new Wolverine.Envelope(new RollbackProbeCommand()), uow, CancellationToken.None);
+        try
+        {
+            await handler();
+            await middleware.AfterAsync(uow);
+        }
+        finally
+        {
+            await middleware.FinallyAsync(uow);
+        }
+    }
 
     private sealed class FaultInterceptor : DbTransactionInterceptor
     {

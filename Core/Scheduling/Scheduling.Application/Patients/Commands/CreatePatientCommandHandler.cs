@@ -1,10 +1,9 @@
 using BuildingBlocks.Application.Interfaces;
-using MediatR;
 using Scheduling.Domain.Patients;
 
 namespace Scheduling.Application.Patients.Commands;
 
-internal class CreatePatientCommandHandler : IRequestHandler<CreatePatientCommand, CreatePatientCommandResponse>
+public class CreatePatientCommandHandler
 {
     private readonly IUnitOfWork _uow;
 

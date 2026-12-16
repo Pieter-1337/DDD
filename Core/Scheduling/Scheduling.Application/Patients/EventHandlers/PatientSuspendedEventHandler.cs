@@ -1,6 +1,6 @@
+using BuildingBlocks.Application.DomainEvents;
 using BuildingBlocks.Application.Interfaces;
 using IntegrationEvents.Scheduling;
-using MediatR;
 using Microsoft.Extensions.Logging;
 using Scheduling.Domain.Patients.Events;
 
@@ -10,7 +10,7 @@ namespace Scheduling.Application.Patients.EventHandlers;
 /// Handles the PatientSuspendedEvent domain event.
 /// Logs the event and queues an integration event for cross-bounded-context communication.
 /// </summary>
-internal class PatientSuspendedEventHandler : INotificationHandler<PatientSuspendedEvent>
+internal class PatientSuspendedEventHandler : IDomainEventHandler<PatientSuspendedEvent>
 {
     private readonly ILogger<PatientSuspendedEventHandler> _logger;
     private readonly IUnitOfWork _unitOfWork;

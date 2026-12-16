@@ -1,7 +1,8 @@
 using System.Reflection;
+using BuildingBlocks.Application.Cqrs;
+using BuildingBlocks.Application.DomainEvents;
 using BuildingBlocks.Application.Interfaces;
 using BuildingBlocks.Application.Messaging;
-using FluentValidation;
 using JasperFx;
 using JasperFx.CodeGeneration.Model;
 using Microsoft.EntityFrameworkCore;
@@ -11,7 +12,7 @@ using Microsoft.Extensions.Hosting;
 using Wolverine;
 using Wolverine.AzureServiceBus;
 using Wolverine.EntityFrameworkCore;
-using Wolverine.ErrorHandling;
+using BuildingBlocks.Infrastructure.Wolverine.Middleware;
 using Wolverine.RabbitMQ;
 using Wolverine.SqlServer;
 
@@ -59,10 +60,20 @@ public static class WolverineExtensions
         return mode;
     }
 
-    public static IHostApplicationBuilder AddWolverineEventBus<TDbContext>(
+    /// <summary>
+    /// Wires Wolverine as both the in-process mediator (commands, queries) and the messaging
+    /// framework (integration events over RabbitMQ or Azure Service Bus, chosen by 'MessageBroker'),
+    /// with the transactional outbox in <typeparamref name="TDbContext"/>'s SQL Server database.
+    /// </summary>
+    /// <param name="handlerAssemblies">
+    /// Assemblies holding command/query handlers and integration-event consumers (typically the
+    /// context's Application and Infrastructure assemblies).
+    /// </param>
+    public static IHostApplicationBuilder AddWolverineMessaging<TDbContext>(
         this IHostApplicationBuilder builder,
         string dbConnectionString,
         string schemaName,
+        Assembly[] handlerAssemblies,
         Action<WolverineOptions>? configureWolverine = null)
         where TDbContext : DbContext
     {
@@ -87,6 +98,8 @@ public static class WolverineExtensions
         builder.UseWolverine(opts =>
         {
             // --- Transport branch (the only broker-specific code) ---
+            // Only integration events travel over the broker. Commands and queries are handled by
+            // Wolverine too now, and conventional routing would otherwise give each of them a queue.
             if (selection.Broker == BrokerNames.AzureServiceBus)
             {
                 // Emulator only: topology provisioning uses a separate HTTP management
@@ -95,7 +108,7 @@ public static class WolverineExtensions
                 // endpoint serves both planes. See ADR-0003.
                 opts.UseAzureServiceBus(selection.ConnectionString)
                     .AutoProvision()
-                    .UseConventionalRouting();
+                    .UseConventionalRouting(routing => routing.IncludeTypes(IsIntegrationEvent));
 
                 if (!string.IsNullOrWhiteSpace(adminConnectionString))
                 {
@@ -109,40 +122,21 @@ public static class WolverineExtensions
                 // (e.g. Aspire's amqp://guest:guest@localhost:5672).
                 opts.UseRabbitMq(new Uri(selection.ConnectionString))
                     .AutoProvision()
-                    .UseConventionalRouting();
+                    .UseConventionalRouting(routing => routing.IncludeTypes(IsIntegrationEvent));
             }
 
             // --- Broker-agnostic configuration (shared above the transport branch) ---
 
-            // Wolverine 6 flipped the default ServiceLocationPolicy to NotAllowed, which
-            // rejects our consumers' IMediator dispatch (MediatR resolves via IServiceProvider).
-            // Restore the 5.x default; AllowedButWarn keeps the reliance visible in logs. See ADR-0003.
-            opts.ServiceLocationPolicy = ServiceLocationPolicy.AllowedButWarn;
-
-            // Only discover handlers where the first parameter implements IIntegrationEvent.
-            // This prevents accidental handler registration for non-event types.
-            opts.Discovery.CustomizeHandlerDiscovery(q =>
-            {
-                q.Excludes.WithCondition("Non-IIntegrationEvent handlers", t =>
-                    !HasIntegrationEventHandlerMethod(t));
-            });
+            opts.UseBuildingBlocksPipeline(handlerAssemblies);
 
             // Configure transactional outbox with SQL Server (per-BC schema).
             // The at-least-once delivery guarantee is identical across both brokers.
             opts.PersistMessagesWithSqlServer(dbConnectionString, schemaName);
             opts.AutoBuildMessageStorageOnStartup = autoBuildMessageStorage;
 
-            // Use EF Core transactions for atomic outbox
+            // Enrols the DbContext's transaction in the outbox (IDbContextOutbox). The transaction
+            // itself is owned by the unit of work via TransactionMiddleware, not by AutoApplyTransactions.
             opts.UseEntityFrameworkCoreTransactions();
-
-            // Global on 'opts' so retries are identical across both brokers.
-            opts.OnException<ValidationException>().MoveToErrorQueue();
-            opts.OnException<ArgumentException>().MoveToErrorQueue();
-            opts.OnAnyException().RetryWithCooldown(
-                TimeSpan.FromSeconds(1),
-                TimeSpan.FromSeconds(5),
-                TimeSpan.FromSeconds(15),
-                TimeSpan.FromSeconds(30));
 
             configureWolverine?.Invoke(opts);
         });
@@ -150,12 +144,41 @@ public static class WolverineExtensions
         return builder;
     }
 
-    private static bool HasIntegrationEventHandlerMethod(Type type)
+    /// <summary>
+    /// The handler pipeline shared by the real hosts and the in-process test host: handler
+    /// discovery plus the middleware that used to be MediatR pipeline behaviours.
+    /// Order (outermost first): Transaction -> Logging -> Performance -> Validation -> handler.
+    /// Transaction is first so validators run inside the transaction and a validation failure
+    /// rolls back like any other exception.
+    /// </summary>
+    public static WolverineOptions UseBuildingBlocksPipeline(this WolverineOptions opts, params Assembly[] handlerAssemblies)
     {
-        return type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static)
-            .Any(m =>
-                m.Name is "Handle" or "HandleAsync" &&
-                m.GetParameters().FirstOrDefault()?.ParameterType
-                    .IsAssignableTo(typeof(IIntegrationEvent)) == true);
+        foreach (var assembly in handlerAssemblies)
+        {
+            opts.Discovery.IncludeAssembly(assembly);
+        }
+
+        // Domain-event handlers run in-process inside the unit of work that raised the event
+        // (IDomainEventDispatcher); they must never be picked up as message handlers.
+        opts.Discovery.CustomizeHandlerDiscovery(q =>
+            q.Excludes.WithCondition("Domain event handlers", IsDomainEventHandler));
+
+        // Every handled message runs in its own DI scope, and the unit of work, its DbContext,
+        // the (internal) validators and ICurrentUser are resolved from that scope by design.
+        opts.ServiceLocationPolicy = ServiceLocationPolicy.AlwaysAllowed;
+        opts.CodeGeneration.AlwaysUseServiceLocationFor<IUnitOfWork>();
+
+        opts.Policies.AddMiddleware(typeof(TransactionMiddleware), chain => chain.MessageType.IsAssignableTo(typeof(ICommand)));
+        opts.Policies.AddMiddleware(typeof(LoggingMiddleware));
+        opts.Policies.AddMiddleware(typeof(PerformanceMiddleware));
+        opts.Policies.Add<ValidationPolicy>();
+        opts.Policies.Add<IntegrationEventErrorPolicy>();
+
+        return opts;
     }
+
+    private static bool IsIntegrationEvent(Type type) => type.IsAssignableTo(typeof(IIntegrationEvent));
+
+    private static bool IsDomainEventHandler(Type type) =>
+        type.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IDomainEventHandler<>));
 }

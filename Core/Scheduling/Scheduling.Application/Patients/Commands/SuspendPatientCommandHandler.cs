@@ -1,10 +1,9 @@
 using BuildingBlocks.Application.Interfaces;
-using MediatR;
 using Scheduling.Domain.Patients;
 
 namespace Scheduling.Application.Patients.Commands;
 
-internal class SuspendPatientCommandHandler : IRequestHandler<SuspendPatientCommand, SuspendPatientCommandResponse>
+public class SuspendPatientCommandHandler
 {
     private readonly IUnitOfWork _uow;
 
