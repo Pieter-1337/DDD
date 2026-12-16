@@ -471,7 +471,7 @@ public class PatientCreatedIntegrationEventHandler
 }
 ```
 
-**When to use:** Most cases. MassTransit's retry + DLQ is usually enough.
+**When to use:** Most cases. Wolverine's retry + error queue is usually enough.
 
 ### Pattern 2: Graceful Degradation
 
@@ -492,7 +492,7 @@ protected override async Task HandleAsync(
         _logger.LogInformation("Profile already exists, skipping");
         return;
     }
-    // Other exceptions bubble up -> retry -> DLQ (logged by base class)
+    // Other exceptions bubble up -> retry -> DLQ (Wolverine logs the failure)
 }
 
 ### Pattern 3: Circuit Breaker

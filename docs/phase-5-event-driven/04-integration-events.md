@@ -24,8 +24,8 @@ This document covers:
 Domain Events (Internal)                Integration Events (External)
 +-----------------------------------+   +-----------------------------------+
 | - Raised by entities               |   | - Published to RabbitMQ           |
-| - Dispatched via MediatR           |   | - Cross bounded context           |
-| - INotificationHandler<T>          |   | - Queued by domain event handlers |
+| - Dispatched in-process (`IDomainEventDispatcher`) | | - Cross bounded context |
+| - `IDomainEventHandler<T>`         |   | - Queued by domain event handlers |
 | - Internal side effects            |-->| - Written to outbox in SaveChanges, sent after commit |
 |   (logging, audit, etc.)           |   | - Discarded on rollback           |
 | - Bridge to integration events     |   | - Durability, retry, DLQ          |
@@ -792,9 +792,9 @@ public record PaymentReceivedIntegrationEvent : IntegrationEventBase
 - [ ] Events inherit from `IntegrationEventBase`
 - [ ] Events located in `Shared/IntegrationEvents/{BoundedContext}/`
 - [ ] Domain event handlers queue integration events via `_uow.QueueIntegrationEvent()`
-- [ ] Domain event handlers implement `INotificationHandler<TDomainEvent>`
+- [ ] Domain event handlers implement `IDomainEventHandler<TDomainEvent>`
 - [ ] Command handlers are clean (just entity ops + save)
-- [ ] Handlers registered in MassTransit
+- [ ] Consumers registered (Wolverine discovers them; `AddWolverineMessaging`)
 - [ ] Each handler has its own queue (verified in RabbitMQ UI)
 - [ ] Handler logs message receipt and processing
 - [ ] Integration events visible in RabbitMQ Management UI
@@ -805,15 +805,15 @@ public record PaymentReceivedIntegrationEvent : IntegrationEventBase
 
 ```csharp
 // Core/Scheduling/Scheduling.Application/Appointments/EventHandlers/AppointmentScheduledEventHandler.cs
+using BuildingBlocks.Application.DomainEvents;
 using BuildingBlocks.Application.Interfaces;
-using MediatR;
 using Microsoft.Extensions.Logging;
 using Scheduling.Domain.Appointments.Events;
 using Shared.IntegrationEvents.Scheduling;
 
 namespace Scheduling.Application.Appointments.EventHandlers;
 
-public class AppointmentScheduledEventHandler : INotificationHandler<AppointmentScheduledEvent>
+internal class AppointmentScheduledEventHandler : IDomainEventHandler<AppointmentScheduledEvent>
 {
     private readonly ILogger<AppointmentScheduledEventHandler> _logger;
     private readonly IUnitOfWork _unitOfWork;

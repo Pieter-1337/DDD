@@ -7,12 +7,12 @@ The Transactional Outbox Pattern solves the dual-write problem: ensuring databas
 This document covers:
 - The crash gap problem with naive publish-after-commit
 - How the outbox pattern provides atomicity
-- MassTransit's EF Core outbox (3 tables, Bus vs Consumer outbox)
+- MassTransit's EF Core outbox (3 tables, Bus vs Consumer outbox), historical: removed in issue #37
 - Wolverine outbox, the current implementation (separate schema approach)
 - Comparison and key takeaways
 
 For step-by-step implementation guides, see:
-- [08a — MassTransit Outbox Implementation](./08a-transactional-outbox-masstransit.md)
+- [08a — MassTransit Outbox Implementation](./08a-transactional-outbox-masstransit.md) (historical)
 - [08b — Wolverine Outbox Implementation](./08b-transactional-outbox-wolverine.md)
 
 **Key Pattern:** Integration events are written to an outbox TABLE in the same database transaction as domain data. A background service reads from the outbox and delivers to the message broker. If the process crashes after commit, events remain in the outbox and are delivered on restart.

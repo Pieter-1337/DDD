@@ -4,6 +4,8 @@
 
 **Purpose**: This document tracks potential improvements and gaps in the DDD learning project. These are not immediate tasks, but areas worth revisiting to deepen understanding or address architectural risks.
 
+**Note**: MassTransit and MediatR were removed in issue #37; Wolverine is the mediator and the only messaging framework ([ADR-0004](adr/0004-wolverine-only-messaging-and-mediator.md)). Items that name them describe the state at the review date (or are marked done); read them as history.
+
 ---
 
 ## High Priority

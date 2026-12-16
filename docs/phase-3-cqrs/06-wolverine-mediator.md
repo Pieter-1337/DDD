@@ -13,11 +13,11 @@ This page describes how commands, queries and events are handled in the repo **t
 | Domain events | `IDomainEventHandler<TEvent>`, dispatched in-process by the unit of work |
 | Integration events | `IUnitOfWork.QueueIntegrationEvent(...)` → Wolverine outbox → broker → Wolverine consumer |
 
-No project under `Core/` references Wolverine, except an `Infrastructure` project that holds consumers (today only `Billing.Infrastructure`). The Wolverine wiring lives in `BuildingBlocks.Infrastructure.Wolverine`.
+The Wolverine wiring lives in `BuildingBlocks.Infrastructure.Wolverine` (`WolverineExtensions.cs`). Of the `Core/` projects, only `Billing.Infrastructure` references it (for its consumers and outbox mapping). `Scheduling.Infrastructure` and the Application/Domain projects do not.
 
 ## A command
 
-The message and its validator are unchanged from the MediatR version:
+The message and its validator (abridged from `Core/Scheduling/Scheduling.Application/Patients/Commands/SuspendPatientCommand.cs`; the real validator uses a private `BeAValidPatientAsync` method):
 
 ```csharp
 public record SuspendPatientCommand : Command<SuspendPatientCommandResponse>
@@ -62,12 +62,23 @@ Queries work the same way with `Query<TResponse>`; they get no transaction.
 
 Controllers stay thin and inject `IMessageBus`:
 
+Abridged from `WebApplications/Scheduling.WebApi/Controllers/PatientsController.cs` (line 15 onward):
+
 ```csharp
-public class PatientsController(IMessageBus bus) : ControllerBase
+public class PatientsController : ControllerBase
 {
+    private readonly IMessageBus _bus;
+    public PatientsController(IMessageBus bus)
+    {
+        _bus = bus;
+    }
+
     [HttpPost("{patientId}/suspend")]
     public async Task<IActionResult> SuspendPatientAsync(Guid patientId)
-        => Ok(await bus.InvokeCommandAsync(new SuspendPatientCommand { Id = patientId }));
+    {
+        var response = await _bus.InvokeCommandAsync(new SuspendPatientCommand { Id = patientId });
+        return Ok(response);
+    }
 }
 ```
 
@@ -114,6 +125,39 @@ public class OnboardPatientCommandHandler
 
 An orchestration handler only dispatches; it does no database work of its own. If the second child fails, the first one stays committed.
 
+The repo's own example is in `BuildingBlocks/BuildingBlocks.Tests/Pipeline/PipelineFixtures.cs` (test-only messages, but the same shape as production code). `CreateThings` is the orchestration, `CreateThing` the transactional child:
+
+```csharp
+public record CreateThings(params string[] Names) : OrchestrationCommand<int>
+{
+    public bool SwallowChildFailures { get; init; }
+}
+
+public class CreateThingsHandler
+{
+    public async Task<int> Handle(CreateThings command, IMessageBus bus, CancellationToken cancellationToken)
+    {
+        var created = 0;
+
+        foreach (var name in command.Names)
+        {
+            try
+            {
+                await bus.InvokeCommandAsync(new CreateThing(name), cancellationToken);
+                created++;
+            }
+            catch (InvalidOperationException) when (command.SwallowChildFailures)
+            {
+            }
+        }
+
+        return created;
+    }
+}
+```
+
+Each `CreateThing` commits or rolls back on its own. With `SwallowChildFailures` false (the default), the first failing child stops the loop and the exception reaches the caller; the children that already committed stay committed.
+
 ## Domain events
 
 Domain events are **not** Wolverine messages. They run in-process, inside the unit of work that raised them, before the save:
@@ -141,15 +185,27 @@ Publishing has not changed: a domain-event handler queues the integration event 
 
 The consumer is a Wolverine handler in the consuming context's `Infrastructure/Consumers`:
 
+The real consumer is `Core/Billing/Billing.Infrastructure/Consumers/PatientCreatedIntegrationEventHandler.cs`, abridged:
+
 ```csharp
 public class PatientCreatedIntegrationEventHandler
 {
-    public async Task Handle(PatientCreatedIntegrationEvent message, IMessageBus bus, CancellationToken cancellationToken)
-        => await bus.InvokeCommandAsync(new CreateBillingProfileCommand(...), cancellationToken);
+    public async Task Handle(
+        PatientCreatedIntegrationEvent message,
+        IMessageBus bus,
+        ILogger<PatientCreatedIntegrationEventHandler> logger,
+        CancellationToken cancellationToken)
+    {
+        logger.LogInformation("Creating billing profile for patient {PatientId} ({FullName})", ...);
+
+        var command = new CreateBillingProfileCommand(new CreateBillingProfileRequest { ... });
+
+        await bus.InvokeCommandAsync(command, cancellationToken);
+    }
 }
 ```
 
-The consumer itself has no transaction; the command it dispatches has. On failure the message is retried with cooldowns (1 s, 5 s, 15 s, 30 s); `ValidationException` and `ArgumentException` go straight to the error queue.
+The consumer itself has no transaction; the command it dispatches has. Redelivery is safe: `CreateBillingProfileCommand` returns the existing profile, so a second delivery of the same event is a no-op. On failure the message is retried with cooldowns (1 s, 5 s, 15 s, 30 s); `ValidationException` and `ArgumentException` go straight to the error queue.
 
 ## Host wiring
 
