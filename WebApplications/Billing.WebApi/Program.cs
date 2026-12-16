@@ -44,7 +44,7 @@ builder.Services.AddHostedService<DatabaseMigrator>();
 
 // Wolverine is the in-process mediator (commands/queries) and the messaging framework
 // (integration events; the broker comes from 'MessageBroker').
-builder.AddWolverineMessaging<BillingDbContext>(connectionString, "wolverine_billing",
+builder.AddWolverineMessaging<BillingDbContext>(connectionString, BillingDbContext.WolverineSchema,
 [
     typeof(Billing.Application.ServiceCollectionExtensions).Assembly,
     typeof(Billing.Infrastructure.ServiceCollectionExtensions).Assembly

@@ -173,6 +173,8 @@ public static class WolverineExtensions
 
         // Every handled message runs in its own DI scope, and the unit of work, its DbContext,
         // the (internal) validators and ICurrentUser are resolved from that scope by design.
+        // AllowedButWarn would log a service-location warning for practically every handler chain,
+        // for a pattern that is intentional here, so the warnings would only bury real ones.
         opts.ServiceLocationPolicy = ServiceLocationPolicy.AlwaysAllowed;
         opts.CodeGeneration.AlwaysUseServiceLocationFor<IUnitOfWork>();
 

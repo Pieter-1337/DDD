@@ -38,7 +38,10 @@ public record CreateThingThenDispatch(string Name) : Command<ThingResult>
     public bool SwallowNestedFailure { get; init; }
 }
 
-public record CreateThingThenQuery(string Name) : Command<bool>;
+public record CreateThingThenQuery(string Name) : Command<bool>
+{
+    public bool SwallowQueryRejection { get; init; }
+}
 
 public record CreateThings(params string[] Names) : OrchestrationCommand<int>
 {
@@ -61,8 +64,10 @@ public class CreateThingHandler(IUnitOfWork uow)
 {
     public const string FailingName = "bad";
 
-    public async Task<ThingResult> Handle(CreateThing command, CancellationToken cancellationToken)
+    public async Task<ThingResult> Handle(CreateThing command, PipelineProbe probe, CancellationToken cancellationToken)
     {
+        probe.HandlerUnitsOfWork.Add(RuntimeHelpers.GetHashCode(uow));
+
         var entity = new TestEntity { Name = command.Name };
         uow.RepositoryFor<TestEntity>().Add(entity);
 
@@ -144,7 +149,14 @@ public class CreateThingThenQueryHandler(IUnitOfWork uow)
         uow.RepositoryFor<TestEntity>().Add(new TestEntity { Name = command.Name });
         await uow.SaveChangesAsync(cancellationToken);
 
-        return await bus.InvokeQueryAsync(new ThingExists(command.Name), cancellationToken);
+        try
+        {
+            return await bus.InvokeQueryAsync(new ThingExists(command.Name), cancellationToken);
+        }
+        catch (InvalidOperationException) when (command.SwallowQueryRejection)
+        {
+            return false;
+        }
     }
 }
 
@@ -260,6 +272,7 @@ public sealed class PipelineProbe
     public ConcurrentQueue<string> PublishedIntegrationEvents { get; } = new();
     public ConcurrentQueue<LogEntry> Logs { get; } = new();
     public ConcurrentBag<int> ValidatorUnitsOfWork { get; } = [];
+    public ConcurrentBag<int> HandlerUnitsOfWork { get; } = [];
     public List<string> DomainEvents { get; } = [];
     public int Flushes;
     public bool FailFlush;
@@ -269,6 +282,7 @@ public sealed class PipelineProbe
         PublishedIntegrationEvents.Clear();
         Logs.Clear();
         ValidatorUnitsOfWork.Clear();
+        HandlerUnitsOfWork.Clear();
         DomainEvents.Clear();
         Flushes = 0;
         FailFlush = false;

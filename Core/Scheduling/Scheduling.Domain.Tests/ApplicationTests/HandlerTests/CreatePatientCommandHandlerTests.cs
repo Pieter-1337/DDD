@@ -52,7 +52,7 @@ public class CreatePatientCommandHandlerTests : SchedulingDbTestBase
     }
 
     [TestMethod]
-    public async Task Handle_Should_WritePatientCreatedIntegrationEvent_ToTheOutbox()
+    public async Task Handle_Should_QueuePatientCreatedIntegrationEvent_ForPublishing()
     {
         // Arrange
         var request = Builder<CreatePatientRequest>.CreateNew()

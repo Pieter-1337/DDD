@@ -1,4 +1,3 @@
-using BuildingBlocks.Application.Messaging;
 using FluentValidation;
 using JasperFx;
 using JasperFx.CodeGeneration;
@@ -17,7 +16,7 @@ internal sealed class IntegrationEventErrorPolicy : IHandlerPolicy
 {
     public void Apply(IReadOnlyList<HandlerChain> chains, GenerationRules rules, IServiceContainer container)
     {
-        foreach (var chain in chains.Where(c => c.MessageType.IsAssignableTo(typeof(IIntegrationEvent))))
+        foreach (var chain in chains.Where(c => WolverineExtensions.IsIntegrationEvent(c.MessageType)))
         {
             chain.OnException<ValidationException>().MoveToErrorQueue();
             chain.OnException<ArgumentException>().MoveToErrorQueue();

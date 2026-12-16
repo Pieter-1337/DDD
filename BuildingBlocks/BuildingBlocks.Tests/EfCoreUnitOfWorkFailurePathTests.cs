@@ -95,14 +95,14 @@ public class EfCoreUnitOfWorkFailurePathTests
     }
 
     [TestMethod]
-    public async Task Rollback_ThatThrows_Should_NotMaskOriginalException_ThroughTransactionMiddleware()
+    public async Task Rollback_ThatThrows_Should_NotMaskOriginalException_WhenCalledInMiddlewareOrder()
     {
         var uow = new EfCoreUnitOfWork<TestDbContext>(_context);
         _faults.FailRollback = true;
         var original = new InvalidOperationException("original");
 
         var thrown = await Should.ThrowAsync<InvalidOperationException>(async () =>
-            await RunThroughTransactionMiddlewareAsync(uow, () => throw original));
+            await RunInMiddlewareOrderAsync(uow, () => throw original));
 
         thrown.ShouldBeSameAs(original);
     }
@@ -427,14 +427,14 @@ public class EfCoreUnitOfWorkFailurePathTests
     }
 
     [TestMethod]
-    public async Task DisposeFailure_Should_NotMaskOriginalException_ThroughTransactionMiddleware()
+    public async Task DisposeFailure_Should_NotMaskOriginalException_WhenCalledInMiddlewareOrder()
     {
         var uow = new EfCoreUnitOfWork<TestDbContext>(_context);
         FailingDisposeTransaction.Enabled = true;
         var original = new InvalidOperationException("original");
 
         var thrown = await Should.ThrowAsync<InvalidOperationException>(async () =>
-            await RunThroughTransactionMiddlewareAsync(uow, () => throw original));
+            await RunInMiddlewareOrderAsync(uow, () => throw original));
 
         thrown.ShouldBeSameAs(original);
     }
@@ -500,16 +500,20 @@ public class EfCoreUnitOfWorkFailurePathTests
         (await ExistsInDatabaseAsync("dropped")).ShouldBeFalse();
     }
 
-    // D at integration level: ValidationException after a save
+    // D: ValidationException after a save, with the middleware calls made in the order Wolverine generates them.
+    // Unit-of-work level only (the *_WhenCalledInMiddlewareOrder tests use a hand-written replica, not the
+    // generated code). The real pipeline is covered by WolverinePipelineTests:
+    // Command_Should_RollBack_WhenTheHandlerThrowsValidationExceptionAfterSaving and
+    // Command_Should_RollBack_AndRethrowTheOriginalException_WhenTheHandlerThrowsAfterSaving.
 
     [TestMethod]
-    public async Task ValidationException_AfterSave_Should_RollBack_ThroughTransactionMiddleware()
+    public async Task ValidationException_AfterSave_Should_RollBack_WhenCalledInMiddlewareOrder()
     {
         var bus = NewEventBus();
         var uow = new EfCoreUnitOfWork<TestDbContext>(_context, eventBus: bus.Object);
 
         await Should.ThrowAsync<FluentValidation.ValidationException>(async () =>
-            await RunThroughTransactionMiddlewareAsync(uow, async () =>
+            await RunInMiddlewareOrderAsync(uow, async () =>
             {
                 uow.QueueIntegrationEvent(NewEvent());
                 await AddAndSaveAsync(uow, "partial");
@@ -521,8 +525,8 @@ public class EfCoreUnitOfWorkFailurePathTests
 
     private record RollbackProbeCommand : BuildingBlocks.Application.Cqrs.Command<int>;
 
-    // The code Wolverine generates around a command handler: Before, try { handler; After } finally { Finally }.
-    private static async Task RunThroughTransactionMiddlewareAsync(IUnitOfWork uow, Func<Task> handler)
+    // A replica of the code Wolverine generates around a command handler (not the generated code itself): Before, try { handler; After } finally { Finally }.
+    private static async Task RunInMiddlewareOrderAsync(IUnitOfWork uow, Func<Task> handler)
     {
         var middleware = new BuildingBlocks.Infrastructure.Wolverine.Middleware.TransactionMiddleware();
         await middleware.BeforeAsync(new Wolverine.Envelope(new RollbackProbeCommand()), uow, CancellationToken.None);

@@ -89,7 +89,7 @@ public class WolverinePipelineTests : TestBase<TestDbContext>
     // Validation and authorization
 
     [TestMethod]
-    public async Task Validator_Should_StopTheHandler_WithEveryFailure()
+    public async Task Validator_Should_StopTheHandler_AndReportTheFailure()
     {
         var thrown = await Should.ThrowAsync<ValidationException>(async () => await InvokeAsync(new CreateThing("")));
 
@@ -253,6 +253,16 @@ public class WolverinePipelineTests : TestBase<TestDbContext>
     }
 
     [TestMethod]
+    public async Task Query_DispatchedInsideATransactionalCommand_Should_BeRejected_AndRollBackTheCommand_EvenWhenCaught()
+    {
+        var thrown = await Should.ThrowAsync<InvalidOperationException>(
+            async () => await InvokeAsync(new CreateThingThenQuery("a") { SwallowQueryRejection = true }));
+
+        thrown.Message.ShouldContain("rolled back");
+        (await IsCommittedAsync("a")).ShouldBeFalse();
+    }
+
+    [TestMethod]
     public async Task Query_DispatchedInsideATransactionalCommand_Should_BeRejected_AndRollBackTheCommand()
     {
         var thrown = await Should.ThrowAsync<InvalidOperationException>(
@@ -269,8 +279,10 @@ public class WolverinePipelineTests : TestBase<TestDbContext>
         await InvokeAsync(new CreateThing("a"));
 
         scopes.OuterUnitOfWork.ShouldNotBe(scopes.NestedUnitOfWork);
-        // One validator instance, built with the unit of work its handler then used to save "a".
+        // One validator instance, built with the very unit of work its handler then used to save "a".
         _probe.ValidatorUnitsOfWork.Count.ShouldBe(1);
+        _probe.HandlerUnitsOfWork.Count.ShouldBe(1);
+        _probe.ValidatorUnitsOfWork.Single().ShouldBe(_probe.HandlerUnitsOfWork.Single());
         (await IsCommittedAsync("a")).ShouldBeTrue();
     }
 

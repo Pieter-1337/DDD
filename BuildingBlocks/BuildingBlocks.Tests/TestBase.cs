@@ -92,6 +92,23 @@ public abstract class TestBase<TContext> : ValidatorTestBase where TContext : Db
         DbContext.Database.EnsureCreated();
     }
 
+    // Runs once per derived test class (classes of a context run one after another): stops and disposes
+    // the host this class used, so no started Wolverine host lingers until the test process exits.
+    // A later class of the same context simply builds its own host again.
+    [ClassCleanup(InheritanceBehavior.BeforeEachDerivedClass)]
+    public static async Task DisposeHostsAsync()
+    {
+        foreach (var key in Hosts.Keys.ToArray())
+        {
+            if (Hosts.TryRemove(key, out var lazy) && lazy.IsValueCreated)
+            {
+                var host = lazy.Value.Host;
+                await host.StopAsync();
+                host.Dispose();
+            }
+        }
+    }
+
     [TestCleanup]
     public override void TestCleanup()
     {

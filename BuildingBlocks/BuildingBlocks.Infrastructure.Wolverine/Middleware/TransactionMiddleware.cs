@@ -21,6 +21,18 @@ public sealed class TransactionMiddleware
 
     internal static bool IsCommandTransactionActive => Ambient.Value is not null;
 
+    /// <summary>
+    /// Marks the open command transaction rollback-only: the handler dispatched something that must
+    /// not run inside it, and swallowing that rejection must not let the command commit.
+    /// </summary>
+    internal static void MarkActiveTransactionRollbackOnly()
+    {
+        if (Ambient.Value is { } open)
+        {
+            open.RollbackOnly = true;
+        }
+    }
+
     // Not 'async' on purpose: the AsyncLocal must be set in the generated handler's own execution
     // context so that it flows into the handler and is dropped again when that handler returns.
     public Task BeforeAsync(Envelope envelope, IUnitOfWork unitOfWork, CancellationToken cancellationToken)
@@ -34,7 +46,7 @@ public sealed class TransactionMiddleware
 
         if (Ambient.Value is { } outer)
         {
-            outer.NestedCommandRejected = true;
+            outer.RollbackOnly = true;
             throw new InvalidOperationException(
                 $"'{command.GetType().Name}' was dispatched from inside another transactional command. " +
                 "Each dispatched command runs in its own scope with its own transaction, so the two would not be atomic. " +
@@ -62,12 +74,12 @@ public sealed class TransactionMiddleware
         // Cleared first: a failed commit already rolled back inside the unit of work.
         _own = null;
 
-        if (own.NestedCommandRejected)
+        if (own.RollbackOnly)
         {
             await unitOfWork.CloseTransactionAsync(new CommandFailedException(), CancellationToken.None);
             throw new InvalidOperationException(
-                "The transaction was rolled back because the handler dispatched a nested transactional command, even though that failure was handled. " +
-                "Let the exception propagate, or coordinate the commands from an OrchestrationCommand.");
+                "The transaction was rolled back because the handler dispatched a nested transactional command or a query through the bus, even though that failure was handled. " +
+                "Let the exception propagate, read through the handler's IUnitOfWork, or coordinate the commands from an OrchestrationCommand.");
         }
 
         // Commit deliberately ignores the request token: cancelling after the handler finished
@@ -91,7 +103,7 @@ public sealed class TransactionMiddleware
 
     private sealed class OpenTransaction
     {
-        public volatile bool NestedCommandRejected;
+        public volatile bool RollbackOnly;
     }
 
     // The unit of work only needs to know that the command failed; the real exception is already

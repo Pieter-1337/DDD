@@ -44,7 +44,7 @@ builder.Services.AddHostedService<DatabaseMigrator>();
 
 // Wolverine is the in-process mediator (commands/queries) and the messaging framework
 // (integration events; the broker comes from 'MessageBroker').
-builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, "wolverine_scheduling",
+builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingDbContext.WolverineSchema,
 [
     typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
     typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly

@@ -40,6 +40,7 @@ internal sealed class DomainEventDispatcher : IDomainEventDispatcher
         {
             foreach (var handler in serviceProvider.GetServices<IDomainEventHandler<TEvent>>())
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 await handler.Handle((TEvent)domainEvent, cancellationToken);
             }
         }

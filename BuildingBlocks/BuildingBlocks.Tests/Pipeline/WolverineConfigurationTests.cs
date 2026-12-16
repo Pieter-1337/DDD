@@ -12,7 +12,8 @@ namespace BuildingBlocks.Tests.Pipeline;
 
 /// <summary>
 /// Configuration facts of UseBuildingBlocksPipeline that have no observable behaviour in a fast test:
-/// which chains carry retry rules, and which message types may be routed to the broker.
+/// which chains carry retry rules, and which types the broker-routing predicate (IsIntegrationEvent) accepts.
+/// The predicate is checked in isolation; broker routing itself needs a real broker.
 /// </summary>
 [TestClass]
 public class WolverineConfigurationTests
@@ -46,7 +47,7 @@ public class WolverineConfigurationTests
     }
 
     [TestMethod]
-    public void OnlyIntegrationEvents_Should_BeRoutedToTheBroker()
+    public void IsIntegrationEvent_Should_MatchOnlyIntegrationEvents()
     {
         WolverineExtensions.IsIntegrationEvent(typeof(ThingImported)).ShouldBeTrue();
         WolverineExtensions.IsIntegrationEvent(typeof(TestIntegrationEvent)).ShouldBeTrue();
