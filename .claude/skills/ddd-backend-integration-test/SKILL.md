@@ -170,7 +170,7 @@ Query validators that check existence run in the pipeline, so a missing id throw
 ## Gotchas
 
 - Read results through `Uow` or `DbContext` after `InvokeAsync`, not from an object you held before the command. The handler used its own `DbContext`, and the test's one is cleared after each command.
-- A query dispatched from inside a command runs in its own scope. It does not see the command's uncommitted changes (ADR-0004, open risks).
+- A query dispatched from inside a transactional command is rejected with `InvalidOperationException` (`QueryInsideTransactionGuard`, ADR-0004 decision 1). Test that path with `Should.ThrowAsync<InvalidOperationException>`, not by expecting the query's result.
 - Retries do not apply to commands or queries, so a failing command fails the test once.
 
 ## Step 5 — Run
@@ -182,3 +182,15 @@ dotnet test Core\<Context>\<Context>.Tests
 ## When you need real migrations / provider-specific SQL
 
 These tests use SQLite + `EnsureCreated()`, so they don't cover migrations, `HasData` seeds, or SQL-Server-specific behavior. Those are out of scope here. Verify them by running the WebApi against LocalDB (see `ddd-ef-migration` / `ddd-ef-seed`).
+
+## SQL Server LocalDB tests (`[TestCategory("Integration")]`)
+
+The exception to the SQLite rule is `BuildingBlocks/BuildingBlocks.Tests/Pipeline/WolverineOutboxDurabilityTests.cs`. It proves outbox durability with the production wiring (`AddWolverineMessaging`) on SQL Server, which SQLite cannot do. Copy this pattern when a test needs a real SQL Server provider:
+
+- Mark the class `[TestClass]` and `[TestCategory("Integration")]`.
+- `[ClassInitialize]` creates a uniquely named database on `(localdb)\MSSQLLocalDB` through `master`. If that fails with `SqlException`, `PlatformNotSupportedException` or `InvalidOperationException`, store the reason and return.
+- `[TestInitialize]` calls `Assert.Inconclusive(reason)` when LocalDB is missing, so the test reports Inconclusive rather than Failed.
+- `[ClassCleanup]` stops the host, clears pools with `SqlConnection.ClearAllPools()`, and runs `ALTER DATABASE ... SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE`.
+- The DbContext maps Wolverine's storage with `MapWolverineEnvelopeStorage(schema)`, as in `ddd-integration-event`.
+
+To skip these tests locally, filter them out: `dotnet test DDD.sln --filter "TestCategory!=Integration"`.

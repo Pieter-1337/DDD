@@ -36,6 +36,15 @@ Change the entity in `Core/<Context>/<Context>.Domain/...` and/or its config in 
 
 ## Step 3 — Generate (run from repo root)
 
+**Design-time settings.** The Scheduling and Billing hosts resolve the message broker while they are being built, so `dotnet ef` needs a `messaging` connection string and a `MessageBroker` value even though it never connects. Set them in the shell first (exact form from `docs/SETUP.md` §3):
+
+```powershell
+$env:ConnectionStrings__messaging = "amqp://guest:guest@localhost:5672"
+$env:MessageBroker = "RabbitMq"
+```
+
+Without these, `dotnet ef` fails while building the host.
+
 **Scheduling:**
 
 ```powershell
@@ -69,7 +78,7 @@ Owned value objects (`OwnsOne`) become extra columns on the same table; SmartEnu
 
 ## Step 5 — Apply locally
 
-Scheduling/Billing don't auto-migrate at WebApi startup yet, so apply explicitly (stop the WebApi first if it holds the DB):
+In Development, Scheduling and Billing apply pending migrations at WebApi startup (`DatabaseMigrator`, registered in each `Program.cs`). To apply them without starting the WebApi, or outside Development, apply explicitly (stop the WebApi first if it holds the DB):
 
 ```powershell
 dotnet ef database update `

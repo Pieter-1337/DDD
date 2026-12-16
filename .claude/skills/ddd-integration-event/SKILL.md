@@ -92,6 +92,16 @@ If the producing aggregate or domain event doesn't exist yet, run **ddd-domain-e
 
 The producing WebApi wires the outbox and the bus with `builder.AddWolverineMessaging<TDbContext>(connectionString, "wolverine_<context>", [...assemblies])`. Scheduling's is in `WebApplications/Scheduling.WebApi/Program.cs`. It registers `IEventBus` and the SQL Server outbox.
 
+**Required in the DbContext.** Any context that publishes or consumes integration events must map Wolverine's envelope tables in `OnModelCreating`:
+
+```csharp
+modelBuilder.MapWolverineEnvelopeStorage("wolverine_<context>");
+```
+
+Scheduling (`SchedulingDbContext.cs`) and Billing (`BillingDbContext.cs`) already do. Without the mapping, the envelope row is not saved by the aggregate's `SaveChanges`, so the outbox is not transactional.
+
+**Durable by default.** `AddWolverineMessaging` sets `UseDurableOutboxOnAllSendingEndpoints()` and `UseDurableInboxOnAllListeners()` (`WolverineExtensions.cs`) for every endpoint and listener. Do not add per-endpoint overrides; the outbox and inbox are global. The inbox de-duplicates redeliveries by message id only, so the consumer still needs its own idempotency check (below).
+
 ## Part C — Consume it (consuming context)
 
 Write the consumer under `Core/<ConsumingContext>/<ConsumingContext>.Infrastructure/Consumers/<Event>Handler.cs`. It's a plain public class with a `Handle` method. Wolverine injects the parameters, and the `IMessageBus` extension comes from `BuildingBlocks.Infrastructure.Wolverine`. The live Billing consumer has this shape:
@@ -121,7 +131,10 @@ public class <Aggregate>CreatedIntegrationEventHandler
 }
 ```
 
-**Idempotency is your responsibility.** Delivery is at-least-once, so the same event may arrive twice. The live Billing command handles this itself: `CreateBillingProfileCommandHandler` returns the existing profile when one exists for the patient, and its validator has no "already exists" rule on purpose (see the comment in `CreateBillingProfileCommand.cs`). Do the same in new consumers: check the natural key before writing.
+**Idempotency is your responsibility.** Delivery is at-least-once, so the same event may arrive twice. The live Billing command handles this itself: `CreateBillingProfileCommandHandler` returns the existing profile when one exists for the patient, and its validator has no "already exists" rule on purpose (see the comment in `CreateBillingProfileCommand.cs`; ADR-0004 decision 7). Do the same in new consumers:
+
+- Check the natural key in the handler and return the existing row as a success. Do not reject it with a validation error: that sends the redelivery to the error queue.
+- Back the check with a unique index on the natural key. Two deliveries can race past the check; `BillingProfiles.PatientId` has `IsUnique()` (`BillingProfileConfiguration.cs:21`), so the second insert fails and the retry finds the existing row.
 
 **Failure handling** (`BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/IntegrationEventErrorPolicy.cs`) applies to integration-event consumers only:
 - `ValidationException` and `ArgumentException` go straight to the error queue.
@@ -145,7 +158,8 @@ builder.AddWolverineMessaging<BillingDbContext>(connectionString, "wolverine_bil
 2. **Bridge** from the producing domain-event handler with `QueueIntegrationEvent` (Part B; run `ddd-domain-event` first if needed).
 3. **Consume**: write the Wolverine consumer in the consuming context (Part C).
 4. **Register**: make sure the consumer's assembly is in the consuming WebApi's `AddWolverineMessaging` list (Part D). Usually it already is.
-5. **Make it idempotent**: check the natural key before writing, so a duplicate delivery is a no-op.
+5. **Make it idempotent**: check the natural key before writing, so a duplicate delivery is a no-op, and add a unique index on that key (a migration via `ddd-ef-migration`).
+6. **Map the envelope storage** in the DbContext if the context is new (`MapWolverineEnvelopeStorage("wolverine_<context>")`).
 
 ## Verify
 
