@@ -767,6 +767,21 @@ Both expressions now share the same parameter, so they can be combined into a si
 
 This technique is from [Joseph Albahari's article on LINQ expressions](http://www.albahari.com/expressions).
 
+## Composed Queries Across Aggregates (`IQueryExecutor`)
+
+The repository projection helpers (`GetAllAsDtosAsync`, `FirstOrDefaultAsDtoAsync`) cover queries rooted in one entity type. When a query needs several aggregates (for example appointments joined with patients), compose the `IQueryable`s from `_uow.RepositoryFor<T>().GetAll()` and execute the result through `IQueryExecutor`. Application may not reference EF Core, so `ToListAsync` and the other EF operators are not available to the handler; `IQueryExecutor` (`ToListAsync`, `FirstOrDefaultAsync`, `CountAsync`, `AnyAsync`) is the abstraction for that. Its EF implementation uses the async operators, and falls back to synchronous LINQ for in-memory queryables, so handlers stay unit-testable.
+
+```csharp
+var lines =
+    from appointment in _uow.RepositoryFor<Appointment>().GetAll(a => a.PatientId == query.PatientId)
+    join patient in _uow.RepositoryFor<Patient>().GetAll() on appointment.PatientId equals patient.Id
+    select new AppointmentLineDto(appointment.StartsAt, patient.LastName, appointment.Reason);
+
+return await _query.ToListAsync(lines, ct);
+```
+
+All repositories in a composed query must belong to the same DbContext, because the join becomes one SQL query. Each WebApi hosts a single context, so a join across bounded contexts cannot happen; use integration events to share data across contexts. The full handler example is in the `ddd-backend-slice` skill.
+
 ---
 
 ## Query Design Guidelines

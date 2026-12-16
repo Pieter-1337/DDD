@@ -226,6 +226,45 @@ public class Get<Aggregate>QueryHandler
 
 List query — `Get<Aggregate>sQuery : Query<IEnumerable<<Aggregate>Dto>>` with optional filter props; handler uses `GetAllAsDtosAsync<<Aggregate>Dto>(filter, ct)`. `FirstOrDefaultAsDtoAsync` / `GetAllAsDtosAsync` project via the DTO's static `Project` expression — pure reads, no entity materialization.
 
+### Composed queries across aggregates (`IQueryExecutor`)
+
+When a screen needs data from several aggregates of one context, compose the `IQueryable`s yourself and project straight to the DTO. Do not fetch per entity and stitch in memory.
+
+- Get each side with `_uow.RepositoryFor<T>().GetAll(filter)`, then `join` / `Where` / `select` over them.
+- Application may not reference EF Core, so EF's `ToListAsync` and friends are not available. Inject `IQueryExecutor` (`BuildingBlocks.Application/Interfaces`) next to `IUnitOfWork` and run the query through it: `ToListAsync`, `FirstOrDefaultAsync`, `CountAsync`, `AnyAsync`. It delegates to EF's async operators and falls back to the synchronous operator for in-memory queryables, so the same handler is unit-testable with a plain `List<T>.AsQueryable()`.
+- **Same DbContext only.** A join is translated to one SQL query, so every repository in it must belong to the same context. Each WebApi hosts exactly one context (Scheduling.WebApi has `SchedulingDbContext`, Billing.WebApi has `BillingDbContext`), so a join across bounded contexts is impossible. Use integration events to bring data across contexts.
+- Project to a DTO or anonymous shape in the `select`, so no entities are materialised and nothing is tracked.
+- `IQueryExecutor` is registered once, next to `IUnitOfWork`, in each `Add<Context>Infrastructure`. Handlers get it by constructor injection; no extra wiring per slice.
+- Do not use it from a command handler to dispatch queries. Inside a transactional command, run the composed query through the same `IUnitOfWork` and `IQueryExecutor` directly, never via `InvokeQueryAsync`.
+
+```csharp
+using BuildingBlocks.Application.Interfaces;
+using <Context>.Domain.<Aggregates>;
+
+namespace <Context>.Application.<Aggregates>.Queries;
+
+public class GetPatientAppointmentLinesQueryHandler
+{
+    private readonly IUnitOfWork _uow;
+    private readonly IQueryExecutor _query;
+
+    public GetPatientAppointmentLinesQueryHandler(IUnitOfWork uow, IQueryExecutor query) => (_uow, _query) = (uow, query);
+
+    public async Task<IReadOnlyList<AppointmentLineDto>> Handle(GetPatientAppointmentLinesQuery query, CancellationToken ct)
+    {
+        var lines =
+            from appointment in _uow.RepositoryFor<Appointment>().GetAll(a => a.PatientId == query.PatientId)
+            join patient in _uow.RepositoryFor<Patient>().GetAll() on appointment.PatientId equals patient.Id
+            orderby appointment.StartsAt
+            select new AppointmentLineDto(appointment.StartsAt, patient.LastName, appointment.Reason);
+
+        return await _query.ToListAsync(lines, ct);
+    }
+}
+```
+
+(`Appointment` is illustrative: Scheduling currently has only the `Patient` aggregate. Two aggregates of the same context are what a join needs.)
+
 ## Step 4 — Register the endpoint
 
 Add an action to the aggregate's controller (`WebApplications/<Context>.WebApi/Controllers/<Aggregate>sController.cs`). The controller injects `IMessageBus` and uses the `InvokeCommandAsync` / `InvokeQueryAsync` helpers from `BuildingBlocks.Infrastructure.Wolverine`:

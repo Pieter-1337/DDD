@@ -209,6 +209,13 @@ Aspire.ServiceDefaults/                # Shared OpenTelemetry, health checks, re
 - Integration events: `IUnitOfWork.QueueIntegrationEvent` → Wolverine outbox (same transaction) → broker → Wolverine consumer. Only `IIntegrationEvent` types are routed to the broker.
 - Retries apply to integration-event consumers only (1 s, 5 s, 15 s, 30 s). `ValidationException` and `ArgumentException` go to the error queue. Commands and queries are never retried.
 
+### Composed Queries (`IQueryExecutor`)
+- `BuildingBlocks.Application` must not reference EF Core, so handlers cannot call `ToListAsync` and friends. `IRepository<T>.GetAll()` returns an `IQueryable<T>` that handlers can compose (joins between aggregates, projections combining several roots).
+- Execute a composed query through `IQueryExecutor` (`BuildingBlocks.Application/Interfaces`): `ToListAsync`, `FirstOrDefaultAsync`, `CountAsync`, `AnyAsync`. The EF implementation (`EfCoreQueryExecutor`) uses EF's async operators and falls back to the synchronous LINQ operators for non-EF queryables (unit tests with in-memory queryables or mocks).
+- Registered once next to `IUnitOfWork` in each `Add<Context>Infrastructure`, and in `TestBase<TContext>` and `ValidatorTestBase`.
+- All repositories in one composed query must come from the same DbContext. Each WebApi hosts one context, so joins across bounded contexts are impossible; use integration events instead.
+- Single-entity reads keep using the repository's projection helpers (`GetAllAsDtosAsync`, `FirstOrDefaultAsDtoAsync`). See the `ddd-backend-slice` skill, "Composed queries across aggregates".
+
 ### Testing
 - **MSTest** - Test framework
 - **Shouldly** - Primary assertion library
