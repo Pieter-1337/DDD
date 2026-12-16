@@ -341,7 +341,7 @@ public async Task<Guid> CreateAppointment(CreateAppointmentCommand command)
 
 Integration events enable cross-bounded-context communication. They:
 - Live in `Shared/IntegrationEvents/`
-- Are published to RabbitMQ via MassTransit
+- Are published by Wolverine over RabbitMQ or Azure Service Bus (`MessageBroker`)
 - Have durability, retry, and dead-letter queues
 
 ### Defining an Integration Event

@@ -485,7 +485,7 @@ public class PatientCreatedIntegrationEventHandler
 **Key differences from MassTransit:**
 - No `IntegrationEventHandler<T>` base class needed
 - No wrapper `HandleAsync` method - just a plain `Handle` method
-- Dependencies are method-injected directly (message, mediator, logger, cancellationToken)
+- Dependencies are method-injected directly (message, bus, logger, cancellationToken)
 - Logging is inline rather than in a base class
 - Wolverine discovers handlers by scanning assemblies for any public class with a public `Handle(TMessage, ...)` method
 
