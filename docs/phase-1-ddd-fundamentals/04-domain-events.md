@@ -449,9 +449,11 @@ SaveChangesAsync()
     |               +-- Logs event
     |               +-- _uow.QueueIntegrationEvent(PatientCreatedIntegrationEvent)
     |
-    +-- 2. _context.SaveChangesAsync() (DB save)
+    +-- 2. Integration events handed to the bus/outbox (inside the transaction)
     |
-    +-- 3. [after commit] -> RabbitMQ
+    +-- 3. _context.SaveChangesAsync() (DB save)
+    |
+    +-- 4. [after commit, outbox flush] -> RabbitMQ
             |
             +-- Billing context receives event
             +-- Notifications context receives event
@@ -460,7 +462,7 @@ SaveChangesAsync()
 **Key points:**
 - Entity raises domain event during state change
 - Domain event handler performs internal side effects AND queues integration event
-- Integration events are published only after the transaction commits
+- Integration events reach the broker only after the transaction commits (see [Phase 2: Domain Event Dispatching](../phase-2-ef-core/04-domain-event-dispatching.md))
 - This keeps command handlers clean while ensuring cross-BC communication
 
 ---

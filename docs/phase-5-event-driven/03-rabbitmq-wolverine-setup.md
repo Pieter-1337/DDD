@@ -34,7 +34,7 @@ await _messageBus.PublishAsync(new PatientCreatedIntegrationEvent { ... });
 | **Handler discovery** | Convention-based — no explicit registration needed |
 | **Method injection** | Dependencies can be injected into handler method parameters |
 | **No base classes** | Plain classes with `Handle()` methods |
-| **Auto-provisioning** | Automatically creates queues, exchanges, and outbox tables |
+| **Auto-provisioning** | Automatically creates queues and exchanges. Outbox tables are created on startup in Development only by default (see [08b](./08b-transactional-outbox-wolverine.md#message-storage-outside-development)) |
 | **Transport support** | RabbitMQ, Azure Service Bus, Amazon SQS |
 | **Active maintenance** | Actively maintained by Jeremy Miller |
 
@@ -1160,7 +1160,7 @@ You've set up Wolverine for event-driven messaging following Clean Architecture:
 - **Convention-based**: Automatic handler discovery with type-safety filter
 - **Method injection**: Inject dependencies into handler methods
 - **No base classes**: Plain classes with `Handle()` methods
-- **Auto-provisioning**: Automatically creates queues, exchanges, outbox tables
+- **Auto-provisioning**: Automatically creates queues and exchanges; outbox tables are created on startup in Development by default (see [08b](./08b-transactional-outbox-wolverine.md#message-storage-outside-development))
 
 This architecture ensures:
 - **Durability**: All events persisted to message broker

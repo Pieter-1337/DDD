@@ -62,7 +62,7 @@ This is a comprehensive learning project to master Domain-Driven Design (DDD) an
 - Validator unit tests with mocked IUnitOfWork
 - Handler integration tests with SQLite in-memory
 - Domain entity unit tests
-- Transaction-based test isolation
+- Per-test fresh SQLite in-memory database isolation (no outer test transaction; each top-level command opens its own transaction)
 - MSTest, Shouldly, Moq, NBuilder
 
 ### Phase 5: Event-Driven Architecture
@@ -192,6 +192,7 @@ Aspire.ServiceDefaults/                # Shared OpenTelemetry, health checks, re
 - **RabbitMQ** - Message broker
 - **MassTransit** - .NET service bus abstraction (default messaging framework)
 - **Wolverine** - MIT-licensed messaging alternative (switchable via `MessagingFramework` config)
+  - Outbox tables are auto-created only in Development. Outside it, set `Wolverine:AutoBuildMessageStorageOnStartup` (e.g. `CreateOrUpdate`, needs DDL rights) or provision at deploy time. Billing/Scheduling WebApi support `dotnet run --project WebApplications/<Ctx>.WebApi -- resources setup` (needs the target's connection string/environment). See `docs/phase-5-event-driven/08b-transactional-outbox-wolverine.md#message-storage-outside-development`.
 - **MediatR** - CQRS implementation
 - **FluentValidation** - Command/query validation
 - **Polly** - Resilience and transient fault handling

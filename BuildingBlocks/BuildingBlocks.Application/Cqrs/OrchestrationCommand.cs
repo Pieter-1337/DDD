@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace BuildingBlocks.Application.Cqrs
 {
     /// <summary>
@@ -21,6 +23,11 @@ namespace BuildingBlocks.Application.Cqrs
         /// <summary>
         /// Always true for orchestration commands - they never get wrapped in a transaction.
         /// </summary>
-        public new bool SkipTransaction => true;
+        [JsonIgnore]
+        public override bool SkipTransaction
+        {
+            get => true;
+            init { }
+        }
     }
 }

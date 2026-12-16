@@ -8,7 +8,7 @@ Handler tests are **integration tests** that verify the full command/query pipel
 - Domain logic
 - MediatR pipeline
 
-They use a real SQLite in-memory database with transaction rollback for isolation.
+They use a real SQLite in-memory database with a fresh database per test for isolation.
 
 ---
 
@@ -41,7 +41,7 @@ public class SchedulingDbTestBase : TestBase<SchedulingDbContext>
 |---------|-------------|
 | **Real SQLite database** | In-memory, schema created automatically |
 | **Real `IUnitOfWork`** | Actual persistence, not mocked |
-| **Transaction isolation** | Each test rolls back after completion |
+| **Database isolation** | Each test gets a fresh in-memory database, discarded in `TestCleanup`. Commands commit or roll back for real (no outer test transaction) |
 | **`GetMediator()`** | Send commands and queries |
 | **`Uow`** | Access repositories directly |
 | **`DbContext`** | Direct database access if needed |

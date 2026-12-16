@@ -1,3 +1,4 @@
+using JasperFx;
 using BuildingBlocks.Application;
 using BuildingBlocks.Application.Messaging;
 using BuildingBlocks.Infrastructure.Auth;
@@ -97,4 +98,4 @@ app.UseCors("Spa");
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
-app.Run();
+return await app.RunJasperFxCommands(args);

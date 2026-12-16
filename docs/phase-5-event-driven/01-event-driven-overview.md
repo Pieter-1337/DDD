@@ -72,13 +72,13 @@ TransactionBehavior.Handle()
   |           |
   |           +-- 2. _context.SaveChangesAsync() (DB save, in transaction)
   |           |
-  |           +-- 3. [integration events queued, NOT published yet]
+  |           +-- 3. [integration events handed to the bus/outbox inside SaveChangesAsync, before the DB save]
   |
   +-- CloseTransactionAsync()
         |
         +-- CommitAsync() (transaction committed)
         |
-        +-- PublishAndClearIntegrationEventsAsync() -> RabbitMQ (AFTER commit)
+        +-- Outbox delivery -> broker (after commit)
                 +-- Billing context
                 +-- Analytics context
 ```
@@ -86,9 +86,9 @@ TransactionBehavior.Handle()
 **Key guarantees:**
 - Domain events dispatch BEFORE DB save (handlers can modify state in same transaction)
 - If a domain event handler throws, the entire transaction rolls back
-- Integration events are published AFTER the transaction commits
+- Integration events are written to the outbox inside the transaction and handed to the broker only after the commit
 - On rollback, queued integration events are discarded (never published)
-- If the message bus is unavailable, publish failures are logged but do not block the command flow
+- A publish that fails inside the transaction rolls the command back. Only a failed post-commit flush (Wolverine) is logged, not thrown. Those messages stay durable in the outbox. A persistent flush failure can leave them unsent until the node restarts (see [08b](./08b-transactional-outbox-wolverine.md))
 
 ### Domain Events (Internal)
 

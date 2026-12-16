@@ -1,6 +1,5 @@
 using BuildingBlocks.Application.Interfaces;
 using BuildingBlocks.Application.Cqrs;
-using FluentValidation;
 using MediatR;
 
 namespace BuildingBlocks.Application.Behaviors
@@ -32,25 +31,24 @@ namespace BuildingBlocks.Application.Behaviors
 
             await UnitOfWork.BeginTransactionAsync(cancellationToken);
 
+            TResponse response;
             try
             {
-                var response = await next();
-                await UnitOfWork.CloseTransactionAsync(cancellationToken: cancellationToken);
-                return response;
-            }
-            catch (ValidationException)
-            {
-                // ValidationException is expected - commit any validator side effects
-                // (usually none, but validators may have logged/audited)
-                await UnitOfWork.CloseTransactionAsync(cancellationToken: cancellationToken);
-                throw;
+                response = await next();
             }
             catch (Exception ex)
             {
-                // Unexpected exception - rollback
-                await UnitOfWork.CloseTransactionAsync(ex, cancellationToken);
+                // Any exception (including ValidationException thrown by a handler after it saved)
+                // rolls back: the caller is told the command failed, so nothing may be committed.
+                // Rollback is best-effort inside the unit of work and never masks 'ex'.
+                await UnitOfWork.CloseTransactionAsync(ex, CancellationToken.None);
                 throw;
             }
+
+            // Commit/rollback deliberately ignore the request token: cancelling after the handler
+            // finished must not abort the commit or replace an exception with OperationCanceledException.
+            await UnitOfWork.CloseTransactionAsync(cancellationToken: CancellationToken.None);
+            return response;
         }
 
         /// <summary>

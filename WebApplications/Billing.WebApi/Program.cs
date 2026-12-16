@@ -1,3 +1,4 @@
+using JasperFx;
 using Billing.Application;
 using Billing.Infrastructure;
 using Billing.Infrastructure.Persistence;
@@ -99,4 +100,4 @@ app.UseCors("Spa");
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
-app.Run();
+return await app.RunJasperFxCommands(args);

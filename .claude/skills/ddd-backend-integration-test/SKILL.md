@@ -4,14 +4,14 @@ description: >
   Add handler integration tests for a bounded context in Core/<Context>/<Context>.Tests.
   Tests derive from <Context>DbTestBase (which derives TestBase<TContext>): a real
   SQLite in-memory database, the full MediatR pipeline, and per-test isolation via a
-  transaction that is rolled back in cleanup. Dispatch through GetMediator().Send,
+  fresh database per test (no outer transaction, so commands commit/roll back for real). Dispatch through GetMediator().Send,
   seed and assert via Uow.RepositoryFor<T>(). MSTest, Shouldly, NBuilder.
 paths: Core/**, BuildingBlocks/**
 ---
 
 # DDD Backend Integration Test
 
-Exercises a command/query end-to-end through MediatR (validation behavior + handler) against a **real SQLite in-memory** database. Each test runs inside a transaction opened in `TestInitialize` and rolled back in `TestCleanup`, so tests are isolated without recreating the schema.
+Exercises a command/query end-to-end through MediatR (validation behavior + handler) against a **real SQLite in-memory** database. Each test gets its own fresh SQLite in-memory database (created in `TestInitialize`, disposed in `TestCleanup`). There is deliberately no outer test transaction: each top-level command's `TransactionBehavior` opens its own transaction and really commits or rolls back. Nested commands join that transaction, and `SkipTransaction`/orchestration commands get none. Failure paths (rollback on exception, outbox flush) are therefore exercised.
 
 `TestBase<TContext>` (`BuildingBlocks.Tests`) provides:
 - `GetMediator()` — the scoped `IMediator` (runs the full pipeline: Transaction → Logging → Validation → Performance → handler).
@@ -137,7 +137,7 @@ public async Task Suspend_SetsStatus()
 }
 ```
 
-Everything happens inside the one test transaction, which `TestCleanup` rolls back — no cross-test bleed, no manual purge needed.
+Each test has its own in-memory database, which `TestCleanup` disposes — no cross-test bleed, no manual purge needed.
 
 ## Step 4 — Query handlers
 

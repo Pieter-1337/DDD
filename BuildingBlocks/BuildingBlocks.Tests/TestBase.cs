@@ -14,8 +14,8 @@ namespace BuildingBlocks.Tests;
 
 /// <summary>
 /// Base class for integration tests.
-/// Each test runs within a transaction that is rolled back after the test completes,
-/// ensuring test isolation without recreating the database.
+/// Each test gets its own SQLite in-memory database that is disposed after the test, so commands run
+/// at transaction depth 1 (TransactionBehavior really commits / rolls back) while tests stay isolated.
 /// </summary>
 [TestClass]
 public abstract class TestBase<TContext> : ValidatorTestBase where TContext : DbContext
@@ -72,17 +72,15 @@ public abstract class TestBase<TContext> : ValidatorTestBase where TContext : Db
         var dbContext = scope.ServiceProvider.GetRequiredService<TContext>();
         dbContext.Database.EnsureCreated();
 
-        // Create scope for test and begin transaction
+        // Scope for the test. No outer transaction: every command's TransactionBehavior runs at
+        // depth 1 and really commits or rolls back. Isolation comes from the fresh in-memory
+        // database per test, which is discarded in TestCleanup.
         _scope = _serviceProvider.CreateScope();
-        Uow.BeginTransactionAsync().GetAwaiter().GetResult();
     }
 
     [TestCleanup]
     public override void TestCleanup()
     {
-        // Rollback transaction to keep database clean
-        Uow.CloseTransactionAsync(new Exception("Test rollback")).GetAwaiter().GetResult();
-
         _scope?.Dispose();
         _scope = null;
 

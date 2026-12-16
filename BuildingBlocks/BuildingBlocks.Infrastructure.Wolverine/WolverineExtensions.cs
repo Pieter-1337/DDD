@@ -37,6 +37,35 @@ public static class WolverineExtensions
     /// </summary>
     internal const string MessagingAdminConnectionStringName = "messaging-admin";
 
+    /// <summary>
+    /// Config key (an <see cref="AutoCreate"/> name: None, CreateOnly, CreateOrUpdate, All) controlling whether
+    /// Wolverine builds/updates its message-storage tables on startup. Unset means CreateOrUpdate in Development
+    /// and None everywhere else, so a production login does not need DDL rights.
+    /// </summary>
+    internal const string AutoBuildMessageStorageKey = "Wolverine:AutoBuildMessageStorageOnStartup";
+
+    internal static AutoCreate ResolveAutoBuildMessageStorage(IConfiguration configuration, bool isDevelopment)
+    {
+        var configured = configuration[AutoBuildMessageStorageKey];
+
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            return isDevelopment ? AutoCreate.CreateOrUpdate : AutoCreate.None;
+        }
+
+        // Names only: Enum.TryParse also accepts numeric strings, including undefined ones like "999".
+        if (int.TryParse(configured.Trim(), out _) ||
+            !Enum.TryParse<AutoCreate>(configured, ignoreCase: true, out var mode) ||
+            !Enum.IsDefined(mode))
+        {
+            throw new InvalidOperationException(
+                $"'{AutoBuildMessageStorageKey}' value '{configured}' is not valid. " +
+                $"Use one of: {string.Join(", ", Enum.GetNames<AutoCreate>())}.");
+        }
+
+        return mode;
+    }
+
     public static IHostApplicationBuilder AddWolverineEventBus<TDbContext>(
         this IHostApplicationBuilder builder,
         string dbConnectionString,
@@ -54,6 +83,9 @@ public static class WolverineExtensions
         // returns) so the ASB branch can wire the emulator's management plane. Null on
         // RabbitMQ and on real Azure namespaces (one endpoint serves both planes there).
         var adminConnectionString = builder.Configuration.GetConnectionString(MessagingAdminConnectionStringName);
+
+        var autoBuildMessageStorage = ResolveAutoBuildMessageStorage(
+            builder.Configuration, builder.Environment.IsDevelopment());
 
         builder.Services.AddScoped<IEventBus, WolverineDbContextEventBus<TDbContext>>();
         builder.Services.AddScoped<ICommitStrategy, WolverineCommitStrategy<TDbContext>>();
@@ -105,7 +137,7 @@ public static class WolverineExtensions
             // Configure transactional outbox with SQL Server (per-BC schema).
             // The at-least-once delivery guarantee is identical across both brokers.
             opts.PersistMessagesWithSqlServer(dbConnectionString, schemaName);
-            opts.AutoBuildMessageStorageOnStartup = AutoCreate.CreateOrUpdate;
+            opts.AutoBuildMessageStorageOnStartup = autoBuildMessageStorage;
 
             // Use EF Core transactions for atomic outbox
             opts.UseEntityFrameworkCoreTransactions();

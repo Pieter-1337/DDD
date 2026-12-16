@@ -1,6 +1,7 @@
 using BuildingBlocks.Application.Interfaces;
 using BuildingBlocks.Application.Messaging;
 using BuildingBlocks.Domain;
+using BuildingBlocks.Domain.Events;
 using BuildingBlocks.Infrastructure.EfCore;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -223,7 +224,7 @@ public class EfCoreUnitOfWorkTests
     }
 
     [TestMethod]
-    public async Task CloseTransaction_Should_CallCommitStrategy_WhenPresent()
+    public async Task CloseTransaction_Should_FlushCommitStrategy_AfterCommit()
     {
         // Arrange
         var commitStrategyMock = new Mock<ICommitStrategy>();
@@ -237,11 +238,11 @@ public class EfCoreUnitOfWorkTests
         await unitOfWork.CloseTransactionAsync();
 
         // Assert
-        commitStrategyMock.Verify(s => s.CommitAsync(It.IsAny<CancellationToken>()), Times.Once);
+        commitStrategyMock.Verify(s => s.FlushAsync(), Times.Once);
     }
 
     [TestMethod]
-    public async Task CloseTransaction_Should_NotCallCommitStrategy_WhenNestedDepth()
+    public async Task CloseTransaction_Should_NotFlushCommitStrategy_WhenNestedDepth()
     {
         // Arrange
         var commitStrategyMock = new Mock<ICommitStrategy>();
@@ -256,17 +257,17 @@ public class EfCoreUnitOfWorkTests
         await unitOfWork.CloseTransactionAsync();
 
         // Assert - not called yet
-        commitStrategyMock.Verify(s => s.CommitAsync(It.IsAny<CancellationToken>()), Times.Never);
+        commitStrategyMock.Verify(s => s.FlushAsync(), Times.Never);
 
         // Act - Close outer (depth goes to 0, should call strategy)
         await unitOfWork.CloseTransactionAsync();
 
         // Assert - called exactly once at depth 0
-        commitStrategyMock.Verify(s => s.CommitAsync(It.IsAny<CancellationToken>()), Times.Once);
+        commitStrategyMock.Verify(s => s.FlushAsync(), Times.Once);
     }
 
     [TestMethod]
-    public async Task CloseTransaction_Should_NotCallCommitStrategy_OnRollback()
+    public async Task CloseTransaction_Should_NotFlushCommitStrategy_OnRollback()
     {
         // Arrange
         var commitStrategyMock = new Mock<ICommitStrategy>();
@@ -278,7 +279,7 @@ public class EfCoreUnitOfWorkTests
         await unitOfWork.CloseTransactionAsync(new InvalidOperationException("Test error"));
 
         // Assert - commit strategy should NOT be called on rollback
-        commitStrategyMock.Verify(s => s.CommitAsync(It.IsAny<CancellationToken>()), Times.Never);
+        commitStrategyMock.Verify(s => s.FlushAsync(), Times.Never);
     }
 
     [TestMethod]
@@ -348,6 +349,16 @@ public class TestEntity : Entity
     public string Name { get; set; } = string.Empty;
 }
 
+public class EventfulEntity : Entity
+{
+    public void Raise(IDomainEvent domainEvent) => AddDomainEvent(domainEvent);
+}
+
+public record TestDomainEvent(string Name) : IDomainEvent
+{
+    public DateTime OccurredOn { get; } = DateTime.UtcNow;
+}
+
 /// <summary>
 /// Simple test DbContext for unit of work tests.
 /// </summary>
@@ -358,6 +369,7 @@ public class TestDbContext : DbContext
     }
 
     public DbSet<TestEntity> TestEntities => Set<TestEntity>();
+    public DbSet<EventfulEntity> EventfulEntities => Set<EventfulEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -365,6 +377,12 @@ public class TestDbContext : DbContext
         {
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Name).HasMaxLength(100);
+        });
+
+        modelBuilder.Entity<EventfulEntity>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Ignore(e => e.DomainEvents);
         });
     }
 }

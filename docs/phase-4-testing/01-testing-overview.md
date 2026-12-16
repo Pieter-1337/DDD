@@ -134,7 +134,7 @@ Examples:
 - [x] `ShouldContainValidation()` extension method
 - [x] `SchedulingValidatorTestBase` for validator unit tests
 - [x] `SchedulingDbTestBase` for integration tests
-- [x] Transaction-based test isolation
+- [x] Per-test isolation via a fresh in-memory database (no outer test transaction)
 - [x] SQLite in-memory database for integration tests
 - [x] Validator tests for all commands/queries
 - [x] Handler tests for commands/queries

@@ -631,15 +631,15 @@ public class AdminLoggingBehavior<TRequest, TResponse> : LoggingBehavior<TReques
 
 ## Transaction Behavior
 
-**What it does:** Wraps command execution in a database transaction. Commits on success or ValidationException (expected client error), rolls back on any other exception.
+**What it does:** Wraps command execution in a database transaction. Commits on success; rolls back on any exception, including `ValidationException`.
 
 **Why it's useful:**
 - Ensures atomicity: either all database changes succeed, or none do
 - Prevents partial updates when a command makes multiple changes
 - Uses type-based checking (`Command<T>`) not string-based naming conventions
-- Commits on `ValidationException` because validators may have modified state (e.g., checked existence)
+- Rolls back on `ValidationException` too. A validator that changed state before failing cannot leave that change committed
 - Uses `IUnitOfWork` so it works with any bounded context's DbContext
-- **Ensures integration events are only published after successful commit**
+- **Ensures integration events reach the broker only from committed data** (written to the outbox inside the transaction, flushed after commit)
 
 **When to use it:**
 - Commands that modify multiple aggregates
@@ -660,26 +660,27 @@ Command arrives (inherits from Command<T>)
   +-- Handler executes
   |     |
   |     +-- SaveChangesAsync()
-  |           +-- DispatchDomainEventsAsync() [MediatR, BEFORE DB save]
+  |           +-- DispatchDomainEventsAsync() [MediatR, rounds, BEFORE DB save]
+  |           +-- PublishIntegrationEventsToOutboxAsync() [handed to the bus, inside the txn]
   |           +-- _context.SaveChangesAsync() [DB save, in transaction]
-  |           +-- [integration events queued, NOT published yet]
   |
   +-- CloseTransactionAsync()
         |
-        +-- Success? --> CommitAsync()
-        |                 +-- PublishAndClearIntegrationEventsAsync() [AFTER commit]
+        +-- Success? --> CommitAsync() (token: CancellationToken.None)
+        |                 +-- commit strategy FlushAsync() [AFTER commit, Wolverine only; failure is logged, not thrown]
+        |                 +-- a nested command failed earlier (rollback-only)? --> rollback + throw InvalidOperationException
         |
-        +-- ValidationException? --> CommitAsync() + Re-throw
-        |                             +-- PublishAndClearIntegrationEventsAsync() [AFTER commit]
-        |
-        +-- Other Exception? --> RollbackAsync() + Re-throw
-                                  +-- _queuedIntegrationEvents.Clear() [events DISCARDED]
+        +-- Any Exception (including ValidationException)? --> best-effort RollbackAsync() + Re-throw original
+                                  +-- _queuedIntegrationEvents.Clear() + ChangeTracker.Clear() [work DISCARDED]
+
+OrchestrationCommand overrides SkipTransaction => true (no transaction of its own);
+each child command sent through the mediator gets its own transaction.
 ```
 
-**Key insight:** Integration events are deferred until after the transaction commits. This guarantees that:
-1. Events are never published for rolled-back operations
+**Key insight:** Integration events are written to the outbox inside the transaction, and the broker sees them only after the commit. This guarantees that:
+1. Events are never sent for rolled-back operations
 2. Consumers only see events for data that is actually persisted
-3. If publishing fails after commit, the data is still saved (at-least-once delivery)
+3. If the post-commit flush fails, the data stays committed and the persisted messages stay in the outbox to be sent later (at-least-once delivery). On Wolverine, a persistent flush failure can leave them unsent until the node restarts. See [08b, Atomicity Flow](../phase-5-event-driven/08b-transactional-outbox-wolverine.md#atomicity-flow)
 
 Location: `BuildingBlocks/BuildingBlocks.Application/Behaviors/TransactionBehavior.cs`
 
@@ -713,23 +714,21 @@ public class TransactionBehavior<TRequest, TResponse> : IPipelineBehavior<TReque
 
         await UnitOfWork.BeginTransactionAsync(cancellationToken);
 
+        TResponse response;
         try
         {
-            var response = await next();
-            await UnitOfWork.CloseTransactionAsync(cancellationToken: cancellationToken);
-            return response;
-        }
-        catch (ValidationException)
-        {
-            // Commit on ValidationException - validators may have side effects
-            await UnitOfWork.CloseTransactionAsync(cancellationToken: cancellationToken);
-            throw;
+            response = await next();
         }
         catch (Exception ex)
         {
-            await UnitOfWork.CloseTransactionAsync(ex, cancellationToken);
+            // Any exception, including ValidationException, rolls back
+            await UnitOfWork.CloseTransactionAsync(ex, CancellationToken.None);
             throw;
         }
+
+        // Commit ignores the request token: cancelling after the handler finished must not abort the commit
+        await UnitOfWork.CloseTransactionAsync(cancellationToken: CancellationToken.None);
+        return response;
     }
 
     protected virtual bool ShouldApplyTransaction(TRequest request)
@@ -762,7 +761,7 @@ The `EfCoreUnitOfWork` tracks transaction depth using a counter. When a nested c
 2. **Nested command** calls `BeginTransactionAsync()` - increments depth to 2, reuses existing transaction
 3. **Nested command** completes and calls `CloseTransactionAsync()` - decrements depth to 1, does nothing else
 4. **Outer command** completes and calls `CloseTransactionAsync()` - decrements depth to 0, commits/rollbacks the transaction
-5. **Integration events** are published only after the outer command's transaction commits (when depth reaches 0)
+5. **Integration events** are written to the outbox during each `SaveChangesAsync()`, inside the transaction. The broker sees them only after the outer command commits (depth reaches 0, then the flush runs)
 
 ### Example: Nested Command Execution
 
@@ -798,45 +797,38 @@ public class CreatePatientCommandHandler : IRequestHandler<CreatePatientCommand,
 The key is the `_transactionDepth` counter that tracks how many layers have called `BeginTransactionAsync()`:
 
 ```csharp
-// In EfCoreUnitOfWork
+// In EfCoreUnitOfWork (abridged; see EfCoreUnitOfWork.cs:155-235)
 private IDbContextTransaction? _transaction;
 private int _transactionDepth;
+private bool _rollbackOnly;
 
 public async Task BeginTransactionAsync(CancellationToken cancellationToken = default)
 {
-    if (_transaction is not null)
+    if (_transactionDepth > 0)
     {
-        // Transaction already exists - reuse it, increment depth
-        _transactionDepth++;
+        _transactionDepth++;                 // reuse the open transaction
         return;
     }
 
-    // Start new transaction
     _transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
     _transactionDepth = 1;
+    _rollbackOnly = false;
 }
 
 public async Task CloseTransactionAsync(Exception? exception = null, CancellationToken cancellationToken = default)
 {
-    if (_transaction is null) return;
+    if (_transactionDepth <= 0 || _transaction is null)
+    {
+        _transactionDepth = 0;
+        return;
+    }
 
-    // Decrement depth - only commit/rollback when we reach 0 (outermost caller)
+    if (exception is not null) _rollbackOnly = true;   // a nested failure dooms the whole transaction
     _transactionDepth--;
     if (_transactionDepth > 0) return;
 
-    if (exception is not null)
-    {
-        await _transaction.RollbackAsync(cancellationToken);
-        _queuedIntegrationEvents.Clear();
-    }
-    else
-    {
-        await _transaction.CommitAsync(cancellationToken);
-        await PublishAndClearIntegrationEventsAsync(cancellationToken);
-    }
-
-    await _transaction.DisposeAsync();
-    _transaction = null;
+    // Outermost close: roll back (clearing the queue and change tracker) if there was an exception
+    // or _rollbackOnly; otherwise commit, then FlushAfterCommitAsync().
 }
 ```
 
@@ -883,7 +875,7 @@ TransactionBehavior (Outer: CreatePatientCommand)
   +-- CloseTransactionAsync()
         +-- _transactionDepth = 0  [DECREMENTED]
         +-- CommitAsync()  [COMMITTED - depth reached 0]
-        +-- PublishAndClearIntegrationEventsAsync()  [EVENTS PUBLISHED]
+        +-- FlushAfterCommitAsync()  [Wolverine: outbox sent; failure logged]
 ```
 
 ### Key Rules
@@ -893,9 +885,10 @@ TransactionBehavior (Outer: CreatePatientCommand)
 | First `BeginTransactionAsync()` | Starts transaction, depth = 1 |
 | Subsequent `BeginTransactionAsync()` | Reuses transaction, depth++ |
 | `CloseTransactionAsync()` when depth > 1 | Decrements depth, does nothing else |
-| `CloseTransactionAsync()` when depth = 1 | Decrements to 0, commits/rollbacks, publishes events |
-| Rollback | Discards all queued integration events |
-| Integration events | Published only when depth reaches 0 (outermost caller) |
+| `CloseTransactionAsync()` when depth = 1 | Decrements to 0, commits (or rolls back), then flushes after commit |
+| Rollback | Clears queued integration events and the change tracker |
+| Nested failure caught by the caller | The outer close still rolls back; throws `InvalidOperationException` if the outer close had no exception of its own |
+| Integration events | Written to the outbox in every `SaveChangesAsync()`; sent only after the outermost commit |
 
 ### When to Use Nested Commands
 
@@ -934,7 +927,7 @@ public abstract record Command<TResponse> : IRequest<TResponse>
     /// Used by OrchestrationCommand or when you need manual transaction control.
     /// </summary>
     [JsonIgnore]
-    public bool SkipTransaction { get; init; }
+    public virtual bool SkipTransaction { get; init; }
 }
 ```
 
@@ -955,6 +948,8 @@ public abstract record Query<TResponse> : IRequest<TResponse>;
 Orchestration commands coordinate multiple child commands but do NOT get wrapped in a transaction themselves. Each child command dispatched via `IMediator.Send()` gets its own transaction.
 
 ```csharp
+using System.Text.Json.Serialization;
+
 namespace BuildingBlocks.Application.Cqrs;
 
 public abstract record OrchestrationCommand<TResponse> : Command<TResponse>
@@ -962,7 +957,12 @@ public abstract record OrchestrationCommand<TResponse> : Command<TResponse>
     /// <summary>
     /// Always true for orchestration commands - they never get wrapped in a transaction.
     /// </summary>
-    public new bool SkipTransaction => true;
+    [JsonIgnore]
+    public override bool SkipTransaction
+    {
+        get => true;
+        init { }
+    }
 }
 ```
 

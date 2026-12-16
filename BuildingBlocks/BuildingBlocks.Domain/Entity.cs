@@ -15,6 +15,11 @@ public abstract class Entity : IEntityBase, IHasDomainEvents
         _domainEvents.Add(domainEvent);
     }
 
+    public void RemoveDomainEvent(IDomainEvent domainEvent)
+    {
+        _domainEvents.Remove(domainEvent);
+    }
+
     public void ClearDomainEvents()
     {
         _domainEvents.Clear();

@@ -3,6 +3,8 @@ using BuildingBlocks.Application.Messaging;
 using BuildingBlocks.Domain;
 using BuildingBlocks.Domain.Events;
 using MediatR;
+using System.Reflection;
+using System.Runtime.ExceptionServices;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
@@ -20,6 +22,9 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
     private readonly List<IIntegrationEvent> _queuedIntegrationEvents = [];
     private IDbContextTransaction? _transaction;
     private int _transactionDepth; // Track nested transaction depth
+    private bool _flushPending; // Persisted outbox envelopes not yet handed to the transport
+    private bool _rollbackOnly; // Set when a nested command failed; the outermost close must roll back
+    private const int MaxDomainEventRounds = 100;
 
     public EfCoreUnitOfWork(
         TContext context,
@@ -47,12 +52,26 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
 
         // Publish integration events to the outbox BEFORE saving.
         // IEventBus.PublishAsync queues messages for the outbox (MassTransit writes to
-        // OutboxMessage table, Wolverine buffers in memory). The actual commit + delivery
-        // happens in CloseTransactionAsync at depth 0, either via the commit strategy
-        // (Wolverine) or the regular transaction commit (MassTransit).
-        await PublishIntegrationEventsToOutboxAsync(cancellationToken);
+        // OutboxMessage table, Wolverine tracks durable envelopes in the DbContext). The actual
+        // commit happens in CloseTransactionAsync at depth 0; delivery is the background outbox
+        // service (MassTransit) or the commit strategy's flush after the commit (Wolverine).
+        // The marker outlives a failed EF save: the envelopes stay tracked while their events are
+        // already dequeued, so a successful retry must still flush them.
+        if (await PublishIntegrationEventsToOutboxAsync(cancellationToken))
+        {
+            _flushPending = true;
+        }
 
-        return await _context.SaveChangesAsync(cancellationToken);
+        var result = await _context.SaveChangesAsync(cancellationToken);
+
+        // Outside a transaction this save is its own commit, so nothing else will ever flush the
+        // envelopes it just persisted.
+        if (_flushPending && _transactionDepth == 0)
+        {
+            await FlushAfterCommitAsync();
+        }
+
+        return result;
     }
 
     public IRepository<T> RepositoryFor<T>() where T : class, IEntityBase
@@ -67,40 +86,54 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
             return;
         }
 
-        // Find all entities with domain events
-        var entitiesWithEvents = _context.ChangeTracker
-            .Entries<IHasDomainEvents>()
-            .Where(e => e.Entity.DomainEvents.Count > 0)
-            .Select(e => e.Entity)
-            .ToList();
-
-        // Collect all domain events
-        var domainEvents = entitiesWithEvents
-            .SelectMany(e => e.DomainEvents)
-            .ToList();
-
-        // Clear events from entities before publishing (prevents re-processing)
-        foreach (var entity in entitiesWithEvents)
+        // Handlers may raise further domain events (cascading) or touch other aggregates, so keep
+        // draining until nothing is left. Bounded to stop a handler cycle from looping forever.
+        for (var round = 0; round < MaxDomainEventRounds; round++)
         {
-            entity.ClearDomainEvents();
+            var entitiesWithEvents = _context.ChangeTracker
+                .Entries<IHasDomainEvents>()
+                .Where(e => e.Entity.DomainEvents.Count > 0)
+                .Select(e => e.Entity)
+                .ToList();
+
+            if (entitiesWithEvents.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var entity in entitiesWithEvents)
+            {
+                foreach (var domainEvent in entity.DomainEvents.ToList())
+                {
+                    await _mediator.Publish(domainEvent, cancellationToken);
+
+                    // Removed only after a successful publish, so a throwing handler leaves the
+                    // event (and everything after it) on the entity for a retry in the same scope.
+                    entity.RemoveDomainEvent(domainEvent);
+                }
+            }
         }
 
-        // Publish each domain event via MediatR
-        foreach (var domainEvent in domainEvents)
+        if (HasPendingDomainEvents())
         {
-            await _mediator.Publish(domainEvent, cancellationToken);
+            throw new InvalidOperationException(
+                $"Domain events were still being raised after {MaxDomainEventRounds} dispatch rounds; a domain event handler cycle is likely.");
         }
     }
 
-    private async Task PublishIntegrationEventsToOutboxAsync(CancellationToken cancellationToken)
+    private bool HasPendingDomainEvents() =>
+        _context.ChangeTracker.Entries<IHasDomainEvents>().Any(e => e.Entity.DomainEvents.Count > 0);
+
+    private async Task<bool> PublishIntegrationEventsToOutboxAsync(CancellationToken cancellationToken)
     {
         if (_eventBus is null || _queuedIntegrationEvents.Count == 0)
         {
-            return;
+            return false;
         }
 
-        foreach (var integrationEvent in _queuedIntegrationEvents)
+        while (_queuedIntegrationEvents.Count > 0)
         {
+            var integrationEvent = _queuedIntegrationEvents[0];
             var eventType = integrationEvent.GetType().Name;
 
             _logger.LogInformation(
@@ -114,29 +147,55 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
                 .GetMethod(nameof(IEventBus.PublishAsync))!
                 .MakeGenericMethod(integrationEvent.GetType());
 
-            var task = (Task)publishMethod.Invoke(_eventBus, [integrationEvent, cancellationToken])!;
-            await task;
+            try
+            {
+                await (Task)publishMethod.Invoke(_eventBus, [integrationEvent, cancellationToken])!;
+            }
+            catch (TargetInvocationException ex) when (ex.InnerException is not null)
+            {
+                ExceptionDispatchInfo.Capture(ex.InnerException).Throw();
+                throw;
+            }
+
+            // Dequeued only once handed to the bus: a failure leaves this and later events queued.
+            _queuedIntegrationEvents.RemoveAt(0);
         }
 
-        _queuedIntegrationEvents.Clear();
+        return true;
     }
 
     public async Task BeginTransactionAsync(CancellationToken cancellationToken = default)
     {
-        _transactionDepth++;
-
-        // Don't start a new transaction if one is already active
-        if (_transactionDepth > 1)
+        // Already in a transaction, reuse it
+        if (_transactionDepth > 0)
         {
-            return; // Already in a transaction, reuse it
+            _transactionDepth++;
+            return;
         }
 
+        // Depth is only raised after the transaction really started, so a failed Begin
+        // leaves the unit of work exactly as it was.
         _transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+        _transactionDepth = 1;
+        _rollbackOnly = false;
     }
 
     public async Task CloseTransactionAsync(Exception? exception = null, CancellationToken cancellationToken = default)
     {
-        if (_transaction is null) return;
+        // cancellationToken is intentionally unused: commit and rollback must complete even when the
+        // request was aborted, and must not replace the original exception with OperationCanceledException.
+        if (_transactionDepth <= 0 || _transaction is null)
+        {
+            _transactionDepth = 0;
+            return;
+        }
+
+        // A failure in a nested command dooms the shared transaction even if the caller
+        // catches the exception and carries on.
+        if (exception is not null)
+        {
+            _rollbackOnly = true;
+        }
 
         _transactionDepth--;
 
@@ -146,33 +205,93 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
             return;
         }
 
+        var transaction = _transaction;
+        var rollbackOnly = _rollbackOnly;
+        _transaction = null;
+        _rollbackOnly = false;
+
         try
         {
-            // Only commit/rollback when depth reaches 0 (outermost call)
-            if (exception is not null)
+            if (rollbackOnly)
             {
-                await _transaction.RollbackAsync(cancellationToken);
-                // Discard queued integration events on rollback
-                _queuedIntegrationEvents.Clear();
+                await RollbackAndDiscardAsync(transaction);
+
+                if (exception is null)
+                {
+                    throw new InvalidOperationException(
+                        "The transaction was rolled back because a nested command failed, even though that failure was handled. " +
+                        "Let the exception propagate, or run the nested command in its own scope.");
+                }
+
+                return;
             }
-            else if (_commitStrategy is not null)
+
+            try
             {
-                // Delegate commit to the commit strategy (e.g., Wolverine outbox
-                // persists outbox messages + commits + delivers in one atomic operation).
-                await _commitStrategy.CommitAsync(cancellationToken);
+                await transaction.CommitAsync(CancellationToken.None);
             }
-            else
+            catch
             {
-                // MassTransit path: commit persists domain data + outbox entries atomically.
-                // The background BusOutboxDeliveryService delivers outbox entries to RabbitMQ.
-                await _transaction.CommitAsync(cancellationToken);
+                await RollbackAndDiscardAsync(transaction);
+                throw;
             }
         }
         finally
         {
-            await _transaction.DisposeAsync();
-            _transaction = null;
-            _transactionDepth = 0;
+            try
+            {
+                await transaction.DisposeAsync();
+            }
+            catch (Exception disposeException)
+            {
+                _logger.LogWarning(disposeException, "Disposing the completed transaction failed");
+            }
+        }
+
+        // The data is committed; a flush failure must not surface as a failed command because
+        // commands are not idempotent. Persisted-but-unsent messages stay in the outbox.
+        await FlushAfterCommitAsync();
+    }
+
+    private async Task RollbackAndDiscardAsync(IDbContextTransaction transaction)
+    {
+        // Discard first: even if the rollback throws, nothing from the failed unit of work may
+        // be published or saved later in this scope.
+        _queuedIntegrationEvents.Clear();
+        _flushPending = false;
+        _context.ChangeTracker.Clear();
+
+        try
+        {
+            // After a deadlock or XACT_ABORT the server has already rolled back and the connection may be gone.
+            if (transaction.GetDbTransaction().Connection is not null)
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+            }
+        }
+        catch (Exception rollbackException)
+        {
+            _logger.LogWarning(rollbackException, "Rolling back the transaction failed; the original failure is preserved");
+        }
+    }
+
+    private async Task FlushAfterCommitAsync()
+    {
+        if (_commitStrategy is null)
+        {
+            return;
+        }
+
+        _flushPending = false;
+
+        try
+        {
+            await _commitStrategy.FlushAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex,
+                "Flushing committed outbox messages failed. The messages are durable in the outbox and will be sent later (Wolverine: possibly only after a restart).");
         }
     }
 }
