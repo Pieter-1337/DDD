@@ -62,7 +62,7 @@ This is a comprehensive learning project to master Domain-Driven Design (DDD) an
 - Validator unit tests with mocked IUnitOfWork
 - Handler integration tests with SQLite in-memory
 - Domain entity unit tests
-- Per-test fresh SQLite in-memory database isolation (no outer test transaction; commands run at depth 1)
+- Per-test fresh SQLite in-memory database isolation (no outer test transaction; each top-level command opens its own transaction)
 - MSTest, Shouldly, Moq, NBuilder
 
 ### Phase 5: Event-Driven Architecture

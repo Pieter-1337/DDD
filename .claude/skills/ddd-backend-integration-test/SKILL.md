@@ -11,7 +11,7 @@ paths: Core/**, BuildingBlocks/**
 
 # DDD Backend Integration Test
 
-Exercises a command/query end-to-end through MediatR (validation behavior + handler) against a **real SQLite in-memory** database. Each test gets its own fresh SQLite in-memory database (created in `TestInitialize`, disposed in `TestCleanup`). There is deliberately no outer test transaction: every command's `TransactionBehavior` runs at depth 1 and really commits or rolls back, so failure paths (rollback on exception, outbox flush) are exercised.
+Exercises a command/query end-to-end through MediatR (validation behavior + handler) against a **real SQLite in-memory** database. Each test gets its own fresh SQLite in-memory database (created in `TestInitialize`, disposed in `TestCleanup`). There is deliberately no outer test transaction: each top-level command's `TransactionBehavior` opens its own transaction and really commits or rolls back. Nested commands join that transaction, and `SkipTransaction`/orchestration commands get none. Failure paths (rollback on exception, outbox flush) are therefore exercised.
 
 `TestBase<TContext>` (`BuildingBlocks.Tests`) provides:
 - `GetMediator()` — the scoped `IMediator` (runs the full pipeline: Transaction → Logging → Validation → Performance → handler).

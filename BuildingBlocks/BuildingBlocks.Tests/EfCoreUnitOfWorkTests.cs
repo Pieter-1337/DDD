@@ -238,7 +238,7 @@ public class EfCoreUnitOfWorkTests
         await unitOfWork.CloseTransactionAsync();
 
         // Assert
-        commitStrategyMock.Verify(s => s.FlushAsync(It.IsAny<CancellationToken>()), Times.Once);
+        commitStrategyMock.Verify(s => s.FlushAsync(), Times.Once);
     }
 
     [TestMethod]
@@ -257,13 +257,13 @@ public class EfCoreUnitOfWorkTests
         await unitOfWork.CloseTransactionAsync();
 
         // Assert - not called yet
-        commitStrategyMock.Verify(s => s.FlushAsync(It.IsAny<CancellationToken>()), Times.Never);
+        commitStrategyMock.Verify(s => s.FlushAsync(), Times.Never);
 
         // Act - Close outer (depth goes to 0, should call strategy)
         await unitOfWork.CloseTransactionAsync();
 
         // Assert - called exactly once at depth 0
-        commitStrategyMock.Verify(s => s.FlushAsync(It.IsAny<CancellationToken>()), Times.Once);
+        commitStrategyMock.Verify(s => s.FlushAsync(), Times.Once);
     }
 
     [TestMethod]
@@ -279,7 +279,7 @@ public class EfCoreUnitOfWorkTests
         await unitOfWork.CloseTransactionAsync(new InvalidOperationException("Test error"));
 
         // Assert - commit strategy should NOT be called on rollback
-        commitStrategyMock.Verify(s => s.FlushAsync(It.IsAny<CancellationToken>()), Times.Never);
+        commitStrategyMock.Verify(s => s.FlushAsync(), Times.Never);
     }
 
     [TestMethod]

@@ -225,7 +225,7 @@ namespace BuildingBlocks.Tests;
 /// <summary>
 /// Base class for integration tests.
 /// Each test gets its own SQLite in-memory database, disposed after the test.
-/// There is no outer transaction, so commands run at depth 1 and really commit/roll back.
+/// There is no outer transaction. Each top-level command opens its own transaction (depth 1) and really commits or rolls back; nested commands join it.
 /// </summary>
 [TestClass]
 public abstract class TestBase<TContext> : ValidatorTestBase where TContext : DbContext

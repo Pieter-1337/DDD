@@ -312,7 +312,7 @@ public class PatientCreatedEventHandler : INotificationHandler<PatientCreatedEve
         Consumer  Consumer  Consumer
 ```
 
-**Note:** If the transaction rolls back (due to any exception, including `ValidationException`), queued integration events are discarded and nothing is published to RabbitMQ. A publish that fails inside `SaveChangesAsync()` is not swallowed: the exception propagates and the command rolls back. Only a failure of the post-commit flush is logged, and in that case the committed messages are recovered by the framework.
+**Note:** If the transaction rolls back (due to any exception, including `ValidationException`), queued integration events are discarded and nothing is published to RabbitMQ. A publish that fails inside `SaveChangesAsync()` is not swallowed: the exception propagates and the command rolls back. Only a failure of the post-commit flush is logged and not rethrown. The committed messages stay in the outbox and are sent later. On Wolverine, a persistent flush failure can leave them unsent until the node restarts (see [08b](./08b-transactional-outbox-wolverine.md#atomicity-flow)).
 
 ### Automatic Logging
 
@@ -323,11 +323,11 @@ info: BuildingBlocks.Infrastructure.EfCore.EfCoreUnitOfWork[0]
       Writing integration event PatientCreatedIntegrationEvent with EventId 2046b276-be9f-4945-b3ee-315053a0e969 to outbox
 ```
 
-A failed flush after commit is logged at error level and not rethrown (`EfCoreUnitOfWork.cs:269-272`). The data is already committed, and the messaging framework sends the persisted messages later:
+A failed flush after commit is logged at error level and not rethrown (`EfCoreUnitOfWork.cs:269-272`). The data is already committed, so the command still succeeds, and the messages stay in the outbox to be sent later. The logged text is the code's own wording (its "recovered" claim is stronger than the behavior; a persistent failure on Wolverine can leave messages unsent until the node restarts):
 
 ```
 err: BuildingBlocks.Infrastructure.EfCore.EfCoreUnitOfWork[0]
-     Flushing committed outbox messages failed. The messages are durable and will be recovered by the messaging framework.
+     Flushing committed outbox messages failed. The messages are durable in the outbox and will be sent later (Wolverine: possibly only after a restart).
 ```
 
 A failed publish during `SaveChangesAsync()` is not logged here as a separate event. It rolls the command back, and the exception reaches the caller.
@@ -868,7 +868,7 @@ public class AppointmentScheduledEventHandler : INotificationHandler<Appointment
 | Queueing in command handler | Mixes concerns, harder to maintain | Use domain event handlers to queue integration events |
 | Publishing in non-transactional flow | Events may publish before data is committed | Use Command<T> base type to ensure TransactionBehavior wraps the handler |
 | Missing domain event handler | Other BCs don't get notified | Create domain event handler that queues integration event |
-| Bus unavailable | A failed publish inside `SaveChangesAsync()` rolls the command back; a failed post-commit flush is logged only | Expect a command failure and retry at the caller. Committed-but-unsent messages are recovered by the framework |
+| Bus unavailable | A failed publish inside `SaveChangesAsync()` rolls the command back; a failed post-commit flush is logged only | Expect a command failure and retry at the caller. Committed-but-unsent messages stay in the outbox and are sent later (on Wolverine, possibly only after a node restart if the flush keeps failing) |
 
 ---
 

@@ -31,7 +31,9 @@ TransactionBehavior.Handle()
   |           +-- 1. DispatchDomainEventsAsync() via MediatR (BEFORE DB save, in rounds)
   |           |       +-- Handler 1 (audit logging)
   |           |       +-- Handler 2 (send notification)
-  |           |       +-- Handler 3 (queue more integration events -> picked up in next round)
+  |           |       +-- Handler 3 (raises more domain events -> picked up in the next round)
+  |           |
+  |           +-- (integration events queued by handlers are not drained here; step 2 hands them to the bus after all rounds)
   |           |
   |           +-- 2. PublishIntegrationEventsToOutboxAsync()
   |           |       +-- IEventBus.PublishAsync() per queued event, dequeued after each
@@ -62,7 +64,7 @@ SaveChangesAsync() (no transaction)
     |
     +-- 3. _context.SaveChangesAsync() (DB save = commit)
     |
-    +-- 4. FlushAfterCommitAsync() if any integration event was queued (Wolverine only)
+    +-- 4. FlushAfterCommitAsync() if any integration event was handed to the bus (Wolverine only)
 ```
 
 ### Key Design Decisions
@@ -71,11 +73,11 @@ SaveChangesAsync() (no transaction)
 |----------|-----------|
 | Domain events dispatch BEFORE DB save | Handlers can modify state that the same `SaveChangesAsync()` persists |
 | Domain events are drained in rounds (max 100) | Handlers may raise more domain events. The cap stops a handler cycle; hitting it throws `InvalidOperationException` |
-| An event is removed only after its handler succeeds | A throwing handler leaves the event on the entity, so a retry in the same scope still sees it |
+| An event is removed only after its handler succeeds | A throwing handler leaves the event on the entity. Without a command transaction, a retry in the same scope still sees it. Under a command transaction, rollback clears the change tracker, so the event is gone |
 | Integration events go to the bus before the DB save, one at a time | A failed publish stops the loop and leaves the rest queued. The exception then rolls the command back |
 | Any exception rolls back | The caller is told the command failed, so nothing may commit. This includes `ValidationException` |
 | Rollback clears the queue and the change tracker | Nothing from the failed unit of work can be published or saved later in the same scope |
-| Commit comes before the broker flush | Data is committed first. A flush failure is logged, not thrown, because commands are not idempotent. The framework recovers persisted-but-unsent messages |
+| Commit comes before the broker flush | Data is committed first. A flush failure is logged, not thrown, because commands are not idempotent. The persisted messages stay in the outbox and are sent later. On Wolverine, a persistent flush failure can leave them unsent until the node restarts |
 | Automatic logging on outbox write | Every integration event is logged with EventType and EventId when written to the outbox |
 | No transaction = the save is the commit | The flush still runs after that save if events were published |
 

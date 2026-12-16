@@ -680,7 +680,7 @@ each child command sent through the mediator gets its own transaction.
 **Key insight:** Integration events are written to the outbox inside the transaction, and the broker sees them only after the commit. This guarantees that:
 1. Events are never sent for rolled-back operations
 2. Consumers only see events for data that is actually persisted
-3. If the post-commit flush fails, the data stays committed and the messaging framework sends the persisted messages later (at-least-once delivery)
+3. If the post-commit flush fails, the data stays committed and the persisted messages stay in the outbox to be sent later (at-least-once delivery). On Wolverine, a persistent flush failure can leave them unsent until the node restarts. See [08b, Atomicity Flow](../phase-5-event-driven/08b-transactional-outbox-wolverine.md#atomicity-flow)
 
 Location: `BuildingBlocks/BuildingBlocks.Application/Behaviors/TransactionBehavior.cs`
 
@@ -927,7 +927,7 @@ public abstract record Command<TResponse> : IRequest<TResponse>
     /// Used by OrchestrationCommand or when you need manual transaction control.
     /// </summary>
     [JsonIgnore]
-    public bool SkipTransaction { get; init; }
+    public virtual bool SkipTransaction { get; init; }
 }
 ```
 
@@ -948,6 +948,8 @@ public abstract record Query<TResponse> : IRequest<TResponse>;
 Orchestration commands coordinate multiple child commands but do NOT get wrapped in a transaction themselves. Each child command dispatched via `IMediator.Send()` gets its own transaction.
 
 ```csharp
+using System.Text.Json.Serialization;
+
 namespace BuildingBlocks.Application.Cqrs;
 
 public abstract record OrchestrationCommand<TResponse> : Command<TResponse>
@@ -955,7 +957,12 @@ public abstract record OrchestrationCommand<TResponse> : Command<TResponse>
     /// <summary>
     /// Always true for orchestration commands - they never get wrapped in a transaction.
     /// </summary>
-    public new bool SkipTransaction => true;
+    [JsonIgnore]
+    public override bool SkipTransaction
+    {
+        get => true;
+        init { }
+    }
 }
 ```
 

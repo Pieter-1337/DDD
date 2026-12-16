@@ -50,6 +50,14 @@ public class WolverineCommitStrategyTests
         => Should.Throw<InvalidOperationException>(() =>
             WolverineExtensions.ResolveAutoBuildMessageStorage(Config("bogus"), isDevelopment: true));
 
+    [DataTestMethod]
+    [DataRow("999")]
+    [DataRow("1")]
+    [DataRow("-1")]
+    public void AutoBuildMessageStorage_Should_RejectNumericAndUndefinedValues(string value)
+        => Should.Throw<InvalidOperationException>(() =>
+            WolverineExtensions.ResolveAutoBuildMessageStorage(Config(value), isDevelopment: true));
+
     private static IConfiguration Config(string? value) =>
         new ConfigurationBuilder()
             .AddInMemoryCollection(value is null

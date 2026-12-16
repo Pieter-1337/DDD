@@ -53,7 +53,10 @@ public static class WolverineExtensions
             return isDevelopment ? AutoCreate.CreateOrUpdate : AutoCreate.None;
         }
 
-        if (!Enum.TryParse<AutoCreate>(configured, ignoreCase: true, out var mode))
+        // Names only: Enum.TryParse also accepts numeric strings, including undefined ones like "999".
+        if (int.TryParse(configured.Trim(), out _) ||
+            !Enum.TryParse<AutoCreate>(configured, ignoreCase: true, out var mode) ||
+            !Enum.IsDefined(mode))
         {
             throw new InvalidOperationException(
                 $"'{AutoBuildMessageStorageKey}' value '{configured}' is not valid. " +

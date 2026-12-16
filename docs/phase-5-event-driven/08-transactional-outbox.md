@@ -304,7 +304,7 @@ Wolverine uses `IDbContextOutbox<TDbContext>` to attach outbox messages to your 
 
 1. Adds outgoing envelope records to the DbContext's change tracker
 2. Calls `SaveChangesAsync()` — domain entities + outbox messages written atomically
-3. Flushes messages to RabbitMQ after the save succeeds
+3. Flushes messages to RabbitMQ after the transaction commits (the commit strategy runs only then)
 
 Wolverine also manages its own infrastructure tables in a **per-BC SQL schema**:
 
@@ -340,7 +340,7 @@ The `AddWolverineEventBus<TDbContext>()` extension method:
 | Aspect | MassTransit | Wolverine |
 |--------|-------------|-----------|
 | Table location | Inside your DbContext (EF Core entities) | Per-BC SQL schema (e.g., `wolverine_billing.*`) |
-| Migration strategy | EF Core migrations (`AddInboxStateEntity`, etc.) | Auto-provisioned on startup + `MapWolverineEnvelopeStorage()` |
+| Migration strategy | EF Core migrations (`AddInboxStateEntity`, etc.) | Auto-provisioned on startup in Development (elsewhere: config or `resources setup`) + `MapWolverineEnvelopeStorage()` |
 | DbContext changes | Required (`AddInboxStateEntity`, `AddOutboxMessageEntity`, `AddOutboxState`) | Required (`MapWolverineEnvelopeStorage()`) |
 | Atomicity mechanism | `UseBusOutbox()` — transparent via `IPublishEndpoint` | `IDbContextOutbox<T>` + `ICommitStrategy` — explicit flush |
 | Schema ownership | Your application | Wolverine framework (per-BC schema) |
@@ -350,7 +350,7 @@ The `AddWolverineEventBus<TDbContext>()` extension method:
 
 When using Wolverine with EF Core outbox integration:
 - **DbContext mapping** — `modelBuilder.MapWolverineEnvelopeStorage("wolverine_<bc_name>")` in `OnModelCreating`
-- **No EF Core migration** — Wolverine auto-provisions envelope tables via Weasel
+- **No EF Core migration** — Wolverine creates envelope tables via Weasel on startup in Development (the default). Elsewhere the default is `None`: set `Wolverine:AutoBuildMessageStorageOnStartup` or run `resources setup` at deploy time (see [08b](./08b-transactional-outbox-wolverine.md#message-storage-outside-development))
 - **No outbox filter registration** — No `cfg.AddEntityFrameworkOutbox<TDbContext>()` equivalent
 
 ### Both Can Coexist
@@ -372,7 +372,7 @@ If you have MassTransit outbox tables already in your database, the Wolverine ta
 | **RabbitMQ Unavailable** | Events lost | Events queued in outbox | Events queued in outbox |
 | **Consumer Idempotency** | Manual (if implemented) | Automatic via InboxState | Automatic via incoming envelopes |
 | **DbContext Changes** | None | Required (3 entity additions) | Required (`MapWolverineEnvelopeStorage()`) |
-| **Migration Needed** | No | Yes (EF Core migration) | No (auto-provisioned) |
+| **Migration Needed** | No | Yes (EF Core migration) | No (Development auto-provisions; elsewhere configure or run `resources setup`) |
 | **Schema Location** | N/A | Per-BC prefixed tables (e.g., `Scheduling_OutboxMessage`) | Per-BC schema (e.g., `wolverine_billing.*`) |
 | **Operational Overhead** | Low (just RabbitMQ) | Medium (outbox cleanup, monitoring) | Medium (envelope cleanup, monitoring) |
 | **Debugging** | No audit trail | Outbox table provides history | Envelope tables provide history |

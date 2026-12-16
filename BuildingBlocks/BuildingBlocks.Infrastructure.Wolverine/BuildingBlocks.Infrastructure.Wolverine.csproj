@@ -11,6 +11,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="JasperFx" />
     <PackageReference Include="WolverineFx" />
     <!-- Restores Wolverine's runtime code generation, which core no longer bundles in
          6.x (GH-2876); auto-registers the Roslyn IAssemblyGenerator at host start. -->

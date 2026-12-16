@@ -22,6 +22,7 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
     private readonly List<IIntegrationEvent> _queuedIntegrationEvents = [];
     private IDbContextTransaction? _transaction;
     private int _transactionDepth; // Track nested transaction depth
+    private bool _flushPending; // Persisted outbox envelopes not yet handed to the transport
     private bool _rollbackOnly; // Set when a nested command failed; the outermost close must roll back
     private const int MaxDomainEventRounds = 100;
 
@@ -54,13 +55,18 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
         // OutboxMessage table, Wolverine tracks durable envelopes in the DbContext). The actual
         // commit happens in CloseTransactionAsync at depth 0; delivery is the background outbox
         // service (MassTransit) or the commit strategy's flush after the commit (Wolverine).
-        var publishedEvents = await PublishIntegrationEventsToOutboxAsync(cancellationToken);
+        // The marker outlives a failed EF save: the envelopes stay tracked while their events are
+        // already dequeued, so a successful retry must still flush them.
+        if (await PublishIntegrationEventsToOutboxAsync(cancellationToken))
+        {
+            _flushPending = true;
+        }
 
         var result = await _context.SaveChangesAsync(cancellationToken);
 
         // Outside a transaction this save is its own commit, so nothing else will ever flush the
         // envelopes it just persisted.
-        if (publishedEvents && _transactionDepth == 0)
+        if (_flushPending && _transactionDepth == 0)
         {
             await FlushAfterCommitAsync();
         }
@@ -108,9 +114,15 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
             }
         }
 
-        throw new InvalidOperationException(
-            $"Domain events were still being raised after {MaxDomainEventRounds} dispatch rounds; a domain event handler cycle is likely.");
+        if (HasPendingDomainEvents())
+        {
+            throw new InvalidOperationException(
+                $"Domain events were still being raised after {MaxDomainEventRounds} dispatch rounds; a domain event handler cycle is likely.");
+        }
     }
+
+    private bool HasPendingDomainEvents() =>
+        _context.ChangeTracker.Entries<IHasDomainEvents>().Any(e => e.Entity.DomainEvents.Count > 0);
 
     private async Task<bool> PublishIntegrationEventsToOutboxAsync(CancellationToken cancellationToken)
     {
@@ -226,11 +238,18 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
         }
         finally
         {
-            await transaction.DisposeAsync();
+            try
+            {
+                await transaction.DisposeAsync();
+            }
+            catch (Exception disposeException)
+            {
+                _logger.LogWarning(disposeException, "Disposing the completed transaction failed");
+            }
         }
 
         // The data is committed; a flush failure must not surface as a failed command because
-        // commands are not idempotent. The framework recovers persisted-but-unsent messages.
+        // commands are not idempotent. Persisted-but-unsent messages stay in the outbox.
         await FlushAfterCommitAsync();
     }
 
@@ -239,6 +258,7 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
         // Discard first: even if the rollback throws, nothing from the failed unit of work may
         // be published or saved later in this scope.
         _queuedIntegrationEvents.Clear();
+        _flushPending = false;
         _context.ChangeTracker.Clear();
 
         try
@@ -262,14 +282,16 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
             return;
         }
 
+        _flushPending = false;
+
         try
         {
-            await _commitStrategy.FlushAsync(CancellationToken.None);
+            await _commitStrategy.FlushAsync();
         }
         catch (Exception ex)
         {
             _logger.LogError(ex,
-                "Flushing committed outbox messages failed. The messages are durable and will be recovered by the messaging framework.");
+                "Flushing committed outbox messages failed. The messages are durable in the outbox and will be sent later (Wolverine: possibly only after a restart).");
         }
     }
 }

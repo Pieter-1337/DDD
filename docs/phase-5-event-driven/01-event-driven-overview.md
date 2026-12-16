@@ -78,7 +78,7 @@ TransactionBehavior.Handle()
         |
         +-- CommitAsync() (transaction committed)
         |
-        +-- Outbox flush -> RabbitMQ (AFTER commit; Wolverine's FlushAfterCommitAsync)
+        +-- Outbox delivery -> broker (after commit)
                 +-- Billing context
                 +-- Analytics context
 ```
@@ -88,7 +88,7 @@ TransactionBehavior.Handle()
 - If a domain event handler throws, the entire transaction rolls back
 - Integration events are written to the outbox inside the transaction and sent only after the commit
 - On rollback, queued integration events are discarded (never published)
-- A publish that fails inside the transaction rolls the command back. Only a failed post-commit flush is logged, not thrown (see [08b](./08b-transactional-outbox-wolverine.md))
+- A publish that fails inside the transaction rolls the command back. Only a failed post-commit flush (Wolverine) is logged, not thrown. Those messages stay in the outbox and are sent later, with a restart limitation (see [08b](./08b-transactional-outbox-wolverine.md))
 
 ### Domain Events (Internal)
 
