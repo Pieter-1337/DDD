@@ -465,22 +465,19 @@ public class PatientCreatedIntegrationEventHandler
         CancellationToken cancellationToken)
     {
         logger.LogInformation(
-            "Wolverine: Received PatientCreatedIntegrationEvent for {PatientId}",
-            message.PatientId);
+            "Creating billing profile for patient {PatientId} ({FullName})",
+            message.PatientId,
+            $"{message.FirstName} {message.LastName}");
 
-        await bus.InvokeCommandAsync(
-            new CreateBillingProfileCommand(
-                new CreateBillingProfileRequest
-                {
-                    PatientId = message.PatientId,
-                    Email = message.Email,
-                    FullName = $"{message.FirstName} {message.LastName}"
-                }),
-            cancellationToken);
+        var command = new CreateBillingProfileCommand(
+            new CreateBillingProfileRequest
+            {
+                PatientId = message.PatientId,
+                Email = message.Email,
+                FullName = $"{message.FirstName} {message.LastName}"
+            });
 
-        logger.LogInformation(
-            "Created billing profile for patient {PatientId}",
-            message.PatientId);
+        await bus.InvokeCommandAsync(command, cancellationToken);
     }
 }
 ```

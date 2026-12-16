@@ -116,7 +116,7 @@ For `MessageBroker=AzureServiceBus` use the Service Bus connection string instea
 
 ### Wolverine tables outside Development
 
-Wolverine's durable inbox/outbox tables (`wolverine_scheduling.*`, `wolverine_billing.*`) are created automatically **only in Development** (`AutoBuildMessageStorageOnStartup`). EF migrations do not create them. In any other environment provision them at deploy time, before the first start, with each host's Wolverine command line, e.g. `dotnet WebApplications/Scheduling.WebApi.dll resources setup` (and the same for Billing.WebApi). Alternatively set `Wolverine:AutoBuildMessageStorageOnStartup` (see [08b](phase-5-event-driven/08b-transactional-outbox-wolverine.md)). Without the tables, outbox and inbox writes fail.
+Wolverine's durable inbox/outbox tables (`wolverine_scheduling.*`, `wolverine_billing.*`) are created automatically **only in Development** (`AutoBuildMessageStorageOnStartup`). EF migrations do not create them. In any other environment provision them at deploy time, before the first start, with each host's Wolverine command line, e.g. `dotnet run --project WebApplications/Scheduling.WebApi -- resources setup` and `dotnet run --project WebApplications/Billing.WebApi -- resources setup` (against the target environment's configuration). Alternatively set `Wolverine:AutoBuildMessageStorageOnStartup` (see [08b](phase-5-event-driven/08b-transactional-outbox-wolverine.md)). Without the tables, outbox and inbox writes fail.
 
 > **Other deployments are unchanged.** The env injection happens **only when the AppHost launches
 > the services**. Production (and any non-AppHost run) starts each service from its own config

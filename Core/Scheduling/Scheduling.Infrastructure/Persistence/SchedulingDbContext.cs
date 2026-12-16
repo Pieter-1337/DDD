@@ -21,9 +21,9 @@ namespace Scheduling.Infrastructure.Persistence
 
             // Wolverine Transactional Outbox — maps envelope storage so outgoing envelopes are saved
             // with the same SaveChanges as the aggregates. ExcludeFromMigrations is applied internally, so
-            // no EF migration creates these tables. Wolverine builds them (Weasel) only in Development
-            // (AutoBuildMessageStorageOnStartup); in every other environment they must be provisioned at
-            // deploy time, e.g. with the host's `resources setup` command (see docs/SETUP.md).
+            // no EF migration creates these tables. By default Wolverine builds them (Weasel) only in
+            // Development; elsewhere provision them at deploy time (`resources setup`, see docs/SETUP.md)
+            // or set Wolverine:AutoBuildMessageStorageOnStartup explicitly.
             modelBuilder.MapWolverineEnvelopeStorage(WolverineSchema);
         }
     }

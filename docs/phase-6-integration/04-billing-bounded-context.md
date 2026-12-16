@@ -745,7 +745,9 @@ var messagingFramework = builder.Configuration.GetValue<string>("MessagingFramew
 
 if (messagingFramework == "Wolverine")
 {
-    builder.AddWolverineEventBus<BillingDbContext>(connectionString, BillingDbContext.WolverineSchema, opts =>
+    // Historical: AddWolverineEventBus and the MessagingFramework switch no longer exist.
+    // The current call is AddWolverineMessaging<BillingDbContext>(connectionString, BillingDbContext.WolverineSchema, [assemblies]), see Billing.WebApi/Program.cs.
+    builder.AddWolverineEventBus<BillingDbContext>(connectionString, "wolverine_billing", opts =>
     {
         // Handler discovery is filtered by IIntegrationEvent in WolverineExtensions
         // Just specify which assemblies to scan

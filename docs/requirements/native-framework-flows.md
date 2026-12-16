@@ -2,7 +2,7 @@
 
 > **Historical material.** This page is the requirements record for the two-framework design, in which MassTransit and Wolverine sat behind a `MessagingFramework` switch. MassTransit was removed in issue #37: version 9 is commercially licensed and version 8 reportedly only receives security patches and critical fixes until the end of 2026 (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). Wolverine is now the only messaging framework and the in-process mediator. The reasoning here still applies, but the switch and the MassTransit code no longer exist. For the current decision see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md), and for the current setup [RabbitMQ with Wolverine](../phase-5-event-driven/03-rabbitmq-wolverine-setup.md).
 
-**Status:** Grilled & PRD-ready (future work — not yet built). Supersedes the interop-centric framing of [ADR-0001](../adr/0001-message-broker-selection.md) for the Wolverine path; see "Decision" below.
+**Status:** Implemented (native Wolverine→Wolverine over conventional routing), then superseded by [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md), which removed MassTransit and the framework switch. Kept as a record. Supersedes the interop-centric framing of [ADR-0001](../adr/0001-message-broker-selection.md) for the Wolverine path; see "Decision" below.
 **Relates to:** PRD #1 (broker seam), [ADR-0001](../adr/0001-message-broker-selection.md)
 
 ## Context

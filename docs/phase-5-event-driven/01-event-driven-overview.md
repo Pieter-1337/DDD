@@ -357,7 +357,7 @@ public record PatientCreatedIntegrationEvent(
 ) : IntegrationEventBase;
 ```
 
-### Publishing from Command Handlers
+### Publishing Integration Events
 
 ```csharp
 public class CreatePatientCommandHandler
@@ -373,15 +373,9 @@ public class CreatePatientCommandHandler
 
         _uow.RepositoryFor<Patient>().Add(patient);
 
-        // Queue integration event (in the repo this is done by a domain-event handler)
-        _uow.QueueIntegrationEvent(new PatientCreatedIntegrationEvent(
-            patient.Id,
-            request.FirstName,
-            request.LastName,
-            request.Email,
-            request.DateOfBirth));
-
-        // SaveChangesAsync writes queued events to the outbox; they are sent after the commit
+        // No integration event is queued here: Patient.Create raises PatientCreatedEvent, and its
+        // domain-event handler queues PatientCreatedIntegrationEvent during SaveChangesAsync.
+        // The queued event is written to the outbox and sent after the commit.
         await _uow.SaveChangesAsync(ct);
 
         return new CreatePatientCommandResponse
