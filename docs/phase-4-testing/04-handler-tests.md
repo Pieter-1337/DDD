@@ -8,7 +8,7 @@ Handler tests are **integration tests** that verify the full command/query pipel
 - Domain logic
 - MediatR pipeline
 
-They use a real SQLite in-memory database with transaction rollback for isolation.
+They use a real SQLite in-memory database with a fresh database per test for isolation.
 
 ---
 

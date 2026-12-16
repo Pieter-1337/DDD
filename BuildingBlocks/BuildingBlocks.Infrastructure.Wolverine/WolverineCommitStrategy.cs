@@ -12,6 +12,6 @@ internal sealed class WolverineCommitStrategy<TDbContext> : ICommitStrategy
     public WolverineCommitStrategy(IDbContextOutbox<TDbContext> outbox)
         => _outbox = outbox;
 
-    public async Task CommitAsync(CancellationToken ct = default)
-        => await _outbox.SaveChangesAndFlushMessagesAsync(ct);
+    public async Task FlushAsync(CancellationToken ct = default)
+        => await _outbox.FlushOutgoingMessagesAsync();
 }

@@ -14,6 +14,6 @@ namespace BuildingBlocks.Application.Cqrs
         /// Used by OrchestrationCommand or when you need manual transaction control.
         /// </summary>
         [JsonIgnore]
-        public bool SkipTransaction { get; init; }
+        public virtual bool SkipTransaction { get; init; }
     }
 }

@@ -666,14 +666,15 @@ Command arrives (inherits from Command<T>)
   |
   +-- CloseTransactionAsync()
         |
-        +-- Success? --> CommitAsync()
-        |                 +-- PublishAndClearIntegrationEventsAsync() [AFTER commit]
+        +-- Success? --> CommitAsync() (token: CancellationToken.None)
+        |                 +-- commit strategy FlushAsync() [AFTER commit, Wolverine only; failure is logged, not thrown]
+        |                 +-- a nested command failed earlier (rollback-only)? --> rollback + throw InvalidOperationException
         |
-        +-- ValidationException? --> CommitAsync() + Re-throw
-        |                             +-- PublishAndClearIntegrationEventsAsync() [AFTER commit]
-        |
-        +-- Other Exception? --> RollbackAsync() + Re-throw
-                                  +-- _queuedIntegrationEvents.Clear() [events DISCARDED]
+        +-- Any Exception (including ValidationException)? --> best-effort RollbackAsync() + Re-throw original
+                                  +-- _queuedIntegrationEvents.Clear() + ChangeTracker.Clear() [work DISCARDED]
+
+OrchestrationCommand overrides SkipTransaction => true (no transaction of its own);
+each child command sent through the mediator gets its own transaction.
 ```
 
 **Key insight:** Integration events are deferred until after the transaction commits. This guarantees that:

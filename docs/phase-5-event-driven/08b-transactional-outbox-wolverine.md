@@ -165,7 +165,7 @@ public static IHostApplicationBuilder AddWolverineEventBus<TDbContext>(
 
         // Per-BC schema for outbox tables
         opts.PersistMessagesWithSqlServer(dbConnectionString, schemaName);
-        opts.AutoBuildMessageStorageOnStartup = AutoCreate.CreateOrUpdate;
+        opts.AutoBuildMessageStorageOnStartup = autoBuildMessageStorage; // Development: CreateOrUpdate, otherwise None; override with Wolverine:AutoBuildMessageStorageOnStartup
 
         // EF Core transaction integration
         opts.UseEntityFrameworkCoreTransactions();

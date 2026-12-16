@@ -224,7 +224,8 @@ namespace BuildingBlocks.Tests;
 
 /// <summary>
 /// Base class for integration tests.
-/// Each test runs within a transaction that is rolled back after the test completes.
+/// Each test gets its own SQLite in-memory database, disposed after the test.
+/// There is no outer transaction, so commands run at depth 1 and really commit/roll back.
 /// </summary>
 [TestClass]
 public abstract class TestBase<TContext> : ValidatorTestBase where TContext : DbContext
@@ -278,17 +279,13 @@ public abstract class TestBase<TContext> : ValidatorTestBase where TContext : Db
         var dbContext = scope.ServiceProvider.GetRequiredService<TContext>();
         dbContext.Database.EnsureCreated();
 
-        // Create scope for test and begin transaction
+        // Scope for the test. No outer transaction: TransactionBehavior commits/rolls back for real.
         _scope = _serviceProvider.CreateScope();
-        Uow.BeginTransactionAsync().GetAwaiter().GetResult();
     }
 
     [TestCleanup]
     public override void TestCleanup()
     {
-        // Rollback transaction to keep database clean
-        Uow.CloseTransactionAsync(new Exception("Test rollback")).GetAwaiter().GetResult();
-
         _scope?.Dispose();
         _scope = null;
 
@@ -336,7 +333,7 @@ public abstract class TestBase<TContext> : ValidatorTestBase where TContext : Db
 |---------|------------------|-------------------|
 | Database | Mocked | Real SQLite in-memory |
 | IUnitOfWork | Mocked | Real implementation |
-| Test isolation | DI scope | Transaction rollback |
+| Test isolation | DI scope | Fresh in-memory database per test |
 | Use case | Validator unit tests | Handler integration tests |
 
 ---

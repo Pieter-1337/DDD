@@ -300,7 +300,7 @@ Wolverine provides EF Core integration for its transactional outbox via the `Wol
 
 ### How It Works
 
-Wolverine uses `IDbContextOutbox<TDbContext>` to attach outbox messages to your EF Core `DbContext`. When `CommitAsync()` is called, it:
+Wolverine uses `IDbContextOutbox<TDbContext>` to attach outbox messages to your EF Core `DbContext`. The unit of work commits the transaction itself, then `ICommitStrategy.FlushAsync()` hands the committed envelopes to the transport (a flush failure is logged, never thrown, because the data is already committed). Envelopes are written with the entity changes by `SaveChangesAsync()`:
 
 1. Adds outgoing envelope records to the DbContext's change tracker
 2. Calls `SaveChangesAsync()` — domain entities + outbox messages written atomically
@@ -314,7 +314,7 @@ Wolverine also manages its own infrastructure tables in a **per-BC SQL schema**:
 | `wolverine_billing.outgoing_envelopes` | Outbox for outgoing messages |
 | `wolverine_billing.dead_letters` | Failed messages after all retries |
 
-These tables are auto-provisioned on startup — no EF Core migrations needed for the envelope tables themselves. However, the DbContext needs `MapWolverineEnvelopeStorage()` to map envelope entities for EF Core batching.
+These tables are auto-provisioned on startup **in Development only** — no EF Core migrations needed for the envelope tables themselves. Elsewhere the default is `AutoCreate.None` (the production login needs no DDL rights); set `Wolverine:AutoBuildMessageStorageOnStartup` (`None`, `CreateOnly`, `CreateOrUpdate`, `All`) to override, or provision with Wolverine's `resources setup` command. However, the DbContext needs `MapWolverineEnvelopeStorage()` to map envelope entities for EF Core batching.
 
 ### Configuration
 
@@ -331,7 +331,7 @@ builder.AddWolverineEventBus<YourDbContext>(connectionString, "wolverine_<bc_nam
 
 The `AddWolverineEventBus<TDbContext>()` extension method:
 - Registers `IDbContextOutbox<TDbContext>` for outbox message staging
-- Registers `ICommitStrategy` as `WolverineCommitStrategy<TDbContext>` — calls `CommitAsync()`
+- Registers `ICommitStrategy` as `WolverineCommitStrategy<TDbContext>` — calls `FlushOutgoingMessagesAsync()` after the commit
 - Configures `PersistMessagesWithSqlServer(connectionString, schemaName)` with a per-BC schema
 - Enables `UseEntityFrameworkCoreTransactions()` for Wolverine's handler pipeline
 

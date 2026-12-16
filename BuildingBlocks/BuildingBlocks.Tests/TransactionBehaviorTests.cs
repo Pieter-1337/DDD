@@ -108,23 +108,102 @@ public class TransactionBehaviorTests
     }
 
     [TestMethod]
-    public async Task Handle_ShouldCommitTransaction_OnValidationException()
+    public async Task Handle_ShouldRollbackTransaction_OnValidationException()
     {
-        // Arrange
+        // A handler that saved and then threw ValidationException must not commit: the client gets a 400.
         var behavior = new TransactionBehavior<TestCommand, TestResponse>(_unitOfWorkMock.Object);
         var command = new TestCommand();
         var validationException = new ValidationException("Validation failed");
         RequestHandlerDelegate<TestResponse> next = () => throw validationException;
 
-        // Act & Assert
         await Should.ThrowAsync<ValidationException>(
             async () => await behavior.Handle(command, next, CancellationToken.None));
 
-        // Verify CloseTransactionAsync was called WITHOUT an exception (commit, not rollback)
-        // ValidationExceptions should commit any validator side effects
+        _unitOfWorkMock.Verify(
+            u => u.CloseTransactionAsync(validationException, It.IsAny<CancellationToken>()),
+            Times.Once);
         _unitOfWorkMock.Verify(
             u => u.CloseTransactionAsync(null, It.IsAny<CancellationToken>()),
-            Times.Once);
+            Times.Never);
+    }
+
+    [TestMethod]
+    public async Task Handle_ShouldCloseWithNoneToken_SoCancellationCannotAbortCommitOrRollback()
+    {
+        var behavior = new TransactionBehavior<TestCommand, TestResponse>(_unitOfWorkMock.Object);
+        using var cts = new CancellationTokenSource();
+
+        await behavior.Handle(new TestCommand(), () => Task.FromResult(new TestResponse()), cts.Token);
+        await Should.ThrowAsync<InvalidOperationException>(async () =>
+            await behavior.Handle(new TestCommand(), () => throw new InvalidOperationException(), cts.Token));
+
+        _unitOfWorkMock.Verify(
+            u => u.CloseTransactionAsync(It.IsAny<Exception?>(), CancellationToken.None),
+            Times.Exactly(2));
+    }
+
+    [TestMethod]
+    public async Task Handle_ShouldNotMaskOriginalException_WhenFailureCloseIsAttempted()
+    {
+        var behavior = new TransactionBehavior<TestCommand, TestResponse>(_unitOfWorkMock.Object);
+        var original = new InvalidOperationException("original");
+
+        var thrown = await Should.ThrowAsync<InvalidOperationException>(
+            async () => await behavior.Handle(new TestCommand(), () => throw original, CancellationToken.None));
+
+        thrown.ShouldBeSameAs(original);
+    }
+
+    [TestMethod]
+    public async Task Handle_ShouldNotCloseTransaction_WhenBeginFails()
+    {
+        _unitOfWorkMock.Setup(u => u.BeginTransactionAsync(It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new TimeoutException("pool"));
+        var behavior = new TransactionBehavior<TestCommand, TestResponse>(_unitOfWorkMock.Object);
+        var handlerRan = false;
+
+        await Should.ThrowAsync<TimeoutException>(async () =>
+            await behavior.Handle(new TestCommand(), () => { handlerRan = true; return Task.FromResult(new TestResponse()); }, CancellationToken.None));
+
+        handlerRan.ShouldBeFalse();
+        _unitOfWorkMock.Verify(u => u.CloseTransactionAsync(It.IsAny<Exception?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [TestMethod]
+    public async Task OrchestrationCommand_ShouldNotBeginTransaction()
+    {
+        var behavior = new TransactionBehavior<TestOrchestration, TestResponse>(_unitOfWorkMock.Object);
+
+        await behavior.Handle(new TestOrchestration(), () => Task.FromResult(new TestResponse()), CancellationToken.None);
+
+        _unitOfWorkMock.Verify(u => u.BeginTransactionAsync(It.IsAny<CancellationToken>()), Times.Never);
+        _unitOfWorkMock.Verify(u => u.CloseTransactionAsync(It.IsAny<Exception?>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [TestMethod]
+    public void OrchestrationCommand_SkipTransaction_ShouldBeTrue_ThroughBaseCommandType()
+    {
+        Command<TestResponse> command = new TestOrchestration();
+
+        command.SkipTransaction.ShouldBeTrue();
+        new TestOrchestration { SkipTransaction = false }.SkipTransaction.ShouldBeTrue();
+    }
+
+    [TestMethod]
+    public async Task OrchestrationCommand_ChildCommands_ShouldEachGetTheirOwnTransaction()
+    {
+        var orchestrationBehavior = new TransactionBehavior<TestOrchestration, TestResponse>(_unitOfWorkMock.Object);
+        var childBehavior = new TransactionBehavior<TestCommand, TestResponse>(_unitOfWorkMock.Object);
+
+        await orchestrationBehavior.Handle(new TestOrchestration(), async () =>
+        {
+            await childBehavior.Handle(new TestCommand(), () => Task.FromResult(new TestResponse()), CancellationToken.None);
+            await childBehavior.Handle(new TestCommand(), () => Task.FromResult(new TestResponse()), CancellationToken.None);
+            return new TestResponse();
+        }, CancellationToken.None);
+
+        _unitOfWorkMock.Verify(u => u.BeginTransactionAsync(It.IsAny<CancellationToken>()), Times.Exactly(2));
+        _unitOfWorkMock.Verify(u => u.CloseTransactionAsync(null, It.IsAny<CancellationToken>()), Times.Exactly(2));
     }
 
     [TestMethod]
@@ -223,6 +302,8 @@ public class TransactionBehaviorTests
     private record TestCommand : Command<TestResponse>;
 
     private record TestQuery : Query<TestResponse>;
+
+    private record TestOrchestration : OrchestrationCommand<TestResponse>;
 
     private record TestResponse
     {

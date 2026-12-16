@@ -1,0 +1,448 @@
+using System.Data.Common;
+using BuildingBlocks.Application.Interfaces;
+using BuildingBlocks.Application.Messaging;
+using BuildingBlocks.Domain.Events;
+using BuildingBlocks.Infrastructure.EfCore;
+using MediatR;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using Moq;
+using Shouldly;
+
+namespace BuildingBlocks.Tests;
+
+/// <summary>
+/// Failure-path regression tests for EfCoreUnitOfWork (GitHub issue #35, items A-H).
+/// Real SQLite in-memory database; faults are injected through an EF transaction interceptor.
+/// </summary>
+[TestClass]
+public class EfCoreUnitOfWorkFailurePathTests
+{
+    private SqliteConnection _connection = null!;
+    private FaultInterceptor _faults = null!;
+    private TestDbContext _context = null!;
+
+    [TestInitialize]
+    public void TestInitialize()
+    {
+        _connection = new SqliteConnection("DataSource=:memory:");
+        _connection.Open();
+        _faults = new FaultInterceptor();
+
+        _context = NewContext(_faults);
+        _context.Database.EnsureCreated();
+    }
+
+    [TestCleanup]
+    public void TestCleanup()
+    {
+        _context.Dispose();
+        _connection.Dispose();
+    }
+
+    private TestDbContext NewContext(params IInterceptor[] interceptors) =>
+        new(new DbContextOptionsBuilder<TestDbContext>()
+            .UseSqlite(_connection)
+            .AddInterceptors(interceptors)
+            .Options);
+
+    private async Task<bool> ExistsInDatabaseAsync(string name)
+    {
+        await using var verify = NewContext();
+        return await verify.TestEntities.AnyAsync(e => e.Name == name);
+    }
+
+    private async Task AddAndSaveAsync(EfCoreUnitOfWork<TestDbContext> uow, string name)
+    {
+        uow.RepositoryFor<TestEntity>().Add(new TestEntity { Name = name });
+        await uow.SaveChangesAsync();
+    }
+
+    private static Mock<IEventBus> NewEventBus()
+    {
+        var bus = new Mock<IEventBus>();
+        bus.Setup(b => b.PublishAsync(It.IsAny<TestIntegrationEvent>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        return bus;
+    }
+
+    private static TestIntegrationEvent NewEvent() => new(Guid.NewGuid(), DateTime.UtcNow);
+
+    // A: rollback that throws
+
+    [TestMethod]
+    public async Task Rollback_ThatThrows_Should_StillClearQueuedEvents_AndNotThrow()
+    {
+        var bus = NewEventBus();
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context, eventBus: bus.Object);
+        await uow.BeginTransactionAsync();
+        uow.QueueIntegrationEvent(NewEvent());
+        _faults.FailRollback = true;
+
+        await uow.CloseTransactionAsync(new InvalidOperationException("original")); // must not throw / mask
+
+        await uow.SaveChangesAsync();
+        bus.Verify(b => b.PublishAsync(It.IsAny<TestIntegrationEvent>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [TestMethod]
+    public async Task Rollback_ThatThrows_Should_NotMaskOriginalException_ThroughTransactionBehavior()
+    {
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context);
+        var behavior = new BuildingBlocks.Application.Behaviors.TransactionBehavior<RollbackProbeCommand, int>(uow);
+        _faults.FailRollback = true;
+        var original = new InvalidOperationException("original");
+
+        var thrown = await Should.ThrowAsync<InvalidOperationException>(async () =>
+            await behavior.Handle(new RollbackProbeCommand(), () => throw original, CancellationToken.None));
+
+        thrown.ShouldBeSameAs(original);
+    }
+
+    [TestMethod]
+    public async Task Rollback_Should_BeSkipped_WhenConnectionAlreadyClosed()
+    {
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context);
+        await uow.BeginTransactionAsync();
+        await AddAndSaveAsync(uow, "gone");
+        await _context.Database.CurrentTransaction!.DisposeAsync(); // server already rolled back / connection lost
+
+        await uow.CloseTransactionAsync(new Exception("deadlock"));
+
+        _faults.RollbackCalls.ShouldBe(0);
+    }
+
+    // B: tracker reset
+
+    [TestMethod]
+    public async Task Rollback_Should_ClearChangeTracker_AndDiscardData()
+    {
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context);
+        await uow.BeginTransactionAsync();
+        await AddAndSaveAsync(uow, "rolled-back");
+        _context.TestEntities.Add(new TestEntity { Name = "unsaved" });
+
+        await uow.CloseTransactionAsync(new Exception("boom"));
+
+        _context.ChangeTracker.Entries().ShouldBeEmpty();
+        await uow.SaveChangesAsync();
+        (await ExistsInDatabaseAsync("rolled-back")).ShouldBeFalse();
+        (await ExistsInDatabaseAsync("unsaved")).ShouldBeFalse();
+    }
+
+    // C: failed Begin
+
+    [TestMethod]
+    public async Task FailedBegin_Should_ResetDepth_SoLaterCommandsStillGetATransaction()
+    {
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context);
+        _faults.FailBegin = true;
+        await Should.ThrowAsync<TimeoutException>(async () => await uow.BeginTransactionAsync());
+        _faults.FailBegin = false;
+
+        // If depth were stuck at 1 this Begin would be treated as nested and no transaction would exist,
+        // so the rollback below would not undo the (auto-committed) save.
+        await uow.BeginTransactionAsync();
+        await AddAndSaveAsync(uow, "needs-rollback");
+        await uow.CloseTransactionAsync(new Exception("boom"));
+
+        (await ExistsInDatabaseAsync("needs-rollback")).ShouldBeFalse();
+    }
+
+    [TestMethod]
+    public async Task Close_Should_BeNoOp_WhenNoTransactionWasStarted()
+    {
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context);
+
+        await uow.CloseTransactionAsync();
+        await uow.CloseTransactionAsync(new Exception("x"));
+
+        await uow.BeginTransactionAsync(); // depth is sane (0 -> 1)
+        await AddAndSaveAsync(uow, "ok");
+        await uow.CloseTransactionAsync();
+        (await ExistsInDatabaseAsync("ok")).ShouldBeTrue();
+    }
+
+    // E: caught nested failure
+
+    [TestMethod]
+    public async Task CaughtNestedFailure_Should_MakeOuterClose_RollbackAndThrow()
+    {
+        var bus = NewEventBus();
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context, eventBus: bus.Object);
+        await uow.BeginTransactionAsync();   // outer command
+        await AddAndSaveAsync(uow, "outer");
+        await uow.BeginTransactionAsync();   // child command
+        await AddAndSaveAsync(uow, "child");
+        await uow.CloseTransactionAsync(new InvalidOperationException("child failed")); // caught by outer handler
+
+        await Should.ThrowAsync<InvalidOperationException>(async () => await uow.CloseTransactionAsync());
+
+        (await ExistsInDatabaseAsync("outer")).ShouldBeFalse();
+        (await ExistsInDatabaseAsync("child")).ShouldBeFalse();
+    }
+
+    [TestMethod]
+    public async Task RollbackOnlyFlag_Should_NotLeak_IntoTheNextTransaction()
+    {
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context);
+        await uow.BeginTransactionAsync();
+        await uow.BeginTransactionAsync();
+        await uow.CloseTransactionAsync(new Exception("child"));
+        await Should.ThrowAsync<InvalidOperationException>(async () => await uow.CloseTransactionAsync());
+
+        await uow.BeginTransactionAsync();
+        await AddAndSaveAsync(uow, "next");
+        await uow.CloseTransactionAsync();
+
+        (await ExistsInDatabaseAsync("next")).ShouldBeTrue();
+    }
+
+    // F: commit and flush are separate
+
+    [TestMethod]
+    public async Task FlushFailure_AfterCommit_Should_NotSurface_AndDataStaysCommitted()
+    {
+        var strategy = new Mock<ICommitStrategy>();
+        strategy.Setup(s => s.FlushAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new IOException("broker down"));
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context, commitStrategy: strategy.Object);
+        await uow.BeginTransactionAsync();
+        await AddAndSaveAsync(uow, "committed");
+
+        await uow.CloseTransactionAsync(); // must not throw
+
+        strategy.Verify(s => s.FlushAsync(It.IsAny<CancellationToken>()), Times.Once);
+        (await ExistsInDatabaseAsync("committed")).ShouldBeTrue();
+    }
+
+    [TestMethod]
+    public async Task CommitFailure_Should_RollBack_DiscardEvents_AndThrow_WithoutFlushing()
+    {
+        var strategy = new Mock<ICommitStrategy>();
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context, commitStrategy: strategy.Object);
+        await uow.BeginTransactionAsync();
+        await AddAndSaveAsync(uow, "lost");
+        _faults.FailCommit = true;
+
+        await Should.ThrowAsync<IOException>(async () => await uow.CloseTransactionAsync());
+
+        strategy.Verify(s => s.FlushAsync(It.IsAny<CancellationToken>()), Times.Never);
+        _context.ChangeTracker.Entries().ShouldBeEmpty();
+        (await ExistsInDatabaseAsync("lost")).ShouldBeFalse();
+    }
+
+    [TestMethod]
+    public async Task SaveChanges_WithoutTransaction_Should_FlushPublishedEvents()
+    {
+        var bus = NewEventBus();
+        var strategy = new Mock<ICommitStrategy>();
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context, eventBus: bus.Object, commitStrategy: strategy.Object);
+        uow.QueueIntegrationEvent(NewEvent());
+
+        await AddAndSaveAsync(uow, "no-tx");
+
+        strategy.Verify(s => s.FlushAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [TestMethod]
+    public async Task SaveChanges_WithoutTransaction_Should_NotFlush_WhenNothingWasPublished()
+    {
+        var strategy = new Mock<ICommitStrategy>();
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context, eventBus: NewEventBus().Object, commitStrategy: strategy.Object);
+
+        await AddAndSaveAsync(uow, "no-events");
+
+        strategy.Verify(s => s.FlushAsync(It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [TestMethod]
+    public async Task SaveChanges_WithoutTransaction_Should_NotFail_WhenFlushFails()
+    {
+        var strategy = new Mock<ICommitStrategy>();
+        strategy.Setup(s => s.FlushAsync(It.IsAny<CancellationToken>())).ThrowsAsync(new IOException());
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context, eventBus: NewEventBus().Object, commitStrategy: strategy.Object);
+        uow.QueueIntegrationEvent(NewEvent());
+
+        await AddAndSaveAsync(uow, "saved");
+
+        (await ExistsInDatabaseAsync("saved")).ShouldBeTrue();
+    }
+
+    [TestMethod]
+    public async Task SaveChanges_InsideTransaction_Should_FlushOnlyAfterCommit()
+    {
+        var strategy = new Mock<ICommitStrategy>();
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context, eventBus: NewEventBus().Object, commitStrategy: strategy.Object);
+        await uow.BeginTransactionAsync();
+        uow.QueueIntegrationEvent(NewEvent());
+
+        await AddAndSaveAsync(uow, "in-tx");
+        strategy.Verify(s => s.FlushAsync(It.IsAny<CancellationToken>()), Times.Never);
+
+        await uow.CloseTransactionAsync();
+        strategy.Verify(s => s.FlushAsync(It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    // G: cascading domain events, events survive failures
+
+    [TestMethod]
+    public async Task CascadingDomainEvents_Should_BeDispatched()
+    {
+        var mediator = new Mock<IMediator>();
+        var entity = new EventfulEntity();
+        var second = new TestDomainEvent("second");
+        entity.Raise(new TestDomainEvent("first"));
+        var published = new List<string>();
+        mediator.Setup(m => m.Publish(It.IsAny<IDomainEvent>(), It.IsAny<CancellationToken>()))
+            .Callback<IDomainEvent, CancellationToken>((e, _) =>
+            {
+                var name = ((TestDomainEvent)e).Name;
+                published.Add(name);
+                if (name == "first") entity.Raise(second);
+            })
+            .Returns(Task.CompletedTask);
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context, mediator: mediator.Object);
+        uow.RepositoryFor<EventfulEntity>().Add(entity);
+
+        await uow.SaveChangesAsync();
+
+        published.ShouldBe(["first", "second"]);
+        entity.DomainEvents.ShouldBeEmpty();
+    }
+
+    [TestMethod]
+    public async Task DomainEvent_Should_StayOnEntity_WhenHandlerThrows_AndBeRedispatchedOnRetry()
+    {
+        var mediator = new Mock<IMediator>();
+        var entity = new EventfulEntity();
+        entity.Raise(new TestDomainEvent("a"));
+        entity.Raise(new TestDomainEvent("b"));
+        var fail = true;
+        var published = new List<string>();
+        mediator.Setup(m => m.Publish(It.IsAny<IDomainEvent>(), It.IsAny<CancellationToken>()))
+            .Returns<IDomainEvent, CancellationToken>((e, _) =>
+            {
+                var name = ((TestDomainEvent)e).Name;
+                if (name == "b" && fail) throw new InvalidOperationException("handler failed");
+                published.Add(name);
+                return Task.CompletedTask;
+            });
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context, mediator: mediator.Object);
+        uow.RepositoryFor<EventfulEntity>().Add(entity);
+
+        await Should.ThrowAsync<InvalidOperationException>(async () => await uow.SaveChangesAsync());
+        entity.DomainEvents.Select(e => ((TestDomainEvent)e).Name).ShouldBe(["b"]);
+
+        fail = false;
+        await uow.SaveChangesAsync();
+
+        published.ShouldBe(["a", "b"]);
+        entity.DomainEvents.ShouldBeEmpty();
+    }
+
+    [TestMethod]
+    public async Task IntegrationEvents_Should_SurviveAPublishFailure_ForARetry()
+    {
+        var published = new List<Guid>();
+        var failOn = Guid.NewGuid();
+        var failing = true;
+        var bus = new Mock<IEventBus>();
+        bus.Setup(b => b.PublishAsync(It.IsAny<TestIntegrationEvent>(), It.IsAny<CancellationToken>()))
+            .Returns<TestIntegrationEvent, CancellationToken>((e, _) =>
+            {
+                if (e.EventId == failOn && failing) throw new IOException("publish failed");
+                published.Add(e.EventId);
+                return Task.CompletedTask;
+            });
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context, eventBus: bus.Object);
+        var first = NewEvent();
+        var third = NewEvent();
+        uow.QueueIntegrationEvent(first);
+        uow.QueueIntegrationEvent(new TestIntegrationEvent(failOn, DateTime.UtcNow));
+        uow.QueueIntegrationEvent(third);
+
+        await Should.ThrowAsync<IOException>(async () => await uow.SaveChangesAsync());
+        failing = false;
+        await uow.SaveChangesAsync();
+
+        published.ShouldBe([first.EventId, failOn, third.EventId]);
+    }
+
+    // H: cancellation
+
+    [TestMethod]
+    public async Task Commit_And_Rollback_Should_IgnoreCancelledRequestToken()
+    {
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context);
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await uow.BeginTransactionAsync();
+        await AddAndSaveAsync(uow, "kept");
+        await uow.CloseTransactionAsync(cancellationToken: cts.Token);
+
+        await uow.BeginTransactionAsync();
+        await AddAndSaveAsync(uow, "dropped");
+        await uow.CloseTransactionAsync(new Exception("x"), cts.Token);
+
+        (await ExistsInDatabaseAsync("kept")).ShouldBeTrue();
+        (await ExistsInDatabaseAsync("dropped")).ShouldBeFalse();
+    }
+
+    // D at integration level: ValidationException after a save
+
+    [TestMethod]
+    public async Task ValidationException_AfterSave_Should_RollBack_ThroughTransactionBehavior()
+    {
+        var bus = NewEventBus();
+        var uow = new EfCoreUnitOfWork<TestDbContext>(_context, eventBus: bus.Object);
+        var behavior = new BuildingBlocks.Application.Behaviors.TransactionBehavior<RollbackProbeCommand, int>(uow);
+
+        await Should.ThrowAsync<FluentValidation.ValidationException>(async () =>
+            await behavior.Handle(new RollbackProbeCommand(), async () =>
+            {
+                uow.QueueIntegrationEvent(NewEvent());
+                await AddAndSaveAsync(uow, "partial");
+                throw new FluentValidation.ValidationException("invalid");
+            }, CancellationToken.None));
+
+        (await ExistsInDatabaseAsync("partial")).ShouldBeFalse();
+    }
+
+    private record RollbackProbeCommand : BuildingBlocks.Application.Cqrs.Command<int>;
+
+    private sealed class FaultInterceptor : DbTransactionInterceptor
+    {
+        public bool FailBegin { get; set; }
+        public bool FailRollback { get; set; }
+        public bool FailCommit { get; set; }
+        public int RollbackCalls { get; private set; }
+
+        public override ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(
+            DbConnection connection, TransactionStartingEventData eventData,
+            InterceptionResult<DbTransaction> result, CancellationToken cancellationToken = default)
+        {
+            if (FailBegin) throw new TimeoutException("pool timeout");
+            return base.TransactionStartingAsync(connection, eventData, result, cancellationToken);
+        }
+
+        public override ValueTask<InterceptionResult> TransactionRollingBackAsync(
+            DbTransaction transaction, TransactionEventData eventData,
+            InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            RollbackCalls++;
+            if (FailRollback) throw new InvalidOperationException("transaction has completed");
+            return base.TransactionRollingBackAsync(transaction, eventData, result, cancellationToken);
+        }
+
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
+            DbTransaction transaction, TransactionEventData eventData,
+            InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            if (FailCommit) throw new IOException("commit failed");
+            return base.TransactionCommittingAsync(transaction, eventData, result, cancellationToken);
+        }
+    }
+}
