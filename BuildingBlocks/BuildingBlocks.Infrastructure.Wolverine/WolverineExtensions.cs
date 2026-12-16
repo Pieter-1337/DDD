@@ -134,6 +134,14 @@ public static class WolverineExtensions
             opts.PersistMessagesWithSqlServer(dbConnectionString, schemaName);
             opts.AutoBuildMessageStorageOnStartup = autoBuildMessageStorage;
 
+            // Durable endpoints are what make the outbox an outbox: an outgoing envelope is written to
+            // wolverine_outgoing_envelopes inside the unit of work's transaction and deleted once the
+            // broker has it, so a crash or broker outage between commit and flush loses nothing (the
+            // durability agent re-sends it). Without this, senders are buffered in memory only.
+            // The durable inbox does the same for received messages and de-duplicates redeliveries by id.
+            opts.Policies.UseDurableOutboxOnAllSendingEndpoints();
+            opts.Policies.UseDurableInboxOnAllListeners();
+
             // Enrols the DbContext's transaction in the outbox (IDbContextOutbox). The transaction
             // itself is owned by the unit of work via TransactionMiddleware, not by AutoApplyTransactions.
             opts.UseEntityFrameworkCoreTransactions();
@@ -169,6 +177,7 @@ public static class WolverineExtensions
         opts.CodeGeneration.AlwaysUseServiceLocationFor<IUnitOfWork>();
 
         opts.Policies.AddMiddleware(typeof(TransactionMiddleware), chain => chain.MessageType.IsAssignableTo(typeof(ICommand)));
+        opts.Policies.AddMiddleware(typeof(QueryInsideTransactionGuard), chain => chain.MessageType.IsAssignableTo(typeof(IQuery)));
         opts.Policies.AddMiddleware(typeof(LoggingMiddleware));
         opts.Policies.AddMiddleware(typeof(PerformanceMiddleware));
         opts.Policies.Add<ValidationPolicy>();
@@ -177,7 +186,7 @@ public static class WolverineExtensions
         return opts;
     }
 
-    private static bool IsIntegrationEvent(Type type) => type.IsAssignableTo(typeof(IIntegrationEvent));
+    internal static bool IsIntegrationEvent(Type type) => type.IsAssignableTo(typeof(IIntegrationEvent));
 
     private static bool IsDomainEventHandler(Type type) =>
         type.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IDomainEventHandler<>));

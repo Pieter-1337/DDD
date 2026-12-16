@@ -19,6 +19,8 @@ public sealed class TransactionMiddleware
 
     private OpenTransaction? _own;
 
+    internal static bool IsCommandTransactionActive => Ambient.Value is not null;
+
     // Not 'async' on purpose: the AsyncLocal must be set in the generated handler's own execution
     // context so that it flows into the handler and is dropped again when that handler returns.
     public Task BeforeAsync(Envelope envelope, IUnitOfWork unitOfWork, CancellationToken cancellationToken)

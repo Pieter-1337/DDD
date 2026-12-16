@@ -53,7 +53,7 @@ public class TransactionMiddlewareTests
     [TestMethod]
     public async Task ShouldNotBeginOrCloseTransaction_WhenSkipTransactionIsTrue()
     {
-        await RunAsync(new TestCommand { SkipTransaction = true }, Succeed);
+        await RunAsync(new TestCommandWithoutTransaction(), Succeed);
 
         _unitOfWorkMock.Verify(u => u.BeginTransactionAsync(It.IsAny<CancellationToken>()), Times.Never);
         _unitOfWorkMock.Verify(u => u.CloseTransactionAsync(It.IsAny<Exception?>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -148,7 +148,7 @@ public class TransactionMiddlewareTests
     public void OrchestrationCommand_SkipTransaction_ShouldBeTrue_ThroughBaseCommandType()
     {
         Command<TestResponse> command = new TestOrchestration();
-        ICommand nonGeneric = new TestOrchestration { SkipTransaction = false };
+        ICommand nonGeneric = new TestOrchestration();
 
         command.SkipTransaction.ShouldBeTrue();
         nonGeneric.SkipTransaction.ShouldBeTrue();
@@ -209,7 +209,7 @@ public class TransactionMiddlewareTests
     [TestMethod]
     public async Task NonTransactionalCommand_DispatchedInsideATransactionalOne_ShouldBeAllowed()
     {
-        await RunAsync(new TestCommand(), async () => await RunAsync(new TestCommand { SkipTransaction = true }, Succeed));
+        await RunAsync(new TestCommand(), async () => await RunAsync(new TestCommandWithoutTransaction(), Succeed));
 
         _unitOfWorkMock.Verify(u => u.BeginTransactionAsync(It.IsAny<CancellationToken>()), Times.Once);
         _unitOfWorkMock.Verify(u => u.CloseTransactionAsync(null, It.IsAny<CancellationToken>()), Times.Once);
@@ -229,6 +229,11 @@ public class TransactionMiddlewareTests
     #region Test Classes
 
     private record TestCommand : Command<TestResponse>;
+
+    private record TestCommandWithoutTransaction : Command<TestResponse>
+    {
+        public TestCommandWithoutTransaction() => SkipTransaction = true;
+    }
 
     private record TestOrchestration : OrchestrationCommand<TestResponse>;
 

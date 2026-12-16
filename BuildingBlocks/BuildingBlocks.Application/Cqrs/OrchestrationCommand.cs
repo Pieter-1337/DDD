@@ -29,7 +29,7 @@ namespace BuildingBlocks.Application.Cqrs
         public override bool SkipTransaction
         {
             get => true;
-            init { }
+            protected init { }
         }
     }
 }

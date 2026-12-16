@@ -120,6 +120,26 @@ public class WolverinePipelineTests : TestBase<TestDbContext>
     }
 
     [TestMethod]
+    public async Task ForbiddenCaller_Should_LearnNothingElse_AboutTheMessage()
+    {
+        SetupUserRoles("Nurse");
+
+        var thrown = await Should.ThrowAsync<ValidationException>(async () => await InvokeAsync(new CreateThingAsAdmin("")));
+
+        thrown.Errors.ShouldHaveSingleItem().ErrorCode.ShouldBe(ErrorCode.Forbidden.Value);
+    }
+
+    [TestMethod]
+    public async Task AllowedCaller_Should_GetTheOtherValidationFailures()
+    {
+        SetupUserRoles(CreateThingAsAdminValidator.AdminRole);
+
+        var thrown = await Should.ThrowAsync<ValidationException>(async () => await InvokeAsync(new CreateThingAsAdmin("")));
+
+        thrown.Errors.ShouldHaveSingleItem().ErrorCode.ShouldBe(CreateThingAsAdminValidator.NameRequired);
+    }
+
+    [TestMethod]
     public async Task UserValidator_Should_Allow_WhenTheRoleIsPresent()
     {
         SetupUserRoles(CreateThingAsAdminValidator.AdminRole);
@@ -230,6 +250,16 @@ public class WolverinePipelineTests : TestBase<TestDbContext>
         thrown.Message.ShouldContain("rolled back");
         (await IsCommittedAsync("outer")).ShouldBeFalse();
         (await IsCommittedAsync("outer-nested")).ShouldBeFalse();
+    }
+
+    [TestMethod]
+    public async Task Query_DispatchedInsideATransactionalCommand_Should_BeRejected_AndRollBackTheCommand()
+    {
+        var thrown = await Should.ThrowAsync<InvalidOperationException>(
+            async () => await InvokeAsync(new CreateThingThenQuery("a")));
+
+        thrown.Message.ShouldContain("IUnitOfWork");
+        (await IsCommittedAsync("a")).ShouldBeFalse();
     }
 
     [TestMethod]

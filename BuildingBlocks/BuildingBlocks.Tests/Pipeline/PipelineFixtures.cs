@@ -38,6 +38,8 @@ public record CreateThingThenDispatch(string Name) : Command<ThingResult>
     public bool SwallowNestedFailure { get; init; }
 }
 
+public record CreateThingThenQuery(string Name) : Command<bool>;
+
 public record CreateThings(params string[] Names) : OrchestrationCommand<int>
 {
     public bool SwallowChildFailures { get; init; }
@@ -135,6 +137,17 @@ public class CreateThingThenDispatchHandler(IUnitOfWork uow)
     }
 }
 
+public class CreateThingThenQueryHandler(IUnitOfWork uow)
+{
+    public async Task<bool> Handle(CreateThingThenQuery command, IMessageBus bus, CancellationToken cancellationToken)
+    {
+        uow.RepositoryFor<TestEntity>().Add(new TestEntity { Name = command.Name });
+        await uow.SaveChangesAsync(cancellationToken);
+
+        return await bus.InvokeQueryAsync(new ThingExists(command.Name), cancellationToken);
+    }
+}
+
 public class CreateThingsHandler
 {
     public async Task<int> Handle(CreateThings command, IMessageBus bus, CancellationToken cancellationToken)
@@ -209,8 +222,11 @@ internal class CreateThingAsAdminValidator : UserValidator<CreateThingAsAdmin>
 {
     public const string AdminRole = "Admin";
 
+    public const string NameRequired = "ERR_TEST_ADMIN_NAME_REQUIRED";
+
     public CreateThingAsAdminValidator(ICurrentUser currentUser) : base(currentUser, new[] { AdminRole })
     {
+        RuleFor(c => c.Name).NotEmpty().WithErrorCode(NameRequired);
     }
 }
 

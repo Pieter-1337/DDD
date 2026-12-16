@@ -5,5 +5,5 @@ namespace BuildingBlocks.Application.Cqrs
     /// Queries should be read-only operations.
     /// </summary>
     /// <typeparam name="TResponse">The response type.</typeparam>
-    public abstract record Query<TResponse>;
+    public abstract record Query<TResponse> : IQuery;
 }

@@ -1,3 +1,4 @@
+using BuildingBlocks.Enumerations;
 using FluentValidation;
 using FluentValidation.Results;
 using JasperFx;
@@ -11,7 +12,8 @@ namespace BuildingBlocks.Infrastructure.Wolverine.Middleware;
 /// <summary>
 /// Runs every FluentValidation validator registered for the message before its handler and
 /// throws <see cref="ValidationException"/> with all failures. UserValidator role rules are
-/// ordinary validator rules, so authorization (ERR_FORBIDDEN) is enforced here too.
+/// ordinary validator rules, so authorization (ERR_FORBIDDEN) is enforced here too; when that rule
+/// fails, it is the only failure reported.
 /// </summary>
 public static class ValidationMiddleware
 {
@@ -26,10 +28,16 @@ public static class ValidationMiddleware
             failures.AddRange(result.Errors.Where(f => f is not null));
         }
 
-        if (failures.Count > 0)
+        if (failures.Count == 0)
         {
-            throw new ValidationException(failures);
+            return;
         }
+
+        // A caller who is not allowed to run the message learns only that: reporting the other
+        // failures as well would tell them, for example, whether an entity exists.
+        var forbidden = failures.Where(f => f.ErrorCode == ErrorCode.Forbidden.Value).ToList();
+
+        throw new ValidationException(forbidden.Count > 0 ? forbidden : failures);
     }
 }
 
