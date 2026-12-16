@@ -2,7 +2,7 @@
 
 ## Overview
 
-This document explains how domain events are dispatched via MediatR during `SaveChangesAsync()`. Domain events enable internal decoupling within a bounded context and serve as the bridge to integration events.
+This document explains how domain events are dispatched via MediatR during `SaveChangesAsync()`, and how the unit of work hands integration events to the bus. Domain events enable internal decoupling within a bounded context and serve as the bridge to integration events.
 
 **Pattern:** Command handlers are kept clean (just entity operations + save). Domain event handlers listen for domain events via MediatR and queue integration events for cross-bounded context communication.
 
@@ -12,12 +12,12 @@ This document explains how domain events are dispatched via MediatR during `Save
 
 ### With TransactionBehavior (Commands)
 
-When a command is wrapped in a transaction by `TransactionBehavior`, the flow ensures integration events are only published after a successful commit:
+When a command is wrapped in a transaction by `TransactionBehavior`, integration events are handed to the bus inside the transaction. They reach the broker only from committed data (see the outbox flush in [Step 1](#step-1-efcoreunitofwork-with-domain-event-dispatching)).
 
 ```
 TransactionBehavior.Handle()
   |
-  +-- BeginTransactionAsync()
+  +-- BeginTransactionAsync()                    (depth 0 -> 1 starts the DB transaction)
   |
   +-- Handler runs
   |     |
@@ -28,52 +28,56 @@ TransactionBehavior.Handle()
   |     |
   |     +-- _uow.SaveChangesAsync()
   |           |
-  |           +-- 1. DispatchDomainEventsAsync() via MediatR (BEFORE DB save)
+  |           +-- 1. DispatchDomainEventsAsync() via MediatR (BEFORE DB save, in rounds)
   |           |       +-- Handler 1 (audit logging)
   |           |       +-- Handler 2 (send notification)
-  |           |       +-- Handler 3 (queue more integration events)
+  |           |       +-- Handler 3 (queue more integration events -> picked up in next round)
   |           |
-  |           +-- 2. _context.SaveChangesAsync() (DB save, in transaction)
+  |           +-- 2. PublishIntegrationEventsToOutboxAsync()
+  |           |       +-- IEventBus.PublishAsync() per queued event, dequeued after each
   |           |
-  |           +-- 3. [integration events remain queued - NOT published yet]
+  |           +-- 3. _context.SaveChangesAsync() (DB save, in transaction)
   |
   +-- CloseTransactionAsync()
         |
-        +-- Success? -> CommitAsync()
-        |               |
-        |               +-- PublishAndClearIntegrationEventsAsync() via MassTransit
-        |                       +-- RabbitMQ -> Other bounded contexts
+        +-- Exception of any type (including ValidationException)?
+        |     -> RollbackAndDiscardAsync()
+        |          +-- clear queued integration events and the change tracker
+        |          +-- rollback (a failing rollback is logged; the original exception is rethrown)
         |
-        +-- Exception? -> RollbackAsync()
-                          |
-                          +-- _queuedIntegrationEvents.Clear() (events discarded)
+        +-- No exception, outermost (depth 0) -> CommitAsync()
+              +-- FlushAfterCommitAsync() (Wolverine commit strategy; a failure is logged, not thrown)
 ```
 
 ### Without Transaction (Queries, Non-Command Flows)
 
-When there is no active transaction, integration events are published immediately in `SaveChangesAsync()`:
+When there is no active transaction, the `SaveChangesAsync()` call is its own commit:
 
 ```
 SaveChangesAsync() (no transaction)
     |
-    +-- 1. DispatchDomainEventsAsync() via MediatR
+    +-- 1. DispatchDomainEventsAsync() via MediatR (rounds)
     |
-    +-- 2. _context.SaveChangesAsync() (DB save)
+    +-- 2. PublishIntegrationEventsToOutboxAsync() (one at a time)
     |
-    +-- 3. PublishAndClearIntegrationEventsAsync() via MassTransit (immediate)
-            +-- RabbitMQ -> Other bounded contexts
+    +-- 3. _context.SaveChangesAsync() (DB save = commit)
+    |
+    +-- 4. FlushAfterCommitAsync() if any integration event was queued (Wolverine only)
 ```
 
 ### Key Design Decisions
 
 | Decision | Rationale |
 |----------|-----------|
-| Domain events dispatch BEFORE DB save | Allows handlers to modify state that gets saved in the same transaction |
-| Integration events publish AFTER commit | Guarantees data is persisted before notifying other systems |
-| Rollback discards queued events | Prevents publishing events for operations that failed |
-| No transaction = immediate publish | Maintains backwards compatibility for non-command flows |
-| Automatic logging on publish | Every integration event is logged with EventType and EventId for observability |
-| Message bus failures are resilient | Individual event publish failures are caught and logged; command still succeeds since DB transaction is already committed |
+| Domain events dispatch BEFORE DB save | Handlers can modify state that the same `SaveChangesAsync()` persists |
+| Domain events are drained in rounds (max 100) | Handlers may raise more domain events. The cap stops a handler cycle; hitting it throws `InvalidOperationException` |
+| An event is removed only after its handler succeeds | A throwing handler leaves the event on the entity, so a retry in the same scope still sees it |
+| Integration events go to the bus before the DB save, one at a time | A failed publish stops the loop and leaves the rest queued. The exception then rolls the command back |
+| Any exception rolls back | The caller is told the command failed, so nothing may commit. This includes `ValidationException` |
+| Rollback clears the queue and the change tracker | Nothing from the failed unit of work can be published or saved later in the same scope |
+| Commit comes before the broker flush | Data is committed first. A flush failure is logged, not thrown, because commands are not idempotent. The framework recovers persisted-but-unsent messages |
+| Automatic logging on outbox write | Every integration event is logged with EventType and EventId when written to the outbox |
+| No transaction = the save is the commit | The flush still runs after that save if events were published |
 
 ---
 
@@ -81,63 +85,36 @@ SaveChangesAsync() (no transaction)
 
 ### Step 1: EfCoreUnitOfWork with Domain Event Dispatching
 
-The UnitOfWork collects domain events from entities, dispatches them via MediatR, and coordinates integration event publishing with transactions.
+The UnitOfWork collects domain events from entities, dispatches them via MediatR, hands integration events to the bus, and owns the transaction and the post-commit flush.
 
 Location: `BuildingBlocks/BuildingBlocks.Infrastructure.EfCore/EfCoreUnitOfWork.cs`
 
+> **Note (updated for #35):** Earlier revisions of this page showed integration events published after `CommitAsync()`, publish failures caught and logged, and `ValidationException` committing. None of that holds now. The listing below is abridged from the current source; the constructor and the bodies of the integration-event loop and transaction methods are left out.
+
 ```csharp
-using BuildingBlocks.Application.Interfaces;
-using BuildingBlocks.Application.Messaging;
-using BuildingBlocks.Domain;
-using BuildingBlocks.Domain.Events;
-using MediatR;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
-
-namespace BuildingBlocks.Infrastructure.EfCore;
-
 public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
 {
-    private readonly TContext _context;
-    private readonly IEventBus? _eventBus;
-    private readonly IMediator? _mediator;
-    private readonly ILogger<EfCoreUnitOfWork<TContext>> _logger;
     private readonly List<IIntegrationEvent> _queuedIntegrationEvents = [];
     private IDbContextTransaction? _transaction;
-    private int _transactionDepth; // Track nested transaction depth
+    private int _transactionDepth;
+    private bool _rollbackOnly;                       // set when a nested command failed
+    private const int MaxDomainEventRounds = 100;
 
-    public EfCoreUnitOfWork(
-        TContext context,
-        IEventBus? eventBus = null,
-        IMediator? mediator = null,
-        ILogger<EfCoreUnitOfWork<TContext>>? logger = null)
-    {
-        _context = context;
-        _eventBus = eventBus;
-        _mediator = mediator;
-        _logger = logger ?? NullLogger<EfCoreUnitOfWork<TContext>>.Instance;
-    }
+    // ctor(TContext, IEventBus?, ICommitStrategy?, IMediator?, ILogger?) - see source
 
     public void QueueIntegrationEvent(IIntegrationEvent integrationEvent)
-    {
-        _queuedIntegrationEvents.Add(integrationEvent);
-    }
+        => _queuedIntegrationEvents.Add(integrationEvent);
 
     public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
-        // 1. Dispatch domain events BEFORE saving (allows handlers to modify state)
         await DispatchDomainEventsAsync(cancellationToken);
+        var publishedEvents = await PublishIntegrationEventsToOutboxAsync(cancellationToken);
 
-        // 2. Save changes to database
         var result = await _context.SaveChangesAsync(cancellationToken);
 
-        // 3. Only publish integration events if NOT in a transaction
-        //    If in a transaction, they'll be published after commit in CloseTransactionAsync
-        if (_transaction is null)
+        if (publishedEvents && _transactionDepth == 0)
         {
-            await PublishAndClearIntegrationEventsAsync(cancellationToken);
+            await FlushAfterCommitAsync();
         }
 
         return result;
@@ -145,228 +122,108 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
 
     private async Task DispatchDomainEventsAsync(CancellationToken cancellationToken)
     {
-        if (_mediator is null)
+        if (_mediator is null) return;
+
+        for (var round = 0; round < MaxDomainEventRounds; round++)
         {
-            return;
-        }
+            var entitiesWithEvents = _context.ChangeTracker
+                .Entries<IHasDomainEvents>()
+                .Where(e => e.Entity.DomainEvents.Count > 0)
+                .Select(e => e.Entity)
+                .ToList();
 
-        // Find all entities with domain events
-        var entitiesWithEvents = _context.ChangeTracker
-            .Entries<IHasDomainEvents>()
-            .Where(e => e.Entity.DomainEvents.Count > 0)
-            .Select(e => e.Entity)
-            .ToList();
+            if (entitiesWithEvents.Count == 0) return;
 
-        // Collect all domain events
-        var domainEvents = entitiesWithEvents
-            .SelectMany(e => e.DomainEvents)
-            .ToList();
-
-        // Clear events from entities before publishing (prevents re-processing)
-        foreach (var entity in entitiesWithEvents)
-        {
-            entity.ClearDomainEvents();
-        }
-
-        // Publish each domain event via MediatR
-        foreach (var domainEvent in domainEvents)
-        {
-            await _mediator.Publish(domainEvent, cancellationToken);
-        }
-    }
-
-    private async Task PublishAndClearIntegrationEventsAsync(CancellationToken cancellationToken)
-    {
-        if (_eventBus is null || _queuedIntegrationEvents.Count == 0)
-        {
-            return;
-        }
-
-        var eventsToPublish = _queuedIntegrationEvents.ToList();
-        _queuedIntegrationEvents.Clear();
-
-        foreach (var integrationEvent in eventsToPublish)
-        {
-            await PublishEventAsync(integrationEvent, cancellationToken);
-        }
-    }
-
-    private async Task PublishEventAsync(IIntegrationEvent integrationEvent, CancellationToken cancellationToken)
-    {
-        var eventType = integrationEvent.GetType().Name;
-
-        try
-        {
-            _logger.LogInformation(
-                "Publishing integration event {EventType} with EventId {EventId}",
-                eventType,
-                integrationEvent.EventId);
-
-            // Use reflection to call the generic PublishAsync method with the correct type
-            var publishMethod = typeof(IEventBus)
-                .GetMethod(nameof(IEventBus.PublishAsync))!
-                .MakeGenericMethod(integrationEvent.GetType());
-
-            var task = (Task)publishMethod.Invoke(_eventBus, [integrationEvent, cancellationToken])!;
-            await task;
-
-            _logger.LogDebug(
-                "Successfully published integration event {EventType} with EventId {EventId}",
-                eventType,
-                integrationEvent.EventId);
-        }
-        catch (Exception ex)
-        {
-            var payload = System.Text.Json.JsonSerializer.Serialize(integrationEvent, integrationEvent.GetType());
-
-            _logger.LogError(ex,
-                "Failed to publish integration event {EventType} with EventId {EventId}. " +
-                "The database transaction was already committed. Payload: {Payload}",
-                eventType,
-                integrationEvent.EventId,
-                payload);
-        }
-    }
-
-    public async Task BeginTransactionAsync(CancellationToken cancellationToken = default)
-    {
-        _transactionDepth++;
-
-        // Don't start a new transaction if one is already active
-        if (_transactionDepth > 1)
-        {
-            return; // Already in a transaction, reuse it
-        }
-
-        _transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
-    }
-
-    public async Task CloseTransactionAsync(Exception? exception = null, CancellationToken cancellationToken = default)
-    {
-        if (_transaction is null) return;
-
-        _transactionDepth--;
-
-        // Still in nested calls, don't commit/rollback yet
-        if (_transactionDepth > 0)
-        {
-            return;
-        }
-
-        try
-        {
-            // Only commit/rollback when depth reaches 0 (outermost call)
-            if (exception is not null)
+            foreach (var entity in entitiesWithEvents)
             {
-                await _transaction.RollbackAsync(cancellationToken);
-                // Discard queued integration events on rollback
-                _queuedIntegrationEvents.Clear();
-            }
-            else
-            {
-                await _transaction.CommitAsync(cancellationToken);
-                // Publish integration events AFTER successful commit
-                await PublishAndClearIntegrationEventsAsync(cancellationToken);
+                foreach (var domainEvent in entity.DomainEvents.ToList())
+                {
+                    await _mediator.Publish(domainEvent, cancellationToken);
+                    entity.RemoveDomainEvent(domainEvent);   // only after a successful publish
+                }
             }
         }
-        finally
-        {
-            await _transaction.DisposeAsync();
-            _transaction = null;
-            _transactionDepth = 0;
-        }
+
+        throw new InvalidOperationException(
+            $"Domain events were still being raised after {MaxDomainEventRounds} dispatch rounds; ...");
     }
 
-    public IRepository<T> RepositoryFor<T>() where T : class, IEntityBase
-    {
-        return new EfCoreRepository<TContext, T>(_context);
-    }
+    // PublishIntegrationEventsToOutboxAsync: while the queue is non-empty, call
+    // IEventBus.PublishAsync<T>(queue[0]) via reflection, then RemoveAt(0).
+
+    // BeginTransactionAsync / CloseTransactionAsync: see "Nested Transaction Support" below.
 }
 ```
 
-**Key points:**
-- Domain events are dispatched BEFORE the database save (within the transaction)
-- If a domain event handler fails, the entire transaction rolls back
-- Integration events are queued but NOT published during `SaveChangesAsync()` when in a transaction
-- Integration events are published AFTER `CommitAsync()` in `CloseTransactionAsync()`
-- On rollback, queued integration events are discarded (never published)
-- Without a transaction, integration events publish immediately in `SaveChangesAsync()`
-- **Resilience:** If the message bus (RabbitMQ) is unavailable, each integration event publish is wrapped in a try-catch. The failure is logged but does not block the command flow - the database transaction has already been committed at that point.
+Key points:
+- Domain events dispatch BEFORE the database save, in rounds. Each round publishes everything pending, and the loop ends when no entity has events left. The cap is `MaxDomainEventRounds` (`EfCoreUnitOfWork.cs:26`).
+- A domain event is removed from its entity only after its handler returns. A failing handler leaves that event, and the ones after it, on the entity.
+- Integration events go to `IEventBus.PublishAsync` one at a time, inside `SaveChangesAsync()`, before the database save. An event leaves the queue only after its publish returns. Nothing is sent to RabbitMQ from this call. With Wolverine the message is buffered in the outbox. With MassTransit the call is `IPublishEndpoint.Publish`, which is what the bus outbox intercepts (see [08a](../phase-5-event-driven/08a-transactional-outbox-masstransit.md)).
+- Any exception from the unit of work rolls back, including `ValidationException`.
+- Rollback clears the queue and the change tracker first. If the rollback itself throws, the failure is logged and the original exception is kept.
+- Commit comes first. The Wolverine flush runs after the commit. If it fails, the error is logged with `LogError` and not thrown.
 
 ---
 
 ## Nested Transaction Support
 
-When a command handler calls another command via MediatR, both go through `TransactionBehavior`. The `EfCoreUnitOfWork` handles this by tracking transaction depth using a counter - only when the depth reaches 0 (outermost caller) does it commit or rollback.
+When a command handler calls another command via MediatR, both go through `TransactionBehavior`. `EfCoreUnitOfWork` keeps a depth counter. The database transaction starts at depth 0 -> 1, and is committed or rolled back only when the depth returns to 0.
 
 ### How Nesting Works
 
 ```csharp
-// In EfCoreUnitOfWork
-private IDbContextTransaction? _transaction;
-private int _transactionDepth;
-
+// In EfCoreUnitOfWork (abridged)
 public async Task BeginTransactionAsync(CancellationToken cancellationToken = default)
 {
-    _transactionDepth++;
-
-    // Don't start a new transaction if one is already active
-    if (_transactionDepth > 1)
+    if (_transactionDepth > 0)
     {
-        return; // Already in a transaction, reuse it
+        _transactionDepth++;
+        return;
     }
 
+    // Depth is raised only after the transaction really started
     _transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+    _transactionDepth = 1;
+    _rollbackOnly = false;
 }
 
 public async Task CloseTransactionAsync(Exception? exception = null, CancellationToken cancellationToken = default)
 {
-    if (_transaction is null) return;
-
-    _transactionDepth--;
-
-    // Still in nested calls, don't commit/rollback yet
-    if (_transactionDepth > 0)
+    if (_transactionDepth <= 0 || _transaction is null)
     {
+        _transactionDepth = 0;
         return;
     }
 
-    try
+    if (exception is not null)
     {
-        // Only commit/rollback when depth reaches 0 (outermost call)
-        if (exception is not null)
-        {
-            await _transaction.RollbackAsync(cancellationToken);
-            _queuedIntegrationEvents.Clear();
-        }
-        else
-        {
-            await _transaction.CommitAsync(cancellationToken);
-            await PublishAndClearIntegrationEventsAsync(cancellationToken);
-        }
+        _rollbackOnly = true;                         // a nested failure dooms the shared transaction
     }
-    finally
-    {
-        await _transaction.DisposeAsync();
-        _transaction = null;
-        _transactionDepth = 0;
-    }
+
+    _transactionDepth--;
+    if (_transactionDepth > 0) return;
+
+    // Outermost close: roll back if _rollbackOnly (throws InvalidOperationException when this
+    // close had no exception of its own); otherwise CommitAsync(), then FlushAfterCommitAsync().
 }
 ```
 
-**Why a depth counter instead of a boolean flag?**
+**Why a depth counter, and why rollback-only?**
 
-The depth counter approach handles nested command calls correctly by tracking how many levels deep we are. Each `BeginTransactionAsync()` increments the counter, and each `CloseTransactionAsync()` decrements it. Only when the counter reaches 0 (outermost caller) does the actual commit or rollback occur. This ensures the transaction lifetime is correctly managed regardless of nesting depth.
+The depth counter tracks how many levels are open. Only the outermost close commits or rolls back. A nested failure sets `_rollbackOnly`, so the outer close rolls back even if the caller caught the nested exception and carried on. If the outer close has no exception of its own, it throws `InvalidOperationException` rather than committing silently: the caller has to learn that the work was discarded. The fix is to let the nested exception propagate.
 
 ### Key Behaviors
 
 | Scenario | Behavior |
 |----------|----------|
 | First command calls `BeginTransactionAsync()` | Starts transaction, depth = 1 |
-| Nested command calls `BeginTransactionAsync()` | Detects existing transaction, depth++ |
-| Nested command calls `CloseTransactionAsync()` | Decrements depth, does nothing if depth > 0 |
-| Outer command calls `CloseTransactionAsync()` | Decrements depth to 0, commits/rollbacks |
-| Integration events | Published only when depth reaches 0 (outermost caller) |
+| Nested command calls `BeginTransactionAsync()` | Reuses the transaction, depth++ |
+| Nested command closes without an exception | depth--, nothing else |
+| Nested command closes with an exception | depth--, marks rollback-only; the outer close rolls back |
+| Outer close, no exception, not rollback-only | Commit, then Wolverine flush (a failure is logged) |
+| Outer close with an exception | Rollback; queue and change tracker cleared |
+| Outer close, rollback-only, no exception | Rollback; throws `InvalidOperationException` |
+| Integration events | Handed to the bus in every `SaveChangesAsync()`, at any depth, before the DB save |
 
 For detailed examples and usage guidance, see [Pipeline Behaviors - Nested Transaction Handling](../phase-3-cqrs/05-pipeline-behaviors.md#nested-transaction-handling).
 
@@ -633,15 +490,17 @@ Entity.Create() -> AddDomainEvent(PatientCreatedEvent)
     v
 SaveChangesAsync()
     |
-    +-- 1. DispatchDomainEventsAsync() -> MediatR
+    +-- 1. DispatchDomainEventsAsync() -> MediatR (rounds, until no events remain)
     |       |
     |       +-- PatientCreatedEventHandler
     |               +-- Logs event
     |               +-- _uow.QueueIntegrationEvent(PatientCreatedIntegrationEvent)
     |
-    +-- 2. _context.SaveChangesAsync() (DB save)
+    +-- 2. PublishIntegrationEventsToOutboxAsync() (one at a time, dequeued after each)
     |
-    +-- 3. [after commit] -> RabbitMQ
+    +-- 3. _context.SaveChangesAsync() (DB save)
+    |
+    +-- 4. [commit, then outbox flush] -> RabbitMQ
             |
             +-- Billing context receives event
             +-- Notifications context receives event
@@ -666,26 +525,26 @@ TransactionBehavior
     |       |
     |       +-- _uow.SaveChangesAsync()
     |               |
-    |               +-- DispatchDomainEventsAsync() [BEFORE DB save]
+    |               +-- DispatchDomainEventsAsync() [BEFORE DB save, in rounds]
     |               |       +-- PatientCreatedEventHandler
     |               |               +-- Log (internal side effect)
-    |               |               +-- QueueIntegrationEvent() (queued, not published)
+    |               |               +-- QueueIntegrationEvent() (queued)
+    |               |
+    |               +-- PublishIntegrationEventsToOutboxAsync() [inside the transaction]
     |               |
     |               +-- _context.SaveChangesAsync() [DB save in transaction]
-    |               |
-    |               +-- [integration events still queued]
     |
     +-- CloseTransactionAsync()
             |
             +-- CommitAsync()
             |
-            +-- PublishAndClearIntegrationEventsAsync() [AFTER commit]
-                    +-- RabbitMQ -> Billing, Notifications
+            +-- FlushAfterCommitAsync() [Wolverine: outbox -> RabbitMQ]
+                    +-- Billing, Notifications
 ```
 
 **Key timing:**
-1. Domain events dispatch BEFORE the database save (handlers can modify state)
-2. Integration events publish AFTER the transaction commits (guarantees data consistency)
+1. Domain events dispatch BEFORE the database save (handlers can modify state).
+2. Integration events are handed to the bus inside the transaction. The broker sees them only after the commit, through the outbox flush.
 
 ### Rollback Scenario
 
@@ -707,7 +566,7 @@ TransactionBehavior
             |
             +-- RollbackAsync()
             |
-            +-- _queuedIntegrationEvents.Clear() [events DISCARDED]
+            +-- queue and ChangeTracker cleared [events DISCARDED]
             |
             +-- [nothing published to RabbitMQ]
 ```
@@ -782,7 +641,7 @@ public async Task SaveChangesAsync_ShouldPublishQueuedEvents()
 {
     // Arrange
     var mockEventBus = new Mock<IEventBus>();
-    var uow = new EfCoreUnitOfWork<TestContext>(_context, _mediator, mockEventBus.Object);
+    var uow = new EfCoreUnitOfWork<TestContext>(_context, mockEventBus.Object, mediator: _mediator);
 
     var integrationEvent = new PatientSuspendedIntegrationEvent { PatientId = Guid.NewGuid() };
     uow.QueueIntegrationEvent(integrationEvent);
@@ -850,11 +709,11 @@ Shared/
 ## Verification Checklist
 
 - [ ] `EfCoreUnitOfWork` collects domain events from entities
-- [ ] Domain events cleared from entities after collection
-- [ ] Domain events dispatched via MediatR after save
-- [ ] Integration events published via MassTransit after domain events
+- [ ] Domain events removed from entities only after their handler succeeds
+- [ ] Domain events dispatched via MediatR before the save, until none remain
+- [ ] Integration events handed to `IEventBus` during `SaveChangesAsync()`, after domain events
 - [ ] Domain event handlers can queue integration events
-- [ ] Events only dispatched/published on successful save
+- [ ] A failing handler or a `ValidationException` rolls the command back
 
 ---
 

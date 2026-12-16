@@ -41,7 +41,7 @@ public class SchedulingDbTestBase : TestBase<SchedulingDbContext>
 |---------|-------------|
 | **Real SQLite database** | In-memory, schema created automatically |
 | **Real `IUnitOfWork`** | Actual persistence, not mocked |
-| **Transaction isolation** | Each test rolls back after completion |
+| **Database isolation** | Each test gets a fresh in-memory database, discarded in `TestCleanup`. Commands commit or roll back for real (no outer test transaction) |
 | **`GetMediator()`** | Send commands and queries |
 | **`Uow`** | Access repositories directly |
 | **`DbContext`** | Direct database access if needed |

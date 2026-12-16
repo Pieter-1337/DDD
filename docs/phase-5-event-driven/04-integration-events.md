@@ -26,7 +26,7 @@ Domain Events (Internal)                Integration Events (External)
 | - Raised by entities               |   | - Published to RabbitMQ           |
 | - Dispatched via MediatR           |   | - Cross bounded context           |
 | - INotificationHandler<T>          |   | - Queued by domain event handlers |
-| - Internal side effects            |-->| - Published AFTER commit          |
+| - Internal side effects            |-->| - Written to outbox in SaveChanges, sent after commit |
 |   (logging, audit, etc.)           |   | - Discarded on rollback           |
 | - Bridge to integration events     |   | - Durability, retry, DLQ          |
 +-----------------------------------+   +-----------------------------------+
@@ -126,7 +126,7 @@ Integration events are queued by **domain event handlers**, not directly in comm
 1. Entity raises domain event during state change
 2. Command handler saves changes (triggers domain event dispatch)
 3. Domain event handler receives the event and queues integration event
-4. Integration events are published AFTER the transaction commits
+4. Integration events are written to the outbox inside the transaction and reach the broker only after the commit
 
 ```
 Entity.Create() -> AddDomainEvent(PatientCreatedEvent)
@@ -134,15 +134,17 @@ Entity.Create() -> AddDomainEvent(PatientCreatedEvent)
     v
 SaveChangesAsync()
     |
-    +-- 1. DispatchDomainEventsAsync() -> MediatR
+    +-- 1. DispatchDomainEventsAsync() -> MediatR (rounds)
     |       |
     |       +-- PatientCreatedEventHandler
     |               +-- Logs event
     |               +-- _uow.QueueIntegrationEvent(PatientCreatedIntegrationEvent)
     |
-    +-- 2. _context.SaveChangesAsync() (DB save)
+    +-- 2. PublishIntegrationEventsToOutboxAsync() (inside the transaction)
     |
-    +-- 3. [after commit] -> RabbitMQ
+    +-- 3. _context.SaveChangesAsync() (DB save)
+    |
+    +-- 4. [commit, then outbox flush] -> RabbitMQ
             |
             +-- Billing context receives event
             +-- Notifications context receives event
@@ -283,18 +285,18 @@ public class PatientCreatedEventHandler : INotificationHandler<PatientCreatedEve
 |   |       +-- PatientCreatedEventHandler         |
 |   |               +-- Log event                  |
 |   |               +-- QueueIntegrationEvent()    |
+|   +-- PublishIntegrationEventsToOutboxAsync()    |
+|   |       +-- one at a time, dequeued after each |
 |   +-- _context.SaveChangesAsync() [in txn]       |
-|   +-- [integration events queued, NOT published] |
 +---------+----------------------------------------+
          |
          v
 +--------------------------------------------------+
 | TransactionBehavior.CloseTransactionAsync()      |
 |   +-- CommitAsync()                              |
-|   +-- PublishAndClearIntegrationEventsAsync()    |
-|           +-- try-catch per event               |
-|           +-- Log error if bus unavailable      |
-|           +-- Continue with remaining events     |
+|   +-- FlushAfterCommitAsync() (Wolverine)        |
+|           +-- failure is logged, not thrown      |
+|   (any exception: rollback, queue cleared)       |
 +---------+----------------------------------------+
          |
          v
@@ -310,23 +312,25 @@ public class PatientCreatedEventHandler : INotificationHandler<PatientCreatedEve
         Consumer  Consumer  Consumer
 ```
 
-**Note:** If the transaction rolls back (due to an exception), queued integration events are discarded and nothing is published to RabbitMQ. If the message bus is unavailable when publishing, the error is logged but does not affect the command response.
+**Note:** If the transaction rolls back (due to any exception, including `ValidationException`), queued integration events are discarded and nothing is published to RabbitMQ. A publish that fails inside `SaveChangesAsync()` is not swallowed: the exception propagates and the command rolls back. Only a failure of the post-commit flush is logged, and in that case the committed messages are recovered by the framework.
 
 ### Automatic Logging
 
-The `EfCoreUnitOfWork` automatically logs every integration event when published:
+The `EfCoreUnitOfWork` logs every integration event as it is written to the outbox (`EfCoreUnitOfWork.cs:127`):
 
 ```
 info: BuildingBlocks.Infrastructure.EfCore.EfCoreUnitOfWork[0]
-      Publishing integration event PatientCreatedIntegrationEvent with EventId 2046b276-be9f-4945-b3ee-315053a0e969
+      Writing integration event PatientCreatedIntegrationEvent with EventId 2046b276-be9f-4945-b3ee-315053a0e969 to outbox
 ```
 
-If the message bus is unavailable, publish failures are logged but do not block the command response:
+A failed flush after commit is logged at error level and not rethrown (`EfCoreUnitOfWork.cs:269-272`). The data is already committed, and the messaging framework sends the persisted messages later:
 
 ```
 err: BuildingBlocks.Infrastructure.EfCore.EfCoreUnitOfWork[0]
-     Failed to publish integration event PatientCreatedIntegrationEvent with EventId 2046b276-be9f-4945-b3ee-315053a0e969. The database transaction was already committed. Payload: {"PatientId":"7c9e6679-7425-40de-944b-e07fc1f90ae7","Email":"john.doe@example.com","FullName":"John Doe","DateOfBirth":"1985-06-15T00:00:00","EventId":"2046b276-be9f-4945-b3ee-315053a0e969","OccurredOn":"2026-03-18T10:30:00Z"}
+     Flushing committed outbox messages failed. The messages are durable and will be recovered by the messaging framework.
 ```
+
+A failed publish during `SaveChangesAsync()` is not logged here as a separate event. It rolls the command back, and the exception reaches the caller.
 
 This provides visibility into all integration events leaving your bounded context without adding logging to each handler.
 
@@ -378,7 +382,7 @@ info: Scheduling.Infrastructure.Consumers.MassTransit.PatientCreatedIntegrationE
 | Benefit | Description |
 |---------|-------------|
 | **Clean command handlers** | Just entity operations + save, no side effect logic |
-| **Transactional safety** | Events only published after transaction commits |
+| **Transactional safety** | Events reach the broker only from committed outbox data |
 | **Rollback protection** | Failed transactions discard queued events automatically |
 | **Single responsibility** | Domain event handlers handle side effects |
 | **Easy to extend** | Add new handlers without modifying command handlers |
@@ -857,14 +861,14 @@ public class AppointmentScheduledEventHandler : INotificationHandler<Appointment
 
 | Mistake | Problem | Solution |
 |---------|---------|----------|
-| Publishing before commit | Data might not persist (txn could rollback) | TransactionBehavior publishes after CommitAsync |
+| Publishing before commit | Data might not persist (txn could rollback) | The publish only writes to the outbox inside the transaction; the broker flush runs after CommitAsync |
 | Huge event payloads | Slow, memory issues | Include only necessary data |
 | Synchronous request-response | Defeats async benefits | Use events, cache data locally |
 | No event ID | Can't ensure idempotency | Always include unique EventId (IntegrationEventBase provides this) |
 | Queueing in command handler | Mixes concerns, harder to maintain | Use domain event handlers to queue integration events |
 | Publishing in non-transactional flow | Events may publish before data is committed | Use Command<T> base type to ensure TransactionBehavior wraps the handler |
 | Missing domain event handler | Other BCs don't get notified | Create domain event handler that queues integration event |
-| Bus unavailable blocks response | Command flow hangs waiting for RabbitMQ | PublishEventAsync catches exceptions and logs errors without blocking |
+| Bus unavailable | A failed publish inside `SaveChangesAsync()` rolls the command back; a failed post-commit flush is logged only | Expect a command failure and retry at the caller. Committed-but-unsent messages are recovered by the framework |
 
 ---
 

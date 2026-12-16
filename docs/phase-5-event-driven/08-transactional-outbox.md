@@ -314,7 +314,7 @@ Wolverine also manages its own infrastructure tables in a **per-BC SQL schema**:
 | `wolverine_billing.outgoing_envelopes` | Outbox for outgoing messages |
 | `wolverine_billing.dead_letters` | Failed messages after all retries |
 
-These tables are auto-provisioned on startup **in Development only** — no EF Core migrations needed for the envelope tables themselves. Elsewhere the default is `AutoCreate.None` (the production login needs no DDL rights); set `Wolverine:AutoBuildMessageStorageOnStartup` (`None`, `CreateOnly`, `CreateOrUpdate`, `All`) to override, or provision with Wolverine's `resources setup` command. However, the DbContext needs `MapWolverineEnvelopeStorage()` to map envelope entities for EF Core batching.
+These tables are auto-provisioned on startup **in Development only** — no EF Core migrations needed for the envelope tables themselves. Elsewhere the default is `None` (the production login needs no DDL rights). Set `Wolverine:AutoBuildMessageStorageOnStartup` to `None`, `CreateOnly`, `CreateOrUpdate` or `All` to override, or provision the tables at deploy time. The Billing and Scheduling hosts support Wolverine's command line: `dotnet run --project WebApplications/Billing.WebApi -- resources setup` (needs the target's connection string and environment). See [08b](./08b-transactional-outbox-wolverine.md#message-storage-outside-development). However, the DbContext needs `MapWolverineEnvelopeStorage()` to map envelope entities for EF Core batching.
 
 ### Configuration
 
