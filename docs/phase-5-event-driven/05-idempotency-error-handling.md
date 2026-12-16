@@ -213,7 +213,7 @@ public class PatientCreatedIntegrationEventHandler
 
 > **Wolverine Note**: The idempotency strategies shown above (event ID tracking, database constraints, idempotent operations) are framework-agnostic and work identically with Wolverine handlers. Only the handler signature differs — the strategy logic inside the handler remains the same.
 >
-> Wolverine also has a durable inbox (`UseDurableInbox()`) that deduplicates by envelope ID. This repo does not call `UseDurableInbox()` (see `BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/WolverineExtensions.cs`), and this page has not verified that redeliveries are deduplicated by the `incoming_envelopes` table. Keep handlers idempotent.
+> Wolverine's durable inbox deduplicates redelivered messages by envelope ID. This repo enables it with `UseDurableInboxOnAllListeners()` in `BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/WolverineExtensions.cs` (see ADR-0004). It protects against redelivery of the same message, not against the same business event arriving under a new ID, so keep handlers idempotent.
 
 ---
 
@@ -478,7 +478,7 @@ public class PatientCreatedIntegrationEventHandler
 Handle expected errors, let unexpected ones fail:
 
 ```csharp
-protected override async Task HandleAsync(
+public async Task Handle(
     PatientCreatedIntegrationEvent message,
     CancellationToken cancellationToken)
 {
@@ -494,6 +494,7 @@ protected override async Task HandleAsync(
     }
     // Other exceptions bubble up -> retry -> DLQ (Wolverine logs the failure)
 }
+```
 
 ### Pattern 3: Circuit Breaker
 

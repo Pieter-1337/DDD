@@ -180,8 +180,6 @@ Core/Scheduling/
     |   |   +-- PatientConfiguration.cs
     |   +-- Migrations/
     |       +-- (generated migration files)
-    +-- Consumers/                         <- Wolverine integration-event handlers
-    |   +-- PatientCreatedIntegrationEventHandler.cs
     +-- ServiceCollectionExtensions.cs
     +-- Scheduling.Infrastructure.csproj
 ```

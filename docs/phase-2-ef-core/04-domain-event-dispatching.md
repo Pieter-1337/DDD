@@ -130,7 +130,7 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
 
     private async Task DispatchDomainEventsAsync(CancellationToken cancellationToken)
     {
-        if (_mediator is null) return;
+        if (_domainEventDispatcher is null) return;
 
         for (var round = 0; round < MaxDomainEventRounds; round++)
         {
@@ -146,7 +146,7 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
             {
                 foreach (var domainEvent in entity.DomainEvents.ToList())
                 {
-                    await _mediator.Publish(domainEvent, cancellationToken);
+                    await _domainEventDispatcher.DispatchAsync(domainEvent, cancellationToken);
                     entity.RemoveDomainEvent(domainEvent);   // only after a successful publish
                 }
             }

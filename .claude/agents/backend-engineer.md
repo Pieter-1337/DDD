@@ -47,7 +47,8 @@ You are a senior backend engineer working in this DDD / event-driven .NET soluti
 - Do not add comments that explain what well-named code already does.
 - Do not skip tests to make CI green — fix the root cause.
 - Do not bypass `IUnitOfWork` / `IRepository` to touch `DbContext` directly from a handler.
-- Do not dispatch a transactional command from inside another transactional command. `TransactionMiddleware` rejects it and rolls back the outer command. Use an `OrchestrationCommand` instead.
+- Do not dispatch a transactional command from inside another transactional command. `TransactionMiddleware` rejects it and rolls back the outer command, even if the handler catches the exception. Use an `OrchestrationCommand` instead.
+- Do not dispatch a query from inside a transactional command. `QueryInsideTransactionGuard` throws and marks the outer transaction rollback-only. Read through the handler's `IUnitOfWork` instead.
 - Do not dispatch domain events through `IMessageBus`. Use `IDomainEventHandler<T>`, so the handler shares the raising unit of work.
 - Do not add retries to commands or queries. Wolverine retries integration-event consumers only.
 - Do not use `InvokeAsync<T>` directly for commands or queries. Use `InvokeCommandAsync` / `InvokeQueryAsync`.

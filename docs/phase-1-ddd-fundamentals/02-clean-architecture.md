@@ -318,6 +318,10 @@ Create `Directory.Packages.props` at solution root to manage package versions ce
     <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="9.0.11" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="9.0.11" />
 
+    <!-- Validation -->
+    <PackageVersion Include="FluentValidation" Version="11.11.0" />
+    <PackageVersion Include="FluentValidation.DependencyInjectionExtensions" Version="11.11.0" />
+
     <!-- ASP.NET Core -->
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="9.0.11" />
     <PackageVersion Include="Scalar.AspNetCore" Version="2.0.36" />
@@ -350,6 +354,8 @@ Patients/
 
 ### Step 11: Configure Scheduling.WebApi Project
 
+`Program.cs` uses `AddWolverineMessaging` from the shared `BuildingBlocks.Infrastructure.Wolverine` project. That project is part of the repo's building blocks (it is not created in this tutorial): add it to the solution and reference it from `Scheduling.WebApi.csproj` (`<ProjectReference Include="..\..\BuildingBlocks\BuildingBlocks.Infrastructure.Wolverine\BuildingBlocks.Infrastructure.Wolverine.csproj" />`). It brings in the `WolverineFx` packages (`WolverineFx`, `.RuntimeCompilation`, `.EntityFrameworkCore`, `.SqlServer`, `.RabbitMQ`, `.AzureServiceBus`), pinned at the version in the repo's `Directory.Packages.props` (6.4.3 at the time of writing).
+
 Location: `WebApplications/Scheduling.WebApi/Program.cs`
 
 ```csharp
@@ -378,7 +384,7 @@ builder.Services.AddSchedulingInfrastructure(connectionString);
 builder.Services.AddSchedulingApplication();
 
 // Add Wolverine (in-process mediator and messaging)
-builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, "wolverine_scheduling",
+builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingDbContext.WolverineSchema,
 [
     typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
     typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly

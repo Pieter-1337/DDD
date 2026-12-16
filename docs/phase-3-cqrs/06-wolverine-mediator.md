@@ -13,7 +13,7 @@ This page describes how commands, queries and events are handled in the repo **t
 | Domain events | `IDomainEventHandler<TEvent>`, dispatched in-process by the unit of work |
 | Integration events | `IUnitOfWork.QueueIntegrationEvent(...)` → Wolverine outbox → broker → Wolverine consumer |
 
-The Wolverine wiring lives in `BuildingBlocks.Infrastructure.Wolverine` (`WolverineExtensions.cs`). Of the `Core/` projects, only `Billing.Infrastructure` references it (for its consumers and outbox mapping). `Scheduling.Infrastructure` and the Application/Domain projects do not.
+The Wolverine wiring lives in `BuildingBlocks.Infrastructure.Wolverine` (`WolverineExtensions.cs`). Of the `Core/` projects, `Billing.Infrastructure` and `Scheduling.Infrastructure` reference it (the Billing one for its consumers and outbox mapping). The Application/Domain projects do not.
 
 ## A command
 
@@ -213,7 +213,7 @@ The consumer itself has no transaction; the command it dispatches has. Redeliver
 builder.Services.AddSchedulingInfrastructure(connectionString);   // DbContext + IUnitOfWork
 builder.Services.AddSchedulingApplication();                      // validators + domain-event handlers
 
-builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, "wolverine_scheduling",
+builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingDbContext.WolverineSchema,
 [
     typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
     typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly

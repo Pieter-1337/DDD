@@ -419,8 +419,6 @@
 
 **Status**: Done in issue #37. MediatR and MassTransit were removed; Wolverine is the mediator and the only messaging framework. See [ADR-0004](adr/0004-wolverine-only-messaging-and-mediator.md). The text below is the original analysis.
 
-**Status**: Monitoring
-
 **Description**: MediatR is transitioning to a commercial model. Milan Jovanovic has already removed MediatR from his Clean Architecture template. While MediatR still works under its current license, it's worth having a migration plan. Alternatives include building a lightweight in-house mediator, using Wolverine's built-in mediator capabilities, or adopting another open-source library.
 
 **Why It Matters**:

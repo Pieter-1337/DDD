@@ -50,7 +50,7 @@ Building user interfaces for the DDD learning project:
 | **Domain Events** | Internal decoupling within bounded context | `IDomainEventDispatcher` (in-process, no transport) |
 | **Integration Events** | Cross-bounded-context communication | Wolverine over RabbitMQ or Azure Service Bus (`MessageBroker`) |
 
-**Event Flow**: Entity raises domain event → SaveChangesAsync() → DispatchDomainEventsAsync() (in-process) → FlushAfterCommitAsync() (Wolverine outbox → broker)
+**Event Flow**: Entity raises domain event → SaveChangesAsync() { DispatchDomainEventsAsync() (in-process) → integration events written to the outbox → EF save } → transaction commit → FlushAfterCommitAsync() (Wolverine outbox → broker)
 
 MassTransit and MediatR were removed in issue #37; Wolverine is the mediator and the only messaging framework. See [ADR-0004](./adr/0004-wolverine-only-messaging-and-mediator.md).
 

@@ -156,7 +156,7 @@ public interface IUnitOfWork
 
 **Key points:**
 - `RepositoryFor<T>()` - Get a repository for any entity type dynamically
-- `SaveChangesAsync()` - Dispatches domain events, saves the changes, and writes queued integration events to the outbox. The commit happens when the outermost transaction closes
+- `SaveChangesAsync()` - Dispatches domain events, writes queued integration events to the outbox, then saves the changes. Inside a transaction the commit happens when the outermost transaction closes; a save outside a transaction commits immediately
 
 ### Step 5: Why interfaces are in Application layer?
 

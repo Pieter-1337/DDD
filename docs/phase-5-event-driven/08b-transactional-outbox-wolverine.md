@@ -169,7 +169,7 @@ Wire up Wolverine in the API host's `Program.cs`:
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
     ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
 
-builder.AddWolverineMessaging<BillingDbContext>(connectionString, "wolverine_billing",
+builder.AddWolverineMessaging<BillingDbContext>(connectionString, BillingDbContext.WolverineSchema,
 [
     typeof(Billing.Application.ServiceCollectionExtensions).Assembly,
     typeof(Billing.Infrastructure.ServiceCollectionExtensions).Assembly

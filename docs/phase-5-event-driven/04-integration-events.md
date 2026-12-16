@@ -23,12 +23,13 @@ This document covers:
 
 Domain Events (Internal)                Integration Events (External)
 +-----------------------------------+   +-----------------------------------+
-| - Raised by entities               |   | - Published to RabbitMQ           |
-| - Dispatched in-process (`IDomainEventDispatcher`) | | - Cross bounded context |
-| - `IDomainEventHandler<T>`         |   | - Queued by domain event handlers |
-| - Internal side effects            |-->| - Written to outbox in SaveChanges, sent after commit |
-|   (logging, audit, etc.)           |   | - Discarded on rollback           |
-| - Bridge to integration events     |   | - Durability, retry, DLQ          |
+| - Raised by entities              |   | - Published to the broker         |
+| - Dispatched in-process           |   | - Cross bounded context           |
+| - `IDomainEventHandler<T>`        |   | - Queued by domain event handlers |
+| - Internal side effects           |-->| - Written to outbox on save,      |
+|   (logging, audit, etc.)          |   |   sent after commit               |
+| - Bridge to integration events    |   | - Discarded on rollback           |
+|                                   |   | - Durability, retry, DLQ          |
 +-----------------------------------+   +-----------------------------------+
 
 Flow:
@@ -176,14 +177,14 @@ public class CreatePatientCommandHandler
         _uow = uow;
     }
 
-    public async Task<Guid> Handle(CreatePatientCommand cmd, CancellationToken ct)
+    public async Task<CreatePatientCommandResponse> Handle(CreatePatientCommand cmd, CancellationToken ct)
     {
+        var request = cmd.Patient;
+        var status = PatientStatus.FromName(request.Status);
+
         // 1. Create domain entity (raises PatientCreatedEvent internally)
-        var patient = Patient.Create(
-            cmd.FirstName,
-            cmd.LastName,
-            cmd.Email,
-            cmd.DateOfBirth);
+        var patient = Patient.Create(request.FirstName, request.LastName, request.Email,
+            request.DateOfBirth, request.PhoneNumber, status);
 
         // 2. Add to repository
         _uow.RepositoryFor<Patient>().Add(patient);
@@ -191,7 +192,12 @@ public class CreatePatientCommandHandler
         // 3. Save changes - triggers domain event dispatch
         await _uow.SaveChangesAsync(ct);
 
-        return patient.Id;
+        return new CreatePatientCommandResponse
+        {
+            Success = true,
+            Message = "Patient successfully created",
+            PatientId = patient.Id
+        };
     }
 }
 ```
@@ -257,9 +263,9 @@ internal class PatientCreatedEventHandler : IDomainEventHandler<PatientCreatedEv
 +--------+---------+
          | IMessageBus.InvokeCommandAsync()
          v
-+------------------+
-| TransactionBehavior                                                         |
-+--------+---------+
++-----------------------+
+| TransactionMiddleware |
++--------+--------------+
          |
          +-- BeginTransactionAsync()
          |
@@ -290,7 +296,8 @@ internal class PatientCreatedEventHandler : IDomainEventHandler<PatientCreatedEv
          |
          v
 +--------------------------------------------------+
-| TransactionBehavior.CloseTransactionAsync()      |
+| TransactionMiddleware.AfterAsync()               |
+|   -> CloseTransactionAsync()                     |
 |   +-- CommitAsync()                              |
 |   +-- FlushAfterCommitAsync() (Wolverine)        |
 |           +-- failure is logged, not thrown      |
@@ -440,18 +447,21 @@ public class PatientCreatedIntegrationEventHandler
 Wolverine handlers are plain classes with no interface or base class. The framework discovers them by convention:
 
 ```csharp
-// Billing.Infrastructure/Consumers/Wolverine/PatientCreatedHandler.cs
+// Billing.Infrastructure/Consumers/PatientCreatedIntegrationEventHandler.cs
+using Billing.Application.BillingProfiles.Commands;
+using BuildingBlocks.Infrastructure.Wolverine;
 using IntegrationEvents.Scheduling;
 using Microsoft.Extensions.Logging;
+using Wolverine;
 
 namespace Billing.Infrastructure.Consumers;
 
-public class PatientCreatedHandler
+public class PatientCreatedIntegrationEventHandler
 {
     public async Task Handle(
         PatientCreatedIntegrationEvent message,
         IMessageBus bus,
-        ILogger<PatientCreatedHandler> logger,
+        ILogger<PatientCreatedIntegrationEventHandler> logger,
         CancellationToken cancellationToken)
     {
         logger.LogInformation(
@@ -459,12 +469,13 @@ public class PatientCreatedHandler
             message.PatientId);
 
         await bus.InvokeCommandAsync(
-            new CreateBillingProfileCommand
-            {
-                ExternalPatientId = message.PatientId,
-                Email = message.Email,
-                FullName = message.FullName
-            },
+            new CreateBillingProfileCommand(
+                new CreateBillingProfileRequest
+                {
+                    PatientId = message.PatientId,
+                    Email = message.Email,
+                    FullName = $"{message.FirstName} {message.LastName}"
+                }),
             cancellationToken);
 
         logger.LogInformation(
@@ -503,7 +514,7 @@ Wolverine discovers handlers by scanning assemblies - no explicit registration p
 
 ```csharp
 // WebApplications/Billing.WebApi/Program.cs
-builder.AddWolverineMessaging<BillingDbContext>(connectionString, "wolverine_billing",
+builder.AddWolverineMessaging<BillingDbContext>(connectionString, BillingDbContext.WolverineSchema,
 [
     typeof(Billing.Application.ServiceCollectionExtensions).Assembly,
     typeof(Billing.Infrastructure.ServiceCollectionExtensions).Assembly

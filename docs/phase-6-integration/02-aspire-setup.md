@@ -343,7 +343,7 @@ builder.Services.AddSchedulingInfrastructure(connectionString);
 builder.Services.AddSchedulingApplication();
 
 // Wolverine: the in-process mediator, plus integration events over the broker named by MessageBroker
-builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, "wolverine_scheduling",
+builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingDbContext.WolverineSchema,
 [
     typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
     typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly
@@ -375,6 +375,8 @@ app.Run();
 |------|--------|---------|
 | `builder.AddServiceDefaults();` | Added after `CreateBuilder` | Configures OpenTelemetry, health checks, resilience |
 | `app.MapDefaultEndpoints();` | Added before other middleware | Exposes `/health` and `/alive` endpoints |
+| `builder.AddWolverineMessaging<SchedulingDbContext>(...)` | Replaces `AddMassTransitEventBus` and `AddDefaultPipelineBehaviors` | Wolverine is the mediator and the messaging framework (outbox, broker from `MessageBroker`) |
+| `using Scheduling.Infrastructure.Persistence;` | Added | Brings `SchedulingDbContext` into scope for `AddWolverineMessaging<SchedulingDbContext>` |
 
 ---
 

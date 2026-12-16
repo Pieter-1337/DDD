@@ -103,7 +103,20 @@ Set the knob on the **AppHost only** — the AppHost injects the resolved value 
 `Scheduling.WebApi` and `Billing.WebApi` via `WithEnvironment(...)`, so flipping it moves
 the provisioned broker container *and* both services together. You no longer set `MessageBroker`
 per service for a local AppHost run. Wolverine is the messaging framework on either broker; there is no framework switch.
-Both WebApi `appsettings.json` files default `MessageBroker` to `RabbitMq`, the same as the AppHost, so a host started on its own behaves like one started by the AppHost.
+Both WebApi `appsettings.json` files default `MessageBroker` to `RabbitMq`, the same as the AppHost, so the transport choice matches.
+
+A host started **on its own** (outside the AppHost) additionally needs `ConnectionStrings:messaging`, which `AddWolverineMessaging` requires and the AppHost normally injects. It is deliberately not committed to `appsettings.json` (connection strings come from user-secrets or environment, like `DefaultConnection`; the old `RabbitMQ:` section is no longer read). For example, with the docker-compose RabbitMQ:
+
+```powershell
+dotnet user-secrets set "ConnectionStrings:messaging" "amqp://<user>:<password>@localhost:5672" --project WebApplications/Scheduling.WebApi
+dotnet user-secrets set "ConnectionStrings:messaging" "amqp://<user>:<password>@localhost:5672" --project WebApplications/Billing.WebApi
+```
+
+For `MessageBroker=AzureServiceBus` use the Service Bus connection string instead.
+
+### Wolverine tables outside Development
+
+Wolverine's durable inbox/outbox tables (`wolverine_scheduling.*`, `wolverine_billing.*`) are created automatically **only in Development** (`AutoBuildMessageStorageOnStartup`). EF migrations do not create them. In any other environment provision them at deploy time, before the first start, with each host's Wolverine command line, e.g. `dotnet WebApplications/Scheduling.WebApi.dll resources setup` (and the same for Billing.WebApi). Alternatively set `Wolverine:AutoBuildMessageStorageOnStartup` (see [08b](phase-5-event-driven/08b-transactional-outbox-wolverine.md)). Without the tables, outbox and inbox writes fail.
 
 > **Other deployments are unchanged.** The env injection happens **only when the AppHost launches
 > the services**. Production (and any non-AppHost run) starts each service from its own config

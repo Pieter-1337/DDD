@@ -86,6 +86,10 @@ The following packages need to be added to `Directory.Packages.props`:
     <PackageVersion Include="FluentValidation.DependencyInjectionExtensions" Version="11.11.0" />
     <PackageVersion Include="WolverineFx" Version="6.4.3" />
     <PackageVersion Include="WolverineFx.RabbitMQ" Version="6.4.3" />
+    <PackageVersion Include="WolverineFx.AzureServiceBus" Version="6.4.3" />
+    <PackageVersion Include="WolverineFx.SqlServer" Version="6.4.3" />
+    <PackageVersion Include="WolverineFx.EntityFrameworkCore" Version="6.4.3" />
+    <PackageVersion Include="WolverineFx.RuntimeCompilation" Version="6.4.3" />
     <PackageVersion Include="Polly" Version="8.5.0" />
     <PackageVersion Include="Aspire.Hosting.RabbitMQ" Version="13.1.1" />
     <PackageVersion Include="Aspire.Hosting.JavaScript" Version="13.1.1" />
@@ -150,7 +154,7 @@ builder.Services.AddSchedulingInfrastructure(connectionString);
 builder.Services.AddSchedulingApplication();
 
 // Wolverine: in-process mediator, and integration events over the broker named by MessageBroker
-builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, "wolverine_scheduling",
+builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingDbContext.WolverineSchema,
 [
     typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
     typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly
@@ -271,7 +275,7 @@ builder.Services.AddBillingInfrastructure(connectionString);
 builder.Services.AddBillingApplication();
 
 // Wolverine: in-process mediator, and integration events over the broker named by MessageBroker
-builder.AddWolverineMessaging<BillingDbContext>(connectionString, "wolverine_billing",
+builder.AddWolverineMessaging<BillingDbContext>(connectionString, BillingDbContext.WolverineSchema,
 [
     typeof(Billing.Application.ServiceCollectionExtensions).Assembly,
     typeof(Billing.Infrastructure.ServiceCollectionExtensions).Assembly

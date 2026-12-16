@@ -614,7 +614,6 @@ app.MapHealthChecks("/ready", new HealthCheckOptions
 |  |  /health: Healthy                                                       |      |
 |  |    - self: Healthy                                                      |      |
 |  |    - sqlserver: Healthy (response time: 12ms)                           |      |
-|  |    - rabbitmq: Healthy (response time: 5ms)                             |      |
 |  +-------------------------------------------------------------------------+      |
 |                                                                                   |
 +-----------------------------------------------------------------------------------+

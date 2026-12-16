@@ -364,28 +364,32 @@ public class CreatePatientCommandHandler
 {
     private readonly IUnitOfWork _uow;
 
-    public async Task<Guid> Handle(CreatePatientCommand cmd, CancellationToken ct)
+    public async Task<CreatePatientCommandResponse> Handle(CreatePatientCommand cmd, CancellationToken ct)
     {
-        var patient = Patient.Create(
-            cmd.FirstName,
-            cmd.LastName,
-            cmd.Email,
-            cmd.DateOfBirth);
+        var request = cmd.Patient;
+        var status = PatientStatus.FromName(request.Status);
+        var patient = Patient.Create(request.FirstName, request.LastName, request.Email,
+            request.DateOfBirth, request.PhoneNumber, status);
 
         _uow.RepositoryFor<Patient>().Add(patient);
 
-        // Queue integration event
+        // Queue integration event (in the repo this is done by a domain-event handler)
         _uow.QueueIntegrationEvent(new PatientCreatedIntegrationEvent(
             patient.Id,
-            cmd.FirstName,
-            cmd.LastName,
-            cmd.Email,
-            cmd.DateOfBirth));
+            request.FirstName,
+            request.LastName,
+            request.Email,
+            request.DateOfBirth));
 
-        // SaveChangesAsync publishes queued events after successful save
+        // SaveChangesAsync writes queued events to the outbox; they are sent after the commit
         await _uow.SaveChangesAsync(ct);
 
-        return patient.Id;
+        return new CreatePatientCommandResponse
+        {
+            Success = true,
+            Message = "Patient successfully created",
+            PatientId = patient.Id
+        };
     }
 }
 ```

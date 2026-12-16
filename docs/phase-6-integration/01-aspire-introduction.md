@@ -199,7 +199,7 @@ var webApi = builder.AddProject<Projects.Scheduling_WebApi>("scheduling-webapi")
 ```csharp
 // In WebApplications/Scheduling.WebApi/Program.cs
 // Wolverine reads the Aspire-injected 'messaging' connection string and the MessageBroker setting
-builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, "wolverine_scheduling",
+builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingDbContext.WolverineSchema,
 [
     typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
     typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly
@@ -215,9 +215,10 @@ Our current architecture uses:
 - **Wolverine** for commands, queries and integration events
 - **RabbitMQ** or Azure Service Bus as message broker (`MessageBroker`)
 
-> MassTransit and MediatR were removed in issue #37; Wolverine is the only messaging framework and the in-process mediator. See [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md). The diagrams and code samples below predate that change.
 - **SQL Server** for persistence
 - **Docker Compose** for local infrastructure
+
+> MassTransit and MediatR were removed in issue #37; Wolverine is the only messaging framework and the in-process mediator. See [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md). The diagrams and code samples below predate that change.
 
 ### Current Project Structure
 

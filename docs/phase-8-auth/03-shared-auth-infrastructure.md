@@ -963,6 +963,8 @@ Do the same for `Billing.WebApi`.
 ```csharp
 // WebApplications/Scheduling.WebApi/Program.cs
 using BuildingBlocks.Infrastructure.Auth;
+using BuildingBlocks.Infrastructure.Wolverine;
+using Scheduling.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -973,7 +975,7 @@ builder.Services.AddControllers();
 // Existing infrastructure
 builder.Services.AddSchedulingInfrastructure(connectionString);
 builder.Services.AddSchedulingApplication();
-builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, "wolverine_scheduling",
+builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingDbContext.WolverineSchema,
 [
     typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
     typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly

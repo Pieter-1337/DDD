@@ -146,7 +146,7 @@ public class <Aggregate>CreatedIntegrationEventHandler
 Nothing per event goes in `Program.cs`. Wolverine finds the consumer's `Handle` method in the assemblies passed to `AddWolverineMessaging`. `Billing.WebApi/Program.cs` passes `Billing.Infrastructure`, so a new consumer there is found automatically. Routing is conventional and limited to `IIntegrationEvent` types, so the broker gets one destination per event type without any per-event setup in the WebApi.
 
 ```csharp
-builder.AddWolverineMessaging<BillingDbContext>(connectionString, "wolverine_billing",
+builder.AddWolverineMessaging<BillingDbContext>(connectionString, BillingDbContext.WolverineSchema,
 [
     typeof(Billing.Application.ServiceCollectionExtensions).Assembly,
     typeof(Billing.Infrastructure.ServiceCollectionExtensions).Assembly

@@ -141,7 +141,7 @@ Wolverine is registered in `WebApplications/Scheduling.WebApi/Program.cs`
 
 ```csharp
 // WebApplications/Scheduling.WebApi/Program.cs
-builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, "wolverine_scheduling",
+builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingDbContext.WolverineSchema,
 [
     typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
     typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly
@@ -225,7 +225,7 @@ The `IEventBus` abstraction keeps application code independent of the broker. Th
 **Current setup** (Wolverine, broker from `MessageBroker`):
 ```csharp
 // In WebApplications/Scheduling.WebApi/Program.cs
-builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, "wolverine_scheduling",
+builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingDbContext.WolverineSchema,
 [
     typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
     typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly
@@ -533,7 +533,7 @@ using BuildingBlocks.Infrastructure.Wolverine;
 var builder = WebApplication.CreateBuilder(args);
 
 // Add Wolverine (in-process mediator and messaging, broker from MessageBroker)
-builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, "wolverine_scheduling",
+builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingDbContext.WolverineSchema,
 [
     typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
     typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly
@@ -742,7 +742,7 @@ chain.OnAnyException().RetryWithCooldown(
 
 ### Per-Handler Retry Policy (not used in this repo)
 
-The repo sets retry rules per chain in `IntegrationEventErrorPolicy`, see [Global Retry Policy](#global-retry-policy) below.
+The repo sets retry rules per chain in `IntegrationEventErrorPolicy`, see [Global Retry Policy](#global-retry-policy-current-per-chain) above.
 
 You can also configure retry policies per handler using attributes:
 

@@ -52,7 +52,7 @@ public class SchedulingDbTestBase : TestBase<SchedulingDbContext>
 | **`InvokeAsync(...)`** | Send commands and queries through the pipeline |
 | **`Uow`** | Access repositories directly |
 | **`DbContext`** | Direct database access if needed |
-| **`PublishedIntegrationEvents`** | Integration events written to the outbox during the test |
+| **`PublishedIntegrationEvents`** | Integration events handed to the event bus during the test. The host runs mediator-only with a recording `IEventBus`, so this is an in-memory record, not real outbox storage (durable outbox coverage: `WolverineOutboxDurabilityTests`) |
 
 ---
 
@@ -123,7 +123,7 @@ public class CreatePatientCommandHandlerTests : SchedulingDbTestBase
     }
 
     [TestMethod]
-    public async Task Handle_Should_WritePatientCreatedIntegrationEvent_ToTheOutbox()
+    public async Task Handle_Should_QueuePatientCreatedIntegrationEvent_ForPublishing()
     {
         // Arrange
         var request = Builder<CreatePatientRequest>.CreateNew()
@@ -134,7 +134,7 @@ public class CreatePatientCommandHandlerTests : SchedulingDbTestBase
             .With(p => p.Status = PatientStatus.Active.Name)
             .Build();
 
-        // Act - command -> PatientCreatedEvent (domain) -> PatientCreatedEventHandler -> outbox
+        // Act - command -> PatientCreatedEvent (domain) -> PatientCreatedEventHandler -> IEventBus.PublishAsync (recorded)
         var response = await InvokeAsync(new CreatePatientCommand(request));
 
         // Assert
@@ -286,6 +286,8 @@ public class GetAllPatientsQueryHandlerTests : SchedulingDbTestBase
 ```
 
 ### Validation and Authorization
+
+The snippets below need `using FluentValidation;` (for `ValidationException`) and `using BuildingBlocks.Enumerations;` (for `ErrorCode`).
 
 Validators run inside the pipeline, so a handler test sees the same `ValidationException` that production turns into a 400 (or a 403 for `ERR_FORBIDDEN`). The test user has every role unless the test calls `SetupUserRoles(...)`.
 

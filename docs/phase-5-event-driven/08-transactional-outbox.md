@@ -396,7 +396,7 @@ Items 2, 3, 4 and 8 describe the removed MassTransit outbox (see [ADR-0004](../a
 
 4. **InboxState provides consumer-side deduplication for free** - handlers don't need to implement "already processed" checks (though you can add business-specific checks).
 
-5. **Table prefixing prevents conflicts** when multiple bounded contexts share the same SQL Server instance.
+5. **Each bounded context keeps its own outbox storage**, so contexts sharing a SQL Server instance do not conflict: MassTransit prefixes its tables per context, Wolverine uses a schema per context (`wolverine_<context>`).
 
 6. **The UnitOfWork simplifies dramatically** - no more in-memory queues, no post-commit publish logic, no crash gap error handling.
 

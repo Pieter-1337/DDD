@@ -36,7 +36,7 @@ Change the entity in `Core/<Context>/<Context>.Domain/...` and/or its config in 
 
 ## Step 3 — Generate (run from repo root)
 
-**Design-time settings.** The Scheduling and Billing hosts resolve the message broker while they are being built, so `dotnet ef` needs a `messaging` connection string and a `MessageBroker` value even though it never connects. Set them in the shell first (exact form from `docs/SETUP.md` §3):
+**Design-time settings.** The Scheduling and Billing hosts resolve the message broker while they are being built, so `dotnet ef` needs a `messaging` connection string even though it never connects (and a `MessageBroker` value, unless you rely on the `RabbitMq` default that both `appsettings.json` files set). Set them in the shell first (exact form from `docs/SETUP.md` §3):
 
 ```powershell
 $env:ConnectionStrings__messaging = "amqp://guest:guest@localhost:5672"

@@ -499,7 +499,7 @@ MassTransit and MediatR were removed for licensing reasons. Wolverine is now the
 - [x] Commands and queries dispatched through `IMessageBus` (`InvokeCommandAsync` / `InvokeQueryAsync`); handlers are plain classes
 - [x] MediatR pipeline behaviours replaced by Wolverine middleware (`TransactionMiddleware`, `LoggingMiddleware`, `PerformanceMiddleware`, `ValidationMiddleware`)
 - [x] Domain-event handlers dispatched in-process by `IDomainEventDispatcher` inside the unit of work
-- [x] One Wolverine consumer per integration event in `Infrastructure/Consumers/`
+- [x] Integration-event consumers are plain Wolverine handlers in `<Context>.Infrastructure/Consumers/`; today the only one is `PatientCreatedIntegrationEventHandler` in `Billing.Infrastructure` (Scheduling has no consumers)
 - [x] `MessagingFramework` setting and AppHost `messaging-framework` parameter removed; `messaging-broker` (RabbitMQ or Azure Service Bus) kept
 - [x] Migration `RemoveMassTransitOutboxTables` drops the MassTransit inbox/outbox tables in Scheduling and Billing
 - [x] Current model: [Wolverine as the Mediator](phase-3-cqrs/06-wolverine-mediator.md)

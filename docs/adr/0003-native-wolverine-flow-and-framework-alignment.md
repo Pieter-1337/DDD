@@ -31,4 +31,4 @@ Verification confirmed the publisher's destination and the listener's queue/bind
 
 ## Status
 
-accepted; implementation pending (forthcoming PRD). Supersedes the Wolverine-path/interop framing of [ADR-0001](0001-message-broker-selection.md) — the broker-seam, two-plane emulator wiring, and broker-alignment decisions in ADR-0001 stand unchanged.
+accepted; the native Wolverine→Wolverine flow was implemented, and the framework-alignment parts (MassTransit, the `MessagingFramework` switch, the interop bridge) are superseded in part by [ADR-0004](0004-wolverine-only-messaging-and-mediator.md). Supersedes the Wolverine-path/interop framing of [ADR-0001](0001-message-broker-selection.md) — the broker-seam, two-plane emulator wiring, and broker-alignment decisions in ADR-0001 stand unchanged.

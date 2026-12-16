@@ -13,7 +13,7 @@ paths: Core/**, BuildingBlocks/**
 
 # DDD Backend Integration Test
 
-Exercises a command or query end to end through the Wolverine pipeline (transaction, logging, performance, validation, handler) against a **real SQLite in-memory** database. Each test gets its own database, created in `TestInitialize` and disposed in `TestCleanup`. There is deliberately no outer test transaction: each dispatched command runs in its own scope, and its `TransactionMiddleware` opens its own transaction and really commits or rolls back. Failure paths (rollback on exception, outbox flush) are therefore exercised.
+Exercises a command or query end to end through the Wolverine pipeline (transaction, logging, performance, validation, handler) against a **real SQLite in-memory** database. Each test gets its own database, created in `TestInitialize` and disposed in `TestCleanup`. There is deliberately no outer test transaction: each dispatched command runs in its own scope, and its `TransactionMiddleware` opens its own transaction and really commits or rolls back. Failure paths (rollback on exception) are therefore exercised. The host is mediator-only with a recording `IEventBus` and no `ICommitStrategy`, so a real outbox flush is not exercised here: see `WolverineOutboxDurabilityTests` (SQL Server section below).
 
 Source: `BuildingBlocks/BuildingBlocks.Tests/TestBase.cs`.
 
@@ -22,7 +22,7 @@ Source: `BuildingBlocks/BuildingBlocks.Tests/TestBase.cs`.
 - `Uow`: the test's scoped `IUnitOfWork`, for seeding and asserting.
 - `DbContext`: the test's scoped `TContext`, for raw access.
 - `GetMessageBus()`: the scoped `IMessageBus`, if you need it directly.
-- `PublishedIntegrationEvents`: integration events written to the outbox during the test, committed or not. No broker is involved.
+- `PublishedIntegrationEvents`: integration events handed to the recording `IEventBus` during the test, committed or not. Not real outbox storage; no broker is involved.
 - `StartStopwatch()` / `StopStopwatch()` / `ElapsedSeconds()`: perf assertions (inherited from `ValidatorTestBase`).
 - NBuilder auto-naming disabled for `Entity.Id`.
 
@@ -62,6 +62,9 @@ public class <Context>DbTestBase : TestBase<<Context>DbContext>
     protected override Assembly[] HandlerAssemblies =>
     [
         typeof(<Context>.Application.ServiceCollectionExtensions).Assembly
+        // If the context has integration-event consumers (Infrastructure/Consumers), also add:
+        // , typeof(<Context>.Infrastructure.ServiceCollectionExtensions).Assembly
+        // as BillingDbTestBase does; otherwise Wolverine will not discover them.
     ];
 }
 ```
@@ -170,7 +173,7 @@ Query validators that check existence run in the pipeline, so a missing id throw
 ## Gotchas
 
 - Read results through `Uow` or `DbContext` after `InvokeAsync`, not from an object you held before the command. The handler used its own `DbContext`, and the test's one is cleared after each command.
-- A query dispatched from inside a transactional command is rejected with `InvalidOperationException` (`QueryInsideTransactionGuard`, ADR-0004 decision 1). Test that path with `Should.ThrowAsync<InvalidOperationException>`, not by expecting the query's result.
+- A query dispatched from inside a transactional command is rejected with `InvalidOperationException` (`QueryInsideTransactionGuard`, ADR-0004 decision 1). The open transaction is marked rollback-only, so the command rolls back even if the handler catches the exception. Test that path with `Should.ThrowAsync<InvalidOperationException>`, not by expecting the query's result.
 - Retries do not apply to commands or queries, so a failing command fails the test once.
 
 ## Step 5 — Run
