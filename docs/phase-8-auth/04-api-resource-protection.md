@@ -84,8 +84,8 @@ The following packages need to be added to `Directory.Packages.props`:
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="9.0.3" />
     <PackageVersion Include="FluentValidation" Version="11.11.0" />
     <PackageVersion Include="FluentValidation.DependencyInjectionExtensions" Version="11.11.0" />
-    <PackageVersion Include="MassTransit.RabbitMQ" Version="8.4.2" />
-    <PackageVersion Include="MediatR" Version="12.5.0" />
+    <PackageVersion Include="WolverineFx" Version="6.4.3" />
+    <PackageVersion Include="WolverineFx.RabbitMQ" Version="6.4.3" />
     <PackageVersion Include="Polly" Version="8.5.0" />
     <PackageVersion Include="Aspire.Hosting.RabbitMQ" Version="13.1.1" />
     <PackageVersion Include="Aspire.Hosting.JavaScript" Version="13.1.1" />
@@ -100,7 +100,7 @@ The following packages need to be added to `Directory.Packages.props`:
 </Project>
 ```
 
-**Note**: These packages will be referenced by `BuildingBlocks.Infrastructure.Auth` (created in doc 03) and indirectly by the WebApi projects.
+**Note**: These packages will be referenced by `BuildingBlocks.Infrastructure.Auth` (created in doc 03) and indirectly by the WebApi projects. The messaging packages are Wolverine's: MassTransit and MediatR were removed in issue #37 (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)).
 
 ---
 
@@ -112,13 +112,13 @@ Here's the **complete** updated `Program.cs` for Scheduling.WebApi with authenti
 // File: WebApplications/Scheduling.WebApi/Program.cs
 using BuildingBlocks.Application;
 using BuildingBlocks.Infrastructure.Auth;  // NEW: Shared auth infrastructure
-using BuildingBlocks.Infrastructure.MassTransit.Configuration;
+using BuildingBlocks.Infrastructure.Wolverine;
 using BuildingBlocks.WebApplications.Filters;
 using BuildingBlocks.WebApplications.Json;
 using BuildingBlocks.WebApplications.OpenApi;
-using MassTransit;
 using Scheduling.Application;
 using Scheduling.Infrastructure;
+using Scheduling.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -148,13 +148,13 @@ builder.Services.AddHealthChecks()
 // Infrastructure and Application layers
 builder.Services.AddSchedulingInfrastructure(connectionString);
 builder.Services.AddSchedulingApplication();
-builder.Services.AddDefaultPipelineBehaviors();
 
-// MassTransit with RabbitMQ for event-driven communication
-builder.Services.AddMassTransitEventBus(builder.Configuration, configure =>
-{
-    configure.AddConsumers(typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly);
-});
+// Wolverine: in-process mediator, and integration events over the broker named by MessageBroker
+builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, "wolverine_scheduling",
+[
+    typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
+    typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly
+]);
 
 // ==================== AUTHENTICATION & AUTHORIZATION (NEW) ====================
 
@@ -233,12 +233,13 @@ The Billing API gets the **same changes**. Here's the complete updated `Program.
 // File: WebApplications/Billing.WebApi/Program.cs
 using BuildingBlocks.Application;
 using BuildingBlocks.Infrastructure.Auth;  // NEW: Shared auth infrastructure
-using BuildingBlocks.Infrastructure.MassTransit.Configuration;
+using BuildingBlocks.Infrastructure.Wolverine;
 using BuildingBlocks.WebApplications.Filters;
 using BuildingBlocks.WebApplications.Json;
 using BuildingBlocks.WebApplications.OpenApi;
 using Billing.Application;
 using Billing.Infrastructure;
+using Billing.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -268,13 +269,13 @@ builder.Services.AddHealthChecks()
 // Infrastructure and Application layers
 builder.Services.AddBillingInfrastructure(connectionString);
 builder.Services.AddBillingApplication();
-builder.Services.AddDefaultPipelineBehaviors();
 
-// MassTransit with RabbitMQ for event-driven communication
-builder.Services.AddMassTransitEventBus(builder.Configuration, configure =>
-{
-    configure.AddConsumers(typeof(Billing.Infrastructure.ServiceCollectionExtensions).Assembly);
-});
+// Wolverine: in-process mediator, and integration events over the broker named by MessageBroker
+builder.AddWolverineMessaging<BillingDbContext>(connectionString, "wolverine_billing",
+[
+    typeof(Billing.Application.ServiceCollectionExtensions).Assembly,
+    typeof(Billing.Infrastructure.ServiceCollectionExtensions).Assembly
+]);
 
 // ==================== AUTHENTICATION & AUTHORIZATION (NEW) ====================
 
@@ -338,7 +339,8 @@ Now that authentication middleware is configured, we add `[Authorize]` attribute
 // File: WebApplications/Scheduling.WebApi/Controllers/PatientsController.cs
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using MediatR;
+using BuildingBlocks.Infrastructure.Wolverine;
+using Wolverine;
 using Scheduling.Application.Patients.Commands;
 using Scheduling.Application.Patients.Dtos;
 using Scheduling.Application.Patients.Queries;
@@ -349,7 +351,7 @@ namespace Scheduling.WebApi.Controllers;
 [Route("api/[controller]")]
 [ApiController]
 [Authorize]  // Authentication gate: all endpoints require a valid user
-public class PatientsController(IMediator mediator) : ControllerBase
+public class PatientsController(IMessageBus bus) : ControllerBase
 {
     // Role-based authorization is enforced by UserValidator<T> in each command's validator.
     // See doc 06 (user-context-and-authorization.md) for the UserValidator pattern.
@@ -359,7 +361,7 @@ public class PatientsController(IMediator mediator) : ControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> GetPatientAsync(Guid patientId)
     {
-        var response = await mediator.Send(new GetPatientQuery { Id = patientId });
+        var response = await bus.InvokeQueryAsync(new GetPatientQuery { Id = patientId });
         return Ok(response);
     }
 
@@ -368,7 +370,7 @@ public class PatientsController(IMediator mediator) : ControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> GetAllPatientsAsync(string? status)
     {
-        var response = await mediator.Send(new GetAllPatientsQuery { Status = status });
+        var response = await bus.InvokeQueryAsync(new GetAllPatientsQuery { Status = status });
         return Ok(response);
     }
 
@@ -377,7 +379,7 @@ public class PatientsController(IMediator mediator) : ControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> CreatePatientAsync(CreatePatientRequest request)
     {
-        var response = await mediator.Send(new CreatePatientCommand(request));
+        var response = await bus.InvokeCommandAsync(new CreatePatientCommand(request));
         return CreatedAtAction(nameof(GetPatientAsync), new { patientId = response.PatientId }, response);
     }
 
@@ -386,7 +388,7 @@ public class PatientsController(IMediator mediator) : ControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> SuspendPatientAsync(Guid patientId)
     {
-        var response = await mediator.Send(new SuspendPatientCommand { Id = patientId });
+        var response = await bus.InvokeCommandAsync(new SuspendPatientCommand { Id = patientId });
         return Ok(response);
     }
 
@@ -395,7 +397,7 @@ public class PatientsController(IMediator mediator) : ControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ActivatePatientAsync(Guid patientId)
     {
-        var response = await mediator.Send(new ActivatePatientCommand { Id = patientId });
+        var response = await bus.InvokeCommandAsync(new ActivatePatientCommand { Id = patientId });
         return Ok(response);
     }
 
@@ -404,7 +406,7 @@ public class PatientsController(IMediator mediator) : ControllerBase
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> DeletePatientAsync(Guid patientId)
     {
-        var response = await mediator.Send(new DeletePatientCommand { Id = patientId });
+        var response = await bus.InvokeCommandAsync(new DeletePatientCommand { Id = patientId });
         return Ok(response);
     }
 }

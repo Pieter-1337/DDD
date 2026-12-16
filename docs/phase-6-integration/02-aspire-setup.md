@@ -310,13 +310,13 @@ Modify your existing `Program.cs` to use ServiceDefaults:
 **WebApplications/Scheduling.WebApi/Program.cs**:
 ```csharp
 using BuildingBlocks.Application;
-using BuildingBlocks.Infrastructure.MassTransit.Configuration;
+using BuildingBlocks.Infrastructure.Wolverine;
 using BuildingBlocks.WebApplications.Filters;
 using BuildingBlocks.WebApplications.Json;
 using BuildingBlocks.WebApplications.OpenApi;
-using MassTransit;
 using Scheduling.Application;
 using Scheduling.Infrastructure;
+using Scheduling.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -341,14 +341,13 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
     ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
 builder.Services.AddSchedulingInfrastructure(connectionString);
 builder.Services.AddSchedulingApplication();
-builder.Services.AddDefaultPipelineBehaviors();
 
-// Add MassTransit for event-driven messaging
-builder.Services.AddMassTransitEventBus(builder.Configuration, configure =>
-{
-    // Register consumers from bounded context assemblies
-    configure.AddConsumers(typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly);
-});
+// Wolverine: the in-process mediator, plus integration events over the broker named by MessageBroker
+builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, "wolverine_scheduling",
+[
+    typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
+    typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly
+]);
 
 var app = builder.Build();
 
@@ -393,7 +392,7 @@ Aspire.ServiceDefaults
 Scheduling.WebApi
 +-- References: Aspire.ServiceDefaults
 +-- References: Scheduling.Infrastructure (transitively includes Scheduling.Application, Scheduling.Domain)
-+-- References: BuildingBlocks.Infrastructure.MassTransit
++-- References: BuildingBlocks.Infrastructure.Wolverine
 +-- References: BuildingBlocks.WebApplications
 ```
 
@@ -667,7 +666,7 @@ Aspire.AppHost (Orchestrator)
                       |
                       +-- uses --> ServiceDefaults
                       +-- uses --> Scheduling.Infrastructure
-                      +-- uses --> MassTransit + RabbitMQ
+                      +-- uses --> Wolverine + RabbitMQ (or Azure Service Bus)
 ```
 
 ### Benefits So Far

@@ -1,5 +1,7 @@
 # Domain Event Dispatching
 
+> **Historical material.** This page was written when the repo used MediatR. MediatR was removed in issue #37 because version 13+ is commercially licensed and 12.x is frozen; Wolverine is now the in-process mediator. The concepts here still apply, but the code does not match the repo any more. For the current model see [Wolverine as the Mediator](../phase-3-cqrs/06-wolverine-mediator.md) and [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md).
+
 ## Overview
 
 This document explains how domain events are dispatched via MediatR during `SaveChangesAsync()`, and how the unit of work hands integration events to the bus. Domain events enable internal decoupling within a bounded context and serve as the bridge to integration events.

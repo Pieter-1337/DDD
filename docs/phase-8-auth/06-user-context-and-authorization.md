@@ -430,8 +430,8 @@ Logic: User must have Nurse, Doctor, or Admin role. Front desk and clinical staf
                     Request with command
                             ↓
               ┌─────────────────────────┐
-              │  MediatR Pipeline       │
-              │  (ValidationBehavior)   │
+              │  Wolverine Pipeline     │
+              │  (ValidationMiddleware) │
               └─────────────────────────┘
                             ↓
               ┌─────────────────────────┐
@@ -490,12 +490,11 @@ public class CreateAppointmentCommandValidator : UserValidator<CreateAppointment
 // Scheduling/Scheduling.Application/Commands/CreateAppointment/CreateAppointmentCommandHandler.cs
 using BuildingBlocks.Application.Auth;
 using BuildingBlocks.Infrastructure.EfCore;
-using MediatR;
 using Scheduling.Domain.Aggregates.Appointments;
 
 namespace Scheduling.Application.Commands.CreateAppointment;
 
-public class CreateAppointmentCommandHandler : IRequestHandler<CreateAppointmentCommand, Guid>
+public class CreateAppointmentCommandHandler
 {
     private readonly IUnitOfWork _uow;
     private readonly ICurrentUser _currentUser;
@@ -571,7 +570,7 @@ public class UpdateMyPatientProfileCommandValidator : UserValidator<UpdateMyPati
 The handler then contains no authorization logic — it only performs the business action:
 
 ```csharp
-public class UpdateMyPatientProfileCommandHandler : IRequestHandler<UpdateMyPatientProfileCommand>
+public class UpdateMyPatientProfileCommandHandler
 {
     private readonly IUnitOfWork _uow;
 
@@ -921,19 +920,19 @@ Tests for `ActivatePatientCommandValidator` follow the same structure (Doctor OR
 
 ---
 
-## 8. Integration with MediatR Pipeline
+## 8. Integration with the Wolverine Pipeline
 
-The validation happens automatically in the MediatR pipeline via `ValidationBehavior`:
+MediatR was removed in issue #37; Wolverine is the mediator now (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). The validation happens automatically in the Wolverine pipeline via `ValidationMiddleware`:
 
 ```
 HTTP Request
     ↓
-Controller calls MediatR.Send(command)
+Controller calls IMessageBus.InvokeCommandAsync(command)
     ↓
 ┌────────────────────────────────────┐
-│   MediatR Pipeline                 │
+│   Wolverine Pipeline               │
 │  ┌──────────────────────────────┐  │
-│  │ ValidationBehavior<TReq,TRes>│  │
+│  │ ValidationMiddleware         │  │
 │  │  - Resolve all validators    │  │
 │  │  - Call ValidateAsync()      │  │
 │  │  - Throw if invalid          │  │
@@ -948,13 +947,13 @@ Controller calls MediatR.Send(command)
 HTTP Response
 ```
 
-The `ValidationBehavior` (from BuildingBlocks.Application) will:
+The `ValidationMiddleware` (from BuildingBlocks.Infrastructure.Wolverine) will:
 1. Resolve all `IValidator<TRequest>` from DI
 2. Call `ValidateAsync()` on each validator
 3. If any validator fails (including role check), throw `ValidationException`
 4. The exception is caught by the global error handler and returned as 400 Bad Request (or 403 Forbidden if you inspect error codes)
 
-> **This replaces `[Authorize(Roles = ...)]`**: Instead of scattering role checks across controller attributes, all authorization logic flows through the MediatR validation pipeline. This makes role requirements explicit in each validator, testable with unit tests, and independent of the HTTP layer.
+> **This replaces `[Authorize(Roles = ...)]`**: Instead of scattering role checks across controller attributes, all authorization logic flows through the Wolverine validation pipeline. This makes role requirements explicit in each validator, testable with unit tests, and independent of the HTTP layer.
 
 ---
 

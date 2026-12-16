@@ -290,7 +290,7 @@ This project implements validation at both client and server layers. Understandi
 | Layer | Purpose | Technology | Trust Level |
 |-------|---------|------------|-------------|
 | Client (Blazor) | User experience — immediate feedback | FluentValidation (Blazored.FluentValidation) | Never trusted alone |
-| Server (API) | Security — authoritative validation | FluentValidation (MediatR pipeline behavior) | Source of truth |
+| Server (API) | Security — authoritative validation | FluentValidation (Wolverine pipeline middleware) | Source of truth |
 
 ### Why Both Layers?
 

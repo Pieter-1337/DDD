@@ -8,7 +8,7 @@ This document covers:
 - The crash gap problem with naive publish-after-commit
 - How the outbox pattern provides atomicity
 - MassTransit's EF Core outbox (3 tables, Bus vs Consumer outbox)
-- Wolverine outbox alternative (separate schema approach)
+- Wolverine outbox, the current implementation (separate schema approach)
 - Comparison and key takeaways
 
 For step-by-step implementation guides, see:
@@ -133,7 +133,9 @@ SaveChangesAsync()
 
 ---
 
-## MassTransit's EF Core Outbox
+## MassTransit's EF Core Outbox (historical)
+
+> MassTransit was removed (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). This section explains the removed design, because the Bus and Consumer outbox trade-offs still apply to any outbox. The code samples are MassTransit forms.
 
 MassTransit provides a built-in outbox implementation for Entity Framework Core. It uses three tables to manage the publish and consume lifecycle.
 
@@ -204,7 +206,7 @@ CreatePatientCommand
     → Patient.Create() (adds PatientCreatedEvent)
       → UnitOfWork.SaveChangesAsync()
         → Dispatches PatientCreatedEvent (domain event)
-          → PatientCreatedEventHandler (MediatR handler)
+          → PatientCreatedEventHandler (domain event handler, IDomainEventHandler<T>)
             → IEventBus.PublishAsync() (integration event)
               → IPublishEndpoint.Publish() ← NO ConsumeContext here!
 ```
@@ -294,7 +296,7 @@ The first publish uses **Bus Outbox** (application code). The second publish use
 
 ---
 
-## Wolverine Outbox Alternative
+## Wolverine Outbox (current implementation)
 
 Wolverine provides EF Core integration for its transactional outbox via the `WolverineFx.EntityFrameworkCore` package. Like MassTransit, it can persist outbox messages atomically within your DbContext's transaction — but the mechanism differs.
 
@@ -323,13 +325,14 @@ These tables are auto-provisioned on startup **in Development only** — no EF C
 modelBuilder.MapWolverineEnvelopeStorage("wolverine_<bc_name>");
 
 // In Program.cs:
-builder.AddWolverineEventBus<YourDbContext>(connectionString, "wolverine_<bc_name>", opts =>
-{
-    opts.Discovery.IncludeAssembly(typeof(YourBoundedContext.Infrastructure.ServiceCollectionExtensions).Assembly);
-});
+builder.AddWolverineMessaging<YourDbContext>(connectionString, "wolverine_<bc_name>",
+[
+    typeof(YourBoundedContext.Application.ServiceCollectionExtensions).Assembly,
+    typeof(YourBoundedContext.Infrastructure.ServiceCollectionExtensions).Assembly
+]);
 ```
 
-The `AddWolverineEventBus<TDbContext>()` extension method:
+The `AddWolverineMessaging<TDbContext>()` extension method:
 - Registers `IDbContextOutbox<TDbContext>` for outbox message staging
 - Registers `ICommitStrategy` as `WolverineCommitStrategy<TDbContext>` — calls `FlushOutgoingMessagesAsync()` after the commit
 - Configures `PersistMessagesWithSqlServer(connectionString, schemaName)` with a per-BC schema
@@ -353,15 +356,17 @@ When using Wolverine with EF Core outbox integration:
 - **No EF Core migration** — Wolverine creates envelope tables via Weasel on startup in Development (the default). Elsewhere the default is `None`: set `Wolverine:AutoBuildMessageStorageOnStartup` or run `resources setup` at deploy time (see [08b](./08b-transactional-outbox-wolverine.md#message-storage-outside-development))
 - **No outbox filter registration** — No `cfg.AddEntityFrameworkOutbox<TDbContext>()` equivalent
 
-### Both Can Coexist
+### MassTransit Tables Are Gone
 
-If you have MassTransit outbox tables already in your database, the Wolverine tables live in a separate schema (`wolverine_billing.*`) and do not conflict. This means you can run both frameworks side-by-side during a migration period. The `BillingDbContext.OnModelCreating` contains mappings for both — only the active framework's tables are used at runtime.
+The migration `RemoveMassTransitOutboxTables` drops the MassTransit inbox and outbox tables (`<Context>_InboxState`, `<Context>_OutboxMessage`, `<Context>_OutboxState`) in Scheduling and Billing. The Wolverine tables in `wolverine_<context>` are the only outbox tables now. Wolverine manages them, not EF migrations.
 
 > **Implementation:** See [08b — Wolverine Outbox Implementation](./08b-transactional-outbox-wolverine.md) for the step-by-step walkthrough.
 
 ---
 
 ## Comparison: Before vs After
+
+The MassTransit column describes the removed setup (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)).
 
 | Aspect | Before (No Outbox) | After (MassTransit Outbox) | After (Wolverine Outbox) |
 |--------|-------------------|----------------------------|--------------------------|
@@ -380,6 +385,8 @@ If you have MassTransit outbox tables already in your database, the Wolverine ta
 ---
 
 ## Key Takeaways
+
+Items 2, 3, 4 and 8 describe the removed MassTransit outbox (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). The others apply to the Wolverine outbox too.
 
 1. **The outbox pattern eliminates the crash gap** between database commit and message publish. Events are persisted with domain data in a single transaction.
 

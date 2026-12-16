@@ -1,5 +1,7 @@
 # RabbitMQ with .NET Aspire
 
+> **Historical material.** This page was written when the repo used MediatR and MassTransit. Both were removed in issue #37 for licensing reasons; Wolverine is now the mediator and the only messaging framework. The concepts here still apply, but the code does not match the repo any more. See [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md) and [Wolverine as the Mediator](../phase-3-cqrs/06-wolverine-mediator.md).
+
 This document covers migrating RabbitMQ from docker-compose to .NET Aspire, simplifying configuration and gaining automatic connection string injection, health checks, and dashboard integration.
 
 **Key Insight:** MassTransit is already your RabbitMQ client. You don't need `Aspire.RabbitMQ.Client` - it would create a redundant second connection. Instead, configure MassTransit to read the connection string that Aspire injects.

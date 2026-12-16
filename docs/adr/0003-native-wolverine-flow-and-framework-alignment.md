@@ -1,5 +1,7 @@
 # Native Wolverine→Wolverine is the supported Wolverine path; frameworks align across services; the MT→W interop bridge is demoted to reference
 
+> **Superseded in part by [ADR-0004](0004-wolverine-only-messaging-and-mediator.md).** The two-framework parts are gone: the `MessagingFramework` switch, `AddWolverineEventBus` and the MassTransit interop are removed, and Wolverine is the mediator as well. The broker seam (`MessageBroker`), the two-plane emulator wiring and the broker fan-out from the AppHost still stand.
+
 ADR-0001 shipped the MassTransit→Wolverine interop bridge (`ListenToMassTransitQueue`) as the way a Wolverine service participates in cross-context messaging — a deliberate learning artifact, RabbitMQ-only. This ADR reverses that framing for the Wolverine path: the **supported** Wolverine topology is **native Wolverine→Wolverine over conventional routing**, on equal footing with the existing native MassTransit→MassTransit flow. The interop bridge becomes commented-out reference code (kept, not deleted), all services on a flow must run the **same** framework, and there is no runtime wire-format negotiation. Implementation is pending (a forthcoming PRD); the design was settled in a grilling session captured in [`docs/requirements/native-framework-flows.md`](../requirements/native-framework-flows.md).
 
 ## Why native conventional routing, not explicit endpoint names

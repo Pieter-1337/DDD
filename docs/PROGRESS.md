@@ -486,3 +486,18 @@ This allows using `nameof(GetPatientAsync)` in `CreatedAtAction` calls.
 
 - `phase-9-api-gateway-bff/01-api-gateway-optional.md` - YARP API Gateway (optional)
 - `phase-9-api-gateway-bff/02-bff-pattern-optional.md` - BFF pattern (optional)
+
+---
+
+## Cross-phase change: issue #37 (MassTransit and MediatR removed)
+
+MassTransit and MediatR were removed for licensing reasons. Wolverine is now the in-process mediator and the only messaging framework. The phase sections above are kept as they were written; where they name MassTransit or MediatR, that is history. See [ADR-0004](adr/0004-wolverine-only-messaging-and-mediator.md).
+
+- [x] `BuildingBlocks.Infrastructure.MassTransit` deleted; `AddWolverineMessaging<TDbContext>` in `BuildingBlocks.Infrastructure.Wolverine` is the single wiring entry point
+- [x] Commands and queries dispatched through `IMessageBus` (`InvokeCommandAsync` / `InvokeQueryAsync`); handlers are plain classes
+- [x] MediatR pipeline behaviours replaced by Wolverine middleware (`TransactionMiddleware`, `LoggingMiddleware`, `PerformanceMiddleware`, `ValidationMiddleware`)
+- [x] Domain-event handlers dispatched in-process by `IDomainEventDispatcher` inside the unit of work
+- [x] One Wolverine consumer per integration event in `Infrastructure/Consumers/`
+- [x] `MessagingFramework` setting and AppHost `messaging-framework` parameter removed; `messaging-broker` (RabbitMQ or Azure Service Bus) kept
+- [x] Migration `RemoveMassTransitOutboxTables` drops the MassTransit inbox/outbox tables in Scheduling and Billing
+- [x] Current model: [Wolverine as the Mediator](phase-3-cqrs/06-wolverine-mediator.md)

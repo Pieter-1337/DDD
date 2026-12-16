@@ -490,9 +490,6 @@ Instead of specifying versions in each project file, all package versions are de
     <PackageVersion Include="xUnit" Version="2.9.2" />
     <PackageVersion Include="Moq" Version="4.20.72" />
 
-    <!-- MediatR (CQRS) -->
-    <PackageVersion Include="MediatR" Version="12.4.1" />
-
     <!-- Entity Framework Core -->
     <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="9.0.0" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="9.0.0" />

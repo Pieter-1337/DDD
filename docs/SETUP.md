@@ -55,6 +55,8 @@ sqllocaldb start MSSQLLocalDB
 
 Each DbContext gets its own `__EFMigrationsHistory` table — safe to share one database (the `DDD` case) or use one per context (the `IdentityDb` case).
 
+> **Design-time broker setting.** The Scheduling and Billing hosts resolve the message broker while they are being built, so `dotnet ef` needs a `messaging` connection string even though it never connects to it. Outside the AppHost, set one for the shell first: `$env:ConnectionStrings__messaging = "amqp://guest:guest@localhost:5672"; $env:MessageBroker = "RabbitMq"`.
+
 ```powershell
 # DDD database — Scheduling + Billing bounded contexts
 dotnet ef database update --project Core\Scheduling\Scheduling.Infrastructure --startup-project WebApplications\Scheduling.WebApi
@@ -88,44 +90,38 @@ New-Item -ItemType Directory -Force C:\SharedKeys\DDD
 
 The `docker-compose.yml` at the repo root is kept as a fallback for CI/CD or running without Aspire.
 
-### Selecting broker & framework locally — two AppHost knobs
+### Selecting the broker locally — one AppHost knob
 
-Under the AppHost, **two parameters are the single source of truth** for local dev, and each
-is **fanned out to both services** so they cannot drift:
+Under the AppHost, **one parameter is the single source of truth** for the broker in local dev,
+and it is **fanned out to both services** so they cannot drift:
 
 | Knob (AppHost config) | Default | Controls | Fanned to services as |
 | --- | --- | --- | --- |
 | `Parameters:messaging-broker` (or env `ASPIRE_MESSAGING_BROKER`) | `RabbitMq` | which container the AppHost provisions **and** each service's transport | `MessageBroker` |
-| `Parameters:messaging-framework` (or env `ASPIRE_MESSAGING_FRAMEWORK`) | `MassTransit` | which messaging library each service runs | `MessagingFramework` |
 
-Set a knob on the **AppHost only** — the AppHost injects the resolved value into both
-`Scheduling.WebApi` and `Billing.WebApi` via `WithEnvironment(...)`, so flipping one value moves
+Set the knob on the **AppHost only** — the AppHost injects the resolved value into both
+`Scheduling.WebApi` and `Billing.WebApi` via `WithEnvironment(...)`, so flipping it moves
 the provisioned broker container *and* both services together. You no longer set `MessageBroker`
-or `MessagingFramework` per service for a local AppHost run.
+per service for a local AppHost run. Wolverine is the messaging framework on either broker; there is no framework switch.
 
 > **Other deployments are unchanged.** The env injection happens **only when the AppHost launches
 > the services**. Production (and any non-AppHost run) starts each service from its own config
-> files / user-secrets, so `MessageBroker` and `MessagingFramework` remain **per-service config**
-> there — the AppHost is just a local-dev config *source* supplying an aligned value, not a second
-> production mechanism (consistent with [ADR-0001](adr/0001-message-broker-selection.md) and
-> [ADR-0003](adr/0003-native-wolverine-flow-and-framework-alignment.md)).
+> files / user-secrets, so `MessageBroker` remains **per-service config** there — the AppHost is
+> just a local-dev config *source* supplying an aligned value, not a second production mechanism
+> (consistent with [ADR-0001](adr/0001-message-broker-selection.md) and
+> [ADR-0003](adr/0003-native-wolverine-flow-and-framework-alignment.md), as amended by
+> [ADR-0004](adr/0004-wolverine-only-messaging-and-mediator.md)).
 
-**Which combinations work, fail, or are not wired** is recorded in the **[supported framework ×
-broker matrix](phase-5-event-driven/09-broker-framework-matrix.md)** — read it before switching.
+The framework × broker matrix in [phase 5](phase-5-event-driven/09-broker-framework-matrix.md) describes the removed MassTransit/Wolverine interop and is historical.
 
 ```powershell
-# Native Wolverine→Wolverine on RabbitMQ (broker stays at the RabbitMq default):
-dotnet user-secrets set "Parameters:messaging-framework" Wolverine --project Aspire.AppHost
-#   (or: $env:ASPIRE_MESSAGING_FRAMEWORK = "Wolverine" before `dotnet run`)
-
-# Azure Service Bus emulator (MT→MT — keep the MassTransit default; the MT→W interop bridge is
-# RabbitMQ-only). ONE knob now — the AppHost fans MessageBroker out to both services:
+# Azure Service Bus emulator (the AppHost fans MessageBroker out to both services):
 dotnet user-secrets set "Parameters:messaging-broker" AzureServiceBus --project Aspire.AppHost
 ```
 
 The ASB emulator has **no management UI** (and is incompatible with the community Service Bus Explorer tools). Message-flow observability is the **Aspire dashboard's OpenTelemetry traces**.
 
-To switch back to defaults, remove the AppHost secret(s) (or set `Parameters:messaging-broker` back to `RabbitMq` / `Parameters:messaging-framework` back to `MassTransit`).
+To switch back to the default, remove the AppHost secret or set `Parameters:messaging-broker` back to `RabbitMq`.
 
 ---
 
