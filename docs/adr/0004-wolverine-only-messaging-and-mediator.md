@@ -70,7 +70,7 @@ Wolverine applies `Retry` and `RetryWithCooldown` rules to `InvokeAsync` calls, 
 
 Wolverine logs `Invocation of {Message} failed!` at error level for any exception that leaves a handler, under a logger category named after the message type. The `UnhandledExceptionBehavior` is therefore not ported; it would log everything twice.
 
-The cost: the MediatR behaviours skipped `ValidationException` ("expected, client input"), and Wolverine does not. A 400 or 403 now also produces an error-level log entry with a stack trace. Accepted for now; see open risks.
+The cost: the MediatR behaviours skipped `ValidationException` ("expected, client input"), and Wolverine does not. A 400 or 403 now also produces an error-level log entry with a stack trace. Wolverine offers no setting for this: `Executor.InvokeAsync` calls `LogError` for every exception before it consults any error-handling rule, and a logging filter sees only category and level, not the exception. The only way around it is to keep the exception from leaving the generated handler (stop the chain in `ValidationMiddleware` and carry the failures back to the caller through ambient state, to be rethrown by `InvokeCommandAsync`). That would add a second, hidden channel for failures and would not cover callers of plain `InvokeAsync`, so it was not done. Accepted; see open risks.
 
 ### 4. Conventional routing is limited to integration events
 
@@ -84,9 +84,13 @@ ADR-0003 set `ServiceLocationPolicy.AllowedButWarn` to keep the MediatR dispatch
 
 `IMessageBus.InvokeAsync<T>(object)` compiles with any `T`; a wrong one returns `null` at runtime. `InvokeCommandAsync` / `InvokeQueryAsync` take the response type from `Command<TResponse>` / `Query<TResponse>`. Use those for commands and queries; use plain `InvokeAsync(message)` only for messages without a response.
 
-### 7. Handler tests now run the real pipeline
+### 7. A redelivered integration event is a no-op, not a failure
 
-`TestBase<TContext>` builds a real Wolverine host (`DurabilityMode.MediatorOnly`: no broker, no message store), one per test class, with every handler generated and compiled up front and a fresh SQLite database per test. The old test base registered the MediatR handlers without the pipeline behaviours, so handler tests silently skipped validation and transactions. Two tests asserted behaviour that only existed because of that (a query for a missing patient returning `null`; a duplicate billing profile reaching the handler) and now assert the validation failure production always produced. The default test user has every role; `SetupUserRoles(...)` narrows it.
+Brokers deliver at least once, so `PatientCreatedIntegrationEvent` can arrive twice. `CreateBillingProfileCommand` used to have a validator rule that rejected an existing profile with `ERR_CONFLICT`; through the pipeline that turned a redelivery into a `ValidationException` and sent the message to the error queue. The rule is removed: the handler returns the existing profile as a success. Proven by `PatientCreatedIntegrationEventHandlerTests.Handle_Should_BeASuccessfulNoOp_WhenTheEventIsDeliveredTwice`.
+
+### 8. Handler tests now run the real pipeline
+
+`TestBase<TContext>` builds a real Wolverine host (`DurabilityMode.MediatorOnly`: no broker, no message store), one per test class, with every handler generated and compiled up front and a fresh SQLite database per test. The old test base registered the MediatR handlers without the pipeline behaviours, so handler tests silently skipped validation and transactions. One test asserted behaviour that only existed because of that (a query for a missing patient returning `null`) and now asserts the validation failure production always produced. The default test user has every role; `SetupUserRoles(...)` narrows it.
 
 ## The #35 guarantees
 
@@ -110,7 +114,7 @@ ADR-0003 set `ServiceLocationPolicy.AllowedButWarn` to keep the MediatR dispatch
 - **Validation failures are logged as errors** (decision 3). Options if the noise matters: let `ValidationMiddleware` stop the chain and hand the failures back to `InvokeCommandAsync` instead of throwing, or filter the message-type logger categories.
 - **Runtime code generation.** Handlers are generated and compiled at first use (`WolverineFx.RuntimeCompilation`), so the first request per message type is slow. Pre-generated code (`codegen write` + `TypeLoadMode.Static`) remains out of scope, as in ADR-0003.
 - **Queries inside a transactional command** run in their own scope too: they do not see the command's uncommitted changes and can wait on its locks. Read through the handler's own unit of work instead.
-- **Redelivered `PatientCreatedIntegrationEvent`**: the billing validator rejects the duplicate with a `ValidationException`, which sends the message to the error queue; the handler's idempotent branch is not reached through the pipeline. Unchanged from before, but visible now that the tests run the pipeline.
+- **First boot on fresh databases** can fail once: Scheduling and Billing share one database and both run `MigrateAsync` at startup, so one of them can time out in `ALTER DATABASE` while the other connects. Reproduced on master before this change (there Scheduling lost the race), so it is not addressed here; a restart fixes it.
 
 ## Status
 

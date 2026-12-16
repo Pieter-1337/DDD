@@ -103,6 +103,7 @@ Set the knob on the **AppHost only** — the AppHost injects the resolved value 
 `Scheduling.WebApi` and `Billing.WebApi` via `WithEnvironment(...)`, so flipping it moves
 the provisioned broker container *and* both services together. You no longer set `MessageBroker`
 per service for a local AppHost run. Wolverine is the messaging framework on either broker; there is no framework switch.
+Both WebApi `appsettings.json` files default `MessageBroker` to `RabbitMq`, the same as the AppHost, so a host started on its own behaves like one started by the AppHost.
 
 > **Other deployments are unchanged.** The env injection happens **only when the AppHost launches
 > the services**. Production (and any non-AppHost run) starts each service from its own config
