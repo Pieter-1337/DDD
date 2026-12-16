@@ -19,13 +19,8 @@
     <PackageVersion Include="Scalar.AspNetCore" Version="2.0.36" />
     <!-- MediatR (CQRS) -->
     <PackageVersion Include="MediatR" Version="12.4.1" />
-    <!-- Messaging -->
-    <PackageVersion Include="MassTransit" Version="8.3.6" />
-    <PackageVersion Include="MassTransit.RabbitMQ" Version="8.3.6" />
-    <!-- Azure Service Bus transport -->
-    <PackageVersion Include="MassTransit.Azure.ServiceBus.Core" Version="8.3.5" />
+    <!-- Messaging (Wolverine); Azure.Messaging.ServiceBus is a transitive pin for the Azure Service Bus transport -->
     <PackageVersion Include="Azure.Messaging.ServiceBus" Version="7.20.1" />
-    <PackageVersion Include="MassTransit.EntityFrameworkCore" Version="8.3.6" />
     <PackageVersion Include="JasperFx" Version="2.8.0" />
     <PackageVersion Include="WolverineFx" Version="6.4.3" />
     <PackageVersion Include="WolverineFx.RabbitMQ" Version="6.4.3" />

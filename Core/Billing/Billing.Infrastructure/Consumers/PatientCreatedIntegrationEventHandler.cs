@@ -3,7 +3,7 @@ using IntegrationEvents.Scheduling;
 using MediatR;
 using Microsoft.Extensions.Logging;
 
-namespace Billing.Infrastructure.Consumers.Wolverine;
+namespace Billing.Infrastructure.Consumers;
 
 public class PatientCreatedIntegrationEventHandler
 {

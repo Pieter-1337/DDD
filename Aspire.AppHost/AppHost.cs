@@ -10,17 +10,8 @@ AppHostHelper.OffsetDashboardPorts(slot);
 
 var builder = DistributedApplication.CreateBuilder(args);
 
-// Messaging framework — MassTransit by default, Wolverine opt-in (PRD #24).
-// Read from configuration (so `--parameter`/`Parameters:messaging-framework`/env can
-// override it) with a MassTransit fallback. Fanned out to both services below so the
-// AppHost is one local-dev knob; production runs each service from its own config files.
-var messagingFramework =
-    builder.Configuration["Parameters:messaging-framework"]
-    ?? builder.Configuration["ASPIRE_MESSAGING_FRAMEWORK"]
-    ?? MessagingFrameworkNames.MassTransit;
-
 // Messaging broker — RabbitMQ by default, Azure Service Bus emulator opt-in (ADR-0001).
-// `messagingBroker` is the resolved name; like the framework it is fanned out to both
+// `messagingBroker` is the resolved name; it is fanned out to both
 // services (below) so flipping the one AppHost knob moves the provisioned container AND
 // each service's MessageBroker together — they can't drift locally. Outside the AppHost
 // no env is injected, so other deployments keep their per-service config files.
@@ -34,7 +25,6 @@ var schedulingApi = builder.AddProject<Projects.Scheduling_WebApi>("scheduling-w
     .WithHttpsEndpoint(port: WorktreeSlot.Port(WorktreeSlot.SchedulingBasePort, slot), name: "scheduling-https")
     .WithReference(messaging)
     .WithReference(identityApi)
-    .WithEnvironment("MessagingFramework", messagingFramework)
     .WithEnvironment("MessageBroker", messagingBroker)
     .WaitFor(messaging);
 
@@ -42,12 +32,11 @@ var billingApi = builder.AddProject<Projects.Billing_WebApi>("billing-webapi")
     .WithHttpsEndpoint(port: WorktreeSlot.Port(WorktreeSlot.BillingBasePort, slot), name: "billing-https")
     .WithReference(messaging)
     .WithReference(identityApi)
-    .WithEnvironment("MessagingFramework", messagingFramework)
     .WithEnvironment("MessageBroker", messagingBroker)
     .WaitFor(messaging);
 
 // ASB emulator only: hand both services the management-plane connection string so
-// MassTransit or Wolverine can create topology (null on RabbitMQ / real Azure namespaces).
+// Wolverine can create topology (null on RabbitMQ / real Azure namespaces).
 if (messagingAdmin is not null)
 {
     schedulingApi.WithEnvironment("ConnectionStrings__messaging-admin", messagingAdmin);
