@@ -3,30 +3,33 @@ name: 'ddd-backend-slice'
 description: >
   Add one operation (or a CRUD bundle) to an existing aggregate in a bounded
   context under Core/<Context>/<Context>.Application. Each operation is its own
-  file under <Aggregates>/Commands or <Aggregates>/Queries: a MediatR
-  Command<T>/Query<T> record, request/response DTOs, a handler implementing
-  IRequestHandler, and a FluentValidation validator (UserValidator for role-gated
-  commands, AbstractValidator for queries). The action is wired into the
-  aggregate's controller via IMediator.Send. Use after ddd-backend-module.
+  file under <Aggregates>/Commands or <Aggregates>/Queries: a Command<T>/Query<T>
+  record, request/response DTOs, a plain public *Handler class with a Handle method
+  (Wolverine convention, no interface), and a FluentValidation validator
+  (UserValidator for role-gated commands, AbstractValidator for queries). The action
+  is wired into the aggregate's controller via IMessageBus.InvokeCommandAsync /
+  InvokeQueryAsync. Use after ddd-backend-module.
 paths: Core/**, WebApplications/**
 ---
 
 # DDD Backend Slice
 
-Adds a vertical slice (command or query) to an existing aggregate. Everything flows through MediatR: the controller calls `_mediator.Send(request)`, the request runs through the pipeline behaviors (`Transaction → Logging → Validation → Performance → UnhandledException`), then the handler. Handlers and validators are **assembly-scanned** by `AddBoundedContext` — never wire them by hand.
+Adds a vertical slice (command or query) to an existing aggregate. Everything goes through Wolverine: the controller calls `_bus.InvokeCommandAsync(...)` or `_bus.InvokeQueryAsync(...)`, the message runs through the pipeline (`TransactionMiddleware → LoggingMiddleware → PerformanceMiddleware → ValidationMiddleware`, see ADR-0004), then the handler. Handlers are discovered by convention (`UseBuildingBlocksPipeline`), validators by `AddBoundedContext`. Never register either by hand.
 
 ## Conventions
 - One file per operation under `Core/<Context>/<Context>.Application/<Aggregates>/Commands/` or `.../Queries/`.
   - Commands: `Create<Aggregate>Command.cs` (record + request/response + validators) **and** `Create<Aggregate>CommandHandler.cs` (handler in its own file). Mirror the live `CreatePatientCommand` split.
   - Queries: `Get<Aggregate>Query.cs` (record + validator) and `Get<Aggregate>QueryHandler.cs`.
-- **Commands** are `public record X(...) : Command<TResponse>` (`BuildingBlocks.Application.Cqrs`). Commands are wrapped in a DB transaction by the `TransactionBehavior` (unless `SkipTransaction`).
-- **Queries** are `public record X : Query<TResponse>` with `{ get; init; }` properties. Queries are read-only, NOT transactional.
-- **Handlers** are `internal class X : IRequestHandler<TRequest, TResponse>` with a single `Handle(request, CancellationToken)` method. Inject `IUnitOfWork` only.
+- **Commands** are `public record X(...) : Command<TResponse>` (`BuildingBlocks.Application.Cqrs`). `TransactionMiddleware` wraps each one in its own transaction, unless `SkipTransaction` is true.
+  - A command must not dispatch another transactional command from its handler. The inner one would run in its own scope and transaction, so it is rejected with `InvalidOperationException` and the outer command rolls back.
+  - To run several commands, use `OrchestrationCommand<TResponse>` (no transaction of its own; its handler only dispatches children, and each child gets its own transaction).
+- **Queries** are `public record X : Query<TResponse>` with `{ get; init; }` properties. Read-only, NOT transactional, never retried.
+- **Handlers** are `public class X` with no interface. The class must be `public` (Wolverine's generated code calls it), its name ends in `Handler`, and its method is `Handle` (or `HandleAsync`) with the message as the first parameter. Constructor-inject `IUnitOfWork` only; Wolverine resolves any other parameters (`IMessageBus`, `CancellationToken`) from the message's scope.
 - **Command validators** that gate by role inherit `UserValidator<TCommand>` (`BuildingBlocks.Application.Validators`) — pass `ICurrentUser` + role groups to the base ctor. A failing role check raises `ErrorCode.Forbidden` → HTTP 403.
 - **Request/field validators** inherit `AbstractValidator<TRequest>`. **Query validators** inherit `AbstractValidator<TQuery>` (no role gate) and may inject `IUnitOfWork` for async checks (e.g. existence).
-- Validators are `internal` (test projects see them via `InternalsVisibleTo`; `AddValidatorsFromAssembly(..., includeInternalTypes: true)` registers them).
-- Error codes: `.WithErrorCode(ErrorCode.X.Value).WithMessage(ErrorCode.X.Message)`. `.Value` is already `ERR_`-prefixed. The single-error `ValidationErrorWrapper` maps category to HTTP status (Forbidden→403, else 400).
-- Persistence: `_uow.RepositoryFor<T>()` for `Add`/`Remove`/`GetByIdAsync`/`ExistsAsync`/`FirstOrDefaultAsDtoAsync<TDto>`/`GetAllAsDtosAsync<TDto>`, then `await _uow.SaveChangesAsync(ct)` (one call per handler — EF wraps it; domain events dispatch inside it).
+- Validators are `internal`. `AddValidatorsFromAssembly(..., includeInternalTypes: true)` registers them, and the test projects see them via `InternalsVisibleTo` in the Application csproj.
+- Error codes: `.WithErrorCode(ErrorCode.X.Value).WithMessage(ErrorCode.X.Message)`. `.Value` is already `ERR_`-prefixed.
+- Persistence: `_uow.RepositoryFor<T>()` for `Add`/`Remove`/`GetByIdAsync`/`ExistsAsync`/`FirstOrDefaultAsDtoAsync<TDto>`/`GetAllAsDtosAsync<TDto>`, then `await _uow.SaveChangesAsync(ct)` (one call per handler; domain events dispatch inside it).
 - Writes go through the entity's static `Create(...)` / named mutators — never property-bag construction.
 - **Command responses** inherit `SuccessOrFailureDto` (`Success`, `Message`) plus any ids. **Query responses** are DTOs / nullable DTOs.
 - Build with `dotnet build DDD.sln`.
@@ -73,7 +76,7 @@ internal class Create<Aggregate>CommandValidator : UserValidator<Create<Aggregat
     public Create<Aggregate>CommandValidator(
         ICurrentUser currentUser,
         IValidator<Create<Aggregate>Request> requestValidator)
-        // Role groups: outer = OR, inner = AND. Here: Admin OR Doctor OR Nurse.
+        // Role groups: outer = OR, inner = AND. Here: Nurse OR Doctor OR Admin.
         : base(currentUser, new[] { AppRoles.Nurse }, new[] { AppRoles.Doctor }, new[] { AppRoles.Admin })
     {
         RuleFor(c => c.<Aggregate>).Cascade(CascadeMode.Stop)
@@ -104,12 +107,11 @@ Handler — `<Aggregates>/Commands/Create<Aggregate>CommandHandler.cs`:
 
 ```csharp
 using BuildingBlocks.Application.Interfaces;
-using MediatR;
 using <Context>.Domain.<Aggregates>;
 
 namespace <Context>.Application.<Aggregates>.Commands;
 
-internal class Create<Aggregate>CommandHandler : IRequestHandler<Create<Aggregate>Command, Create<Aggregate>CommandResponse>
+public class Create<Aggregate>CommandHandler
 {
     private readonly IUnitOfWork _uow;
     public Create<Aggregate>CommandHandler(IUnitOfWork uow) => _uow = uow;
@@ -133,7 +135,7 @@ internal class Create<Aggregate>CommandHandler : IRequestHandler<Create<Aggregat
 }
 ```
 
-**State-change command** (id only) — load, mutate, save:
+**State-change command** (id only) — load, mutate, save. The live `SuspendPatientCommand` has this shape:
 
 ```csharp
 public record Suspend<Aggregate>Command : Command<Suspend<Aggregate>CommandResponse>
@@ -205,13 +207,12 @@ Handler — `<Aggregates>/Queries/Get<Aggregate>QueryHandler.cs`:
 
 ```csharp
 using BuildingBlocks.Application.Interfaces;
-using MediatR;
 using <Context>.Application.<Aggregates>.Dtos;
 using <Context>.Domain.<Aggregates>;
 
 namespace <Context>.Application.<Aggregates>.Queries;
 
-internal class Get<Aggregate>QueryHandler : IRequestHandler<Get<Aggregate>Query, <Aggregate>Dto?>
+public class Get<Aggregate>QueryHandler
 {
     private readonly IUnitOfWork _uow;
     public Get<Aggregate>QueryHandler(IUnitOfWork uow) => _uow = uow;
@@ -226,35 +227,56 @@ List query — `Get<Aggregate>sQuery : Query<IEnumerable<<Aggregate>Dto>>` with 
 
 ## Step 4 — Register the endpoint
 
-Add an action to the aggregate's controller (`WebApplications/<Context>.WebApi/Controllers/<Aggregate>sController.cs`). The controller already injects `IMediator`. Commands and queries both dispatch via `_mediator.Send(...)`.
+Add an action to the aggregate's controller (`WebApplications/<Context>.WebApi/Controllers/<Aggregate>sController.cs`). The controller injects `IMessageBus` and uses the `InvokeCommandAsync` / `InvokeQueryAsync` helpers from `BuildingBlocks.Infrastructure.Wolverine`:
 
 ```csharp
-[HttpGet("{id}")]
-[ProducesResponseType<<Aggregate>Dto>(StatusCodes.Status200OK)]
-[ProducesResponseType(StatusCodes.Status400BadRequest)]
-public async Task<IActionResult> Get<Aggregate>Async(Guid id)
-{
-    var dto = await _mediator.Send(new Get<Aggregate>Query { Id = id });
-    return Ok(dto);
-}
+using BuildingBlocks.Infrastructure.Wolverine;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Wolverine;
 
-[HttpPost("")]
-[ProducesResponseType<Create<Aggregate>CommandResponse>(StatusCodes.Status201Created)]
-[ProducesResponseType(StatusCodes.Status400BadRequest)]
-public async Task<IActionResult> Create<Aggregate>Async(Create<Aggregate>Request request)
-{
-    var response = await _mediator.Send(new Create<Aggregate>Command(request));
-    return CreatedAtAction(nameof(Get<Aggregate>Async), new { id = response.<Aggregate>Id }, response);
-}
+namespace <Context>.WebApi.Controllers;
 
-[HttpPost("{id}/suspend")]
-[ProducesResponseType(StatusCodes.Status200OK)]
-[ProducesResponseType(StatusCodes.Status400BadRequest)]
-public async Task<IActionResult> Suspend<Aggregate>Async(Guid id) =>
-    Ok(await _mediator.Send(new Suspend<Aggregate>Command { Id = id }));
+[Route("api/[controller]")]
+[Authorize]
+[ApiController]
+public class <Aggregate>sController : ControllerBase
+{
+    private readonly IMessageBus _bus;
+    public <Aggregate>sController(IMessageBus bus)
+    {
+        _bus = bus;
+    }
+
+    [HttpGet("{id}")]
+    [ProducesResponseType<<Aggregate>Dto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> Get<Aggregate>Async(Guid id)
+    {
+        var dto = await _bus.InvokeQueryAsync(new Get<Aggregate>Query { Id = id });
+        return Ok(dto);
+    }
+
+    [HttpPost("")]
+    [ProducesResponseType<Create<Aggregate>CommandResponse>(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> Create<Aggregate>Async(Create<Aggregate>Request request)
+    {
+        var response = await _bus.InvokeCommandAsync(new Create<Aggregate>Command(request));
+        return CreatedAtAction(nameof(Get<Aggregate>Async), new { id = response.<Aggregate>Id }, response);
+    }
+
+    [HttpPost("{id}/suspend")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> Suspend<Aggregate>Async(Guid id) =>
+        Ok(await _bus.InvokeCommandAsync(new Suspend<Aggregate>Command { Id = id }));
+}
 ```
 
-No try/catch and no manual validation: `ValidationException` from the pipeline is caught by `ExceptionToJsonFilter` (registered globally in `Program.cs`) and rendered as `{ errors: [{ code, message }], warnings: [] }` with status 400 (or 403 for `ERR_FORBIDDEN`). The class-level `[Authorize]` enforces authentication; per-operation **role** rules live in the command validator.
+Use `InvokeCommandAsync` / `InvokeQueryAsync`, not `InvokeAsync<T>`. Their response type comes from the command or query, so a wrong `T` cannot compile into a `null` result.
+
+No try/catch and no manual validation: `ValidationException` from the pipeline is caught by `ExceptionToJsonFilter` (registered globally in `Program.cs`) and rendered as `{ errors: [{ code, message }], warnings: [] }` with status 400, or 403 when a failure carries `ERR_FORBIDDEN`. The class-level `[Authorize]` enforces authentication; per-operation **role** rules live in the command validator.
 
 ## Step 5 — If the entity/schema changed, generate a migration
 
@@ -262,4 +284,4 @@ If this slice added a field, index, or constraint to the entity / its `IEntityTy
 
 ## Step 6 — Verify
 
-`dotnet build DDD.sln`, then add tests: `ddd-backend-unit-test` for the validator (mocked `IUnitOfWork`) and `ddd-backend-integration-test` for the handler (real SQLite + MediatR).
+`dotnet build DDD.sln`, then add tests: `ddd-backend-unit-test` for the validator (mocked `IUnitOfWork`) and `ddd-backend-integration-test` for the handler (real SQLite, through the Wolverine pipeline).
