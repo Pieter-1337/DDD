@@ -1,6 +1,6 @@
-# MediatR Pipeline Behaviors
+# Mediator Pipeline Behaviors
 
-> **Historical material.** This page was written when the repo used MediatR and its pipeline behaviours. MediatR was removed in issue #37 because version 13+ is commercially licensed and 12.x is frozen; Wolverine is now the in-process mediator. The concepts here still apply, but the code does not match the repo any more. For the current model see [Wolverine as the Mediator](06-wolverine-mediator.md) and [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md).
+> **Note:** This tutorial was written with MediatR. MediatR was replaced by an in-house mediator with the same interfaces (`BuildingBlocks.Application/Mediation`), so the code below applies with `using BuildingBlocks.Application.Mediation;`. See [ADR-0005](../adr/0005-in-house-mediator-and-framework-switch.md).
 
 ## What Are Pipeline Behaviors?
 
@@ -12,7 +12,7 @@ Request → Behavior 1 → Behavior 2 → Behavior 3 → Behavior 4 → Behavior
          Transaction   Logging    Validation   Performance  UnhandledException
 ```
 
-Think of them as "middleware for MediatR."
+Think of them as "middleware for the mediator."
 
 ---
 
@@ -104,7 +104,6 @@ Ensure `BuildingBlocks.Application.csproj` has the logging abstractions package:
 <ItemGroup>
     <PackageReference Include="FluentValidation" />
     <PackageReference Include="FluentValidation.DependencyInjectionExtensions" />
-    <PackageReference Include="MediatR" />
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />  <!-- For ILogger<T> -->
 </ItemGroup>
 ```
@@ -159,7 +158,7 @@ Location: `BuildingBlocks/BuildingBlocks.Application/Behaviors/LoggingBehavior.c
 
 ```csharp
 using FluentValidation;
-using MediatR;
+using BuildingBlocks.Application.Mediation;
 using Microsoft.Extensions.Logging;
 
 namespace BuildingBlocks.Application.Behaviors;
@@ -235,9 +234,10 @@ Request arrives
 Location: `BuildingBlocks/BuildingBlocks.Application/Behaviors/ValidationBehavior.cs`
 
 ```csharp
+using BuildingBlocks.Enumerations;
 using FluentValidation;
 using FluentValidation.Results;
-using MediatR;
+using BuildingBlocks.Application.Mediation;
 
 namespace BuildingBlocks.Application.Behaviors;
 
@@ -277,7 +277,10 @@ public class ValidationBehavior<TRequest, TResponse> : IPipelineBehavior<TReques
 
         if (failures.Count > 0)
         {
-            OnValidationFailure(request, failures);
+            // A caller who is not allowed to run the request learns only that: the other
+            // failures would tell them, for example, whether an entity exists.
+            var forbidden = failures.Where(f => f.ErrorCode == ErrorCode.Forbidden.Value).ToList();
+            OnValidationFailure(request, forbidden.Count > 0 ? forbidden : failures);
         }
     }
 
@@ -286,7 +289,7 @@ public class ValidationBehavior<TRequest, TResponse> : IPipelineBehavior<TReques
 }
 ```
 
-**Extensibility:** Override `ValidateAsync` to customize validation logic, or override `OnValidationFailure` to customize error handling.
+**Extensibility:** Override `ValidateAsync` to customize validation logic, or override `OnValidationFailure` to customize error handling. When any failure is `ERR_FORBIDDEN` (from `UserValidator<T>`), only the forbidden failures reach `OnValidationFailure`.
 
 ### Step 4: Create PerformanceBehavior
 
@@ -305,11 +308,11 @@ public class ValidationBehavior<TRequest, TResponse> : IPipelineBehavior<TReques
 
 **Tip:** You can make the threshold configurable via `IOptions<PerformanceSettings>` for different environments.
 
-Location: `BuildingBlocks/BuildingBlocks.Application.Behaviors/PerformanceBehavior.cs`
+Location: `BuildingBlocks/BuildingBlocks.Application/Behaviors/PerformanceBehavior.cs`
 
 ```csharp
 using System.Diagnostics;
-using MediatR;
+using BuildingBlocks.Application.Mediation;
 using Microsoft.Extensions.Logging;
 
 namespace BuildingBlocks.Application.Behaviors;
@@ -384,7 +387,7 @@ Location: `BuildingBlocks/BuildingBlocks.Application/Behaviors/UnhandledExceptio
 
 ```csharp
 using FluentValidation;
-using MediatR;
+using BuildingBlocks.Application.Mediation;
 using Microsoft.Extensions.Logging;
 
 namespace BuildingBlocks.Application.Behaviors;
@@ -440,7 +443,7 @@ Both methods live in `BuildingBlocks/BuildingBlocks.Application/BuildingBlocksSe
 ```csharp
 using BuildingBlocks.Application.Behaviors;
 using FluentValidation;
-using MediatR;
+using BuildingBlocks.Application.Mediation;
 using Microsoft.Extensions.DependencyInjection;
 using System.Reflection;
 
@@ -451,17 +454,16 @@ public static class BuildingBlocksServiceCollectionExtensions
     private static bool _fluentValidationDefaultsConfigured;
 
     /// <summary>
-    /// Registers a bounded context's MediatR handlers and FluentValidation validators.
+    /// Registers a bounded context's request handlers, domain-event handlers and FluentValidation validators.
     /// Does NOT register pipeline behaviors - call AddDefaultPipelineBehaviors() separately.
     /// </summary>
     public static IServiceCollection AddBoundedContext(this IServiceCollection services, Assembly boundedContextAssembly)
     {
         SetFluentValidationDefaults();
 
-        services.AddMediatR(cfg =>
-        {
-            cfg.RegisterServicesFromAssembly(boundedContextAssembly);
-        });
+        services.TryAddTransient<IMediator, Mediator>();
+        services.TryAddScoped<IDomainEventDispatcher, DomainEventDispatcher>();
+        services.AddHandlersFromAssembly(boundedContextAssembly); // private helper: request handlers and IDomainEventHandler<> by reflection
 
         services.AddValidatorsFromAssembly(boundedContextAssembly, includeInternalTypes: true);
 
@@ -470,7 +472,7 @@ public static class BuildingBlocksServiceCollectionExtensions
 
     /// <summary>
     /// Registers the default pipeline behaviors from BuildingBlocks.
-    /// Call this after AddMediatR to add cross-cutting behaviors.
+    /// Call this after AddBoundedContext to add cross-cutting behaviors.
     /// Order matters: behaviors execute in the order they are registered (first = outermost).
     /// </summary>
     public static IServiceCollection AddDefaultPipelineBehaviors(this IServiceCollection services)
@@ -511,7 +513,7 @@ Request
 
 ### Step 7: Bounded Context Registration
 
-Each bounded context registers handlers and validators only:
+Each bounded context calls `AddBoundedContext()`, which registers its request and domain-event handlers, its validators, `IMediator` and `IDomainEventDispatcher`. It registers no pipeline behaviors:
 
 Location: `Core/Scheduling/Scheduling.Application/ServiceCollectionExtensions.cs`
 
@@ -525,7 +527,7 @@ public static class ServiceCollectionExtensions
 {
     public static IServiceCollection AddSchedulingApplication(this IServiceCollection services)
     {
-        // Registers MediatR handlers and validators only (no behaviors)
+        // Registers handlers, domain-event handlers, validators, IMediator and IDomainEventDispatcher (no behaviors)
         services.AddBoundedContext(typeof(ServiceCollectionExtensions).Assembly);
 
         // Add any Scheduling-specific services here
@@ -575,10 +577,10 @@ builder.Services.AddDefaultPipelineBehaviors();
 
 **Important:** The `ExceptionToJsonFilter` is required to convert `ValidationException` (thrown by `ValidationBehavior`) into proper 400 responses. Without it, validation failures return 500 errors.
 
-**WebApplications/AdminApi/Program.cs - Using custom behaviors:**
+**WebApplications/AdminApi/Program.cs - Using custom behaviors** (illustrative — there is no AdminApi in the codebase):
 ```csharp
 using BuildingBlocks.Application.Behaviors;
-using MediatR;
+using BuildingBlocks.Application.Mediation;
 
 // Register bounded contexts
 builder.Services.AddSchedulingApplication();
@@ -589,11 +591,11 @@ builder.Services.AddTransient(typeof(IPipelineBehavior<,>), typeof(PerformanceBe
 builder.Services.AddTransient(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
 ```
 
-### Step 9: Override Behaviors in Web Apps (Optional)
+### Step 9: Override Behaviors in Web Apps (Optional, illustrative — not in the codebase)
 
 Create a custom behavior that inherits from the base and overrides specific methods:
 
-Location: `WebApplications/AdminApi/Behaviors/AdminLoggingBehavior.cs`
+Location: `WebApplications/AdminApi/Behaviors/AdminLoggingBehavior.cs` (illustrative)
 
 ```csharp
 using BuildingBlocks.Application.Behaviors;
@@ -662,7 +664,7 @@ Command arrives (inherits from Command<T>)
   +-- Handler executes
   |     |
   |     +-- SaveChangesAsync()
-  |           +-- DispatchDomainEventsAsync() [MediatR, rounds, BEFORE DB save]
+  |           +-- DispatchDomainEventsAsync() [domain-event dispatcher, rounds, BEFORE DB save]
   |           +-- PublishIntegrationEventsToOutboxAsync() [handed to the bus, inside the txn]
   |           +-- _context.SaveChangesAsync() [DB save, in transaction]
   |
@@ -690,7 +692,7 @@ Location: `BuildingBlocks/BuildingBlocks.Application/Behaviors/TransactionBehavi
 using BuildingBlocks.Application.Interfaces;
 using BuildingBlocks.Application.Cqrs;
 using FluentValidation;
-using MediatR;
+using BuildingBlocks.Application.Mediation;
 
 namespace BuildingBlocks.Application.Behaviors;
 
@@ -753,7 +755,7 @@ public class TransactionBehavior<TRequest, TResponse> : IPipelineBehavior<TReque
 
 ## Nested Transaction Handling
 
-When a command handler dispatches another command via MediatR, both commands go through the `TransactionBehavior`. The `EfCoreUnitOfWork` detects if a transaction is already active and handles nesting correctly using a depth counter.
+When a command handler dispatches another command via the mediator, both commands go through the `TransactionBehavior`. The `EfCoreUnitOfWork` detects if a transaction is already active and handles nesting correctly using a depth counter.
 
 ### How It Works
 
@@ -766,6 +768,8 @@ The `EfCoreUnitOfWork` tracks transaction depth using a counter. When a nested c
 5. **Integration events** are written to the outbox during each `SaveChangesAsync()`, inside the transaction. The broker sees them only after the outer command commits (depth reaches 0, then the flush runs)
 
 ### Example: Nested Command Execution
+
+Illustrative: `CreateAuditLogCommand` is not in the codebase, and the handler is simplified (the real `CreatePatientCommandHandler` returns a response object, not a `Guid`).
 
 ```csharp
 // Outer command handler
@@ -799,7 +803,8 @@ public class CreatePatientCommandHandler : IRequestHandler<CreatePatientCommand,
 The key is the `_transactionDepth` counter that tracks how many layers have called `BeginTransactionAsync()`:
 
 ```csharp
-// In EfCoreUnitOfWork (abridged; see EfCoreUnitOfWork.cs:155-235)
+// In EfCoreUnitOfWork (abridged; see BuildingBlocks/BuildingBlocks.Infrastructure.EfCore/EfCoreUnitOfWork.cs,
+// BeginTransactionAsync and CloseTransactionAsync)
 private IDbContextTransaction? _transaction;
 private int _transactionDepth;
 private bool _rollbackOnly;
@@ -917,7 +922,7 @@ The framework provides base record types for type-safe CQRS:
 Commands are write operations wrapped in a database transaction by default.
 
 ```csharp
-using MediatR;
+using BuildingBlocks.Application.Mediation;
 using System.Text.Json.Serialization;
 
 namespace BuildingBlocks.Application.Cqrs;
@@ -929,7 +934,7 @@ public abstract record Command<TResponse> : IRequest<TResponse>
     /// Used by OrchestrationCommand or when you need manual transaction control.
     /// </summary>
     [JsonIgnore]
-    public virtual bool SkipTransaction { get; init; }
+    public virtual bool SkipTransaction { get; protected init; }
 }
 ```
 
@@ -938,7 +943,7 @@ public abstract record Command<TResponse> : IRequest<TResponse>
 Queries are read-only operations that never get wrapped in a transaction.
 
 ```csharp
-using MediatR;
+using BuildingBlocks.Application.Mediation;
 
 namespace BuildingBlocks.Application.Cqrs;
 
@@ -963,7 +968,7 @@ public abstract record OrchestrationCommand<TResponse> : Command<TResponse>
     public override bool SkipTransaction
     {
         get => true;
-        init { }
+        protected init { }
     }
 }
 ```
@@ -981,6 +986,8 @@ public abstract record OrchestrationCommand<TResponse> : Command<TResponse>
 ## Using Base Types in Commands/Queries
 
 ### Commands
+
+The `Suspend`, `Activate`, `Delete` and `Create` commands below match the codebase (`Core/Scheduling/Scheduling.Application/Patients/Commands/`).
 
 ```csharp
 using BuildingBlocks.Application.Cqrs;
@@ -1018,14 +1025,16 @@ public record GetPatientQuery : Query<PatientDto?>
     public Guid Id { get; init; }
 }
 
-// Query with enum filter
+// Query with a string filter (an optional PatientStatus name, validated by GetAllPatientsQueryValidator)
 public record GetAllPatientsQuery : Query<IEnumerable<PatientDto>>
 {
-    public PatientStatus Status { get; init; }
+    public string Status { get; init; }
 }
 ```
 
 ### Orchestration Commands
+
+Illustrative: `TransferPatientCommand` and the commands it dispatches are not in the codebase.
 
 ```csharp
 using BuildingBlocks.Application.Cqrs;
@@ -1119,7 +1128,7 @@ Visual representation of the pipeline:
 - [ ] `ValidationBehavior` created with `virtual` methods in BuildingBlocks.Application/Behaviors
 - [ ] `PerformanceBehavior` created with `virtual` methods in BuildingBlocks.Application/Behaviors
 - [ ] `UnhandledExceptionBehavior` created with `virtual` methods in BuildingBlocks.Application/Behaviors
-- [ ] `AddBoundedContext()` in BuildingBlocks.Application registers handlers and validators only
+- [ ] `AddBoundedContext()` in BuildingBlocks.Application registers handlers, domain-event handlers, validators, `IMediator` and `IDomainEventDispatcher` (no behaviors)
 - [ ] `AddDefaultPipelineBehaviors()` in BuildingBlocks.Application registers the default behaviors
 - [ ] BuildingBlocks.Application.csproj has Microsoft.Extensions.Logging.Abstractions package
 - [ ] Scheduling.WebApi references BuildingBlocks.WebApplications for the exception filter
@@ -1173,7 +1182,7 @@ WebApplications/
 │   ├── Scheduling.WebApi.csproj                <- References Scheduling.Infrastructure (gets BuildingBlocks.Application transitively)
 │   └── Program.cs                              <- Calls AddDefaultPipelineBehaviors()
 │
-└── AdminApi/                                   <- Optional: Custom behaviors
+└── AdminApi/                                   <- Illustrative only (not in the codebase): custom behaviors
     ├── Behaviors/
     │   └── AdminLoggingBehavior.cs             <- Inherits + overrides
     └── Program.cs                              <- Registers custom behaviors
@@ -1189,8 +1198,6 @@ You now have a complete CQRS implementation:
 - **Queries** - Read operations with DTOs
 - **Validation** - FluentValidation for input validation
 - **Pipeline Behaviors** - Cross-cutting concerns (transactions, logging, validation, performance, exception handling)
-
-The current model, with Wolverine middleware in place of these behaviours, is in [Wolverine as the Mediator](./06-wolverine-mediator.md).
 
 **Next: Phase 4 - Testing**
 

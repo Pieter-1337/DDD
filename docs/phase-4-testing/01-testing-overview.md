@@ -19,7 +19,8 @@ This project uses three types of tests:
 |-----------|--------------|-------|----------|
 | **Domain Tests** | Entity behavior, state transitions | Fastest | None |
 | **Validator Tests** | Input validation rules | Fast | Mocked |
-| **Handler Tests** | Full command/query pipeline (Wolverine, with validation and transactions) | Medium | SQLite |
+| **Handler Tests** | Full command/query pipeline (including role checks and the integration events queued) | Medium | SQLite |
+| **Event Handler Tests** | One domain-event handler in isolation (for example, that `PatientCreatedEventHandler` queues the right integration event) | Fast | Mocked |
 
 ---
 
@@ -57,7 +58,7 @@ TestBase<TContext>
 
 ```
 BuildingBlocks.Tests/
-├── ValidatorTestBase.cs          <- Unit tests with mocked IUnitOfWork
+├── ValidatorTestBase.cs          <- Unit tests with mocked IUnitOfWork and ICurrentUser
 └── TestBase.cs                   <- Integration tests (inherits ValidatorTestBase)
 
 Core/Scheduling/Scheduling.Domain.Tests/
@@ -68,6 +69,8 @@ Core/Scheduling/Scheduling.Domain.Tests/
 │   │   ├── CreatePatientCommandHandlerTests.cs
 │   │   ├── GetAllPatientsQueryHandlerTests.cs
 │   │   └── GetPatientQueryHandlerTests.cs
+│   ├── EventHandlerTests/           <- domain-event handlers, mocked IUnitOfWork
+│   │   └── PatientCreatedEventHandlerTests.cs (and Suspended/Activated/Deleted)
 │   └── ValidatorTests/
 │       ├── CreatePatientCommandValidatorTests.cs
 │       ├── GetPatientQueryValidatorTests.cs
@@ -87,7 +90,7 @@ Core/Scheduling/Scheduling.Domain.Tests/
 | Test Type | Base Class | Database | Speed | Use For |
 |-----------|------------|----------|-------|---------|
 | Validator unit tests | `SchedulingValidatorTestBase` | Mocked | Fast | Testing validation rules |
-| Handler integration tests | `SchedulingDbTestBase` | SQLite | Medium | Testing the full command/query pipeline (Wolverine) |
+| Handler integration tests | `SchedulingDbTestBase` | SQLite | Medium | Testing full command/query pipeline |
 | Domain entity tests | None | None | Fastest | Testing entity behavior |
 
 ### Decision Flow
@@ -98,11 +101,14 @@ What are you testing?
 ├── Domain entity behavior (Create, Suspend, Activate, etc.)
 │   └── No base class needed - pure unit test
 │
-├── Validator rules (required fields, format, existence)
-│   └── Use SchedulingValidatorTestBase (mocked DB)
+├── Validator rules (required fields, format, existence, roles)
+│   └── Use SchedulingValidatorTestBase (mocked DB; call SetupUserRoles for role-gated validators)
+│
+├── Domain-event handler (queues an integration event)
+│   └── Unit test with a mocked IUnitOfWork
 │
 └── Full command/query handler
-    └── Use SchedulingDbTestBase (real SQLite DB)
+    └── Use SchedulingDbTestBase (real SQLite DB; integration events land in PublishedIntegrationEvents)
 ```
 
 ---
@@ -139,6 +145,8 @@ Examples:
 - [x] Validator tests for all commands/queries
 - [x] Handler tests for commands/queries
 - [x] Domain tests for entity behavior
+- [x] Event-handler tests for the domain-event handlers
+- [x] Handler tests for the forbidden path (`ERR_FORBIDDEN`, nothing persisted, nothing published)
 
 ---
 

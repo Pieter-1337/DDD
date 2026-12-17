@@ -19,7 +19,7 @@ docs/
 +-- phase-5-event-driven/        # Event-driven architecture
 +-- phase-6-integration/         # Complete system integration
 +-- phase-7-frontend/            # Frontend (Blazor + Angular + Vue)
-+-- phase-8-auth/                # Authentication & Authorization (planned)
++-- phase-8-auth/                # Authentication & Authorization
 +-- phase-9-api-gateway-bff/     # API Gateway (YARP) & BFF pattern (optional)
 +-- worktree-slots/              # Dev tooling: run multiple live stacks side by side (see adr/0002)
 ```
@@ -34,24 +34,20 @@ Each phase directory contains:
 
 ## Current Phase
 
-**Phase 7: Frontend** - In Progress
+**Phase 9: API Gateway & BFF** - optional, not started. Phases 1–8 are complete (Phase 7: Angular track complete, Vue track underway, Blazor track deferred).
 
-Building user interfaces for the DDD learning project:
-- Blazor Server with FluentUI components
-- Angular SPA with Angular Material
-- Vue SPA with PrimeVue + Tailwind + TanStack Query
-- Patient management UI (list, create, detail, suspend, activate)
-- API integration for all frontends
+### Messaging and CQRS (current model)
+
+- Commands and queries go through the in-house mediator (`IMediator.Send`, MediatR's interfaces without MediatR; [ADR-0005](./adr/0005-in-house-mediator-and-framework-switch.md)), with the pipeline behaviours in `BuildingBlocks.Application/Behaviors`.
+- Integration events go through a transactional outbox to the broker. The messaging framework is switchable per WebApi with `MessagingFramework`: **Wolverine** (default) or MassTransit. The broker is switchable with `MessageBroker`: RabbitMQ (default) or Azure Service Bus.
 
 ### Event Architecture (Established in Phase 5)
 
 | Type | Purpose | Transport |
 |------|---------|-----------|
-| **Domain Events** | Internal decoupling within bounded context | `IDomainEventDispatcher` (in-process, no transport) |
-| **Integration Events** | Cross-bounded-context communication | Wolverine over RabbitMQ or Azure Service Bus (`MessageBroker`) |
+| **Domain Events** | Internal decoupling within bounded context | `IDomainEventDispatcher` (in-process) |
+| **Integration Events** | Cross-bounded-context communication | Outbox → Wolverine (default) or MassTransit → RabbitMQ / Azure Service Bus |
 
-**Event Flow**: Entity raises domain event → SaveChangesAsync() { DispatchDomainEventsAsync() (in-process) → integration events written to the outbox → EF save } → transaction commit → FlushAfterCommitAsync() (Wolverine outbox → broker)
-
-MassTransit and MediatR were removed in issue #37; Wolverine is the mediator and the only messaging framework. See [ADR-0004](./adr/0004-wolverine-only-messaging-and-mediator.md).
+**Event Flow**: Entity raises domain event → SaveChangesAsync() → DispatchDomainEventsAsync() (IDomainEventDispatcher) → integration events written to the outbox in the same transaction → delivered to the broker after the commit
 
 See [PROGRESS.md](./PROGRESS.md) for detailed status.

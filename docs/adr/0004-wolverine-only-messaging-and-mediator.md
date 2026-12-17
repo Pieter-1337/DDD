@@ -1,5 +1,7 @@
 # Wolverine is the only messaging framework and the in-process mediator; MassTransit and MediatR are removed
 
+> **Superseded by [ADR-0005](0005-in-house-mediator-and-framework-switch.md)** (2026-12-17): MediatR is replaced by an in-house mediator and the MassTransit/Wolverine switch is restored. The framework-independent fixes recorded here (durable outbox, idempotent `PatientCreated` handling, unique index, `ERR_FORBIDDEN`-only, `protected init`) are kept; see ADR-0005.
+
 ADR-0001 and ADR-0003 kept two messaging frameworks (MassTransit, Wolverine) behind a `MessagingFramework` switch, with MediatR as the in-process mediator underneath both. This ADR removes the switch and both libraries: **Wolverine handles commands, queries and integration events**. The broker switch (`MessageBroker`: RabbitMQ or Azure Service Bus) and the multi-API deployment stay exactly as ADR-0001 left them. Implemented in issue #37, on top of the unit-of-work hardening of #35/#36.
 
 ## Why
@@ -136,4 +138,4 @@ Brokers deliver at least once, so `PatientCreatedIntegrationEvent` can arrive tw
 
 ## Status
 
-accepted. Supersedes the two-framework decisions of [ADR-0001](0001-message-broker-selection.md) (interop matrix, MassTransit wiring) and [ADR-0003](0003-native-wolverine-flow-and-framework-alignment.md) (framework alignment, the `messaging-framework` knob, `AllowedButWarn`). The broker seam, the two-plane emulator wiring and the broker fan-out from the AppHost in those ADRs stand.
+superseded by [ADR-0005](0005-in-house-mediator-and-framework-switch.md), except for the fixes ADR-0005 keeps. Originally accepted. Supersedes the two-framework decisions of [ADR-0001](0001-message-broker-selection.md) (interop matrix, MassTransit wiring) and [ADR-0003](0003-native-wolverine-flow-and-framework-alignment.md) (framework alignment, the `messaging-framework` knob, `AllowedButWarn`). The broker seam, the two-plane emulator wiring and the broker fan-out from the AppHost in those ADRs stand.

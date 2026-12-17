@@ -6,7 +6,7 @@ Handler tests are **integration tests** that verify the full command/query pipel
 - Command/Query handlers
 - Database persistence
 - Domain logic
-- Wolverine pipeline (transaction, logging, performance and validation middleware)
+- Mediator pipeline (`IMediator`, see [ADR-0005](../adr/0005-in-house-mediator-and-framework-switch.md))
 
 They use a real SQLite in-memory database with a fresh database per test for isolation.
 
@@ -21,7 +21,6 @@ Location: `Core/Scheduling/Scheduling.Domain.Tests/SchedulingDbTestBase.cs`
 ```csharp
 using BuildingBlocks.Tests;
 using Microsoft.Extensions.DependencyInjection;
-using System.Reflection;
 using Scheduling.Application;
 using Scheduling.Infrastructure.Persistence;
 
@@ -33,11 +32,6 @@ public class SchedulingDbTestBase : TestBase<SchedulingDbContext>
     {
         services.AddSchedulingApplication();
     }
-
-    protected override Assembly[] HandlerAssemblies =>
-    [
-        typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly
-    ];
 }
 ```
 
@@ -47,12 +41,10 @@ public class SchedulingDbTestBase : TestBase<SchedulingDbContext>
 |---------|-------------|
 | **Real SQLite database** | In-memory, schema created automatically |
 | **Real `IUnitOfWork`** | Actual persistence, not mocked |
-| **Wolverine pipeline** | Commands and queries run through the same middleware as production (transaction, logging, performance, validation). One host per test class |
 | **Database isolation** | Each test gets a fresh in-memory database, discarded in `TestCleanup`. Commands commit or roll back for real (no outer test transaction) |
-| **`InvokeAsync(...)`** | Send commands and queries through the pipeline |
+| **`GetMediator()`** | Send commands and queries |
 | **`Uow`** | Access repositories directly |
 | **`DbContext`** | Direct database access if needed |
-| **`PublishedIntegrationEvents`** | Integration events handed to the event bus during the test. The host runs mediator-only with a recording `IEventBus`, so this is an in-memory record, not real outbox storage (durable outbox coverage: `WolverineOutboxDurabilityTests`) |
 
 ---
 
@@ -62,22 +54,29 @@ public class SchedulingDbTestBase : TestBase<SchedulingDbContext>
 
 ```
 Core/Scheduling/Scheduling.Domain.Tests/
-└── ApplicationTests/
-    └── HandlerTests/
-        ├── CreatePatientCommandHandlerTests.cs
-        ├── GetPatientQueryHandlerTests.cs
-        └── GetAllPatientsQueryHandlerTests.cs
+├── ApplicationTests/
+│   ├── HandlerTests/
+│   │   ├── CreatePatientCommandHandlerTests.cs
+│   │   ├── GetPatientQueryHandlerTests.cs
+│   │   └── GetAllPatientsQueryHandlerTests.cs
+│   └── EventHandlerTests/            <- unit tests with a mocked IUnitOfWork (see below)
+│       └── PatientCreatedEventHandlerTests.cs (and Suspended/Activated/Deleted)
 ```
 
 ### Example: CreatePatientCommandHandlerTests
 
+Abridged from `Core/Scheduling/Scheduling.Domain.Tests/ApplicationTests/HandlerTests/CreatePatientCommandHandlerTests.cs`. Every request needs `Status` (the validator rejects a blank or unknown one):
+
 ```csharp
+using BuildingBlocks.Enumerations;
 using BuildingBlocks.Tests;
 using FizzWare.NBuilder;
+using FluentValidation;
 using IntegrationEvents.Scheduling;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Scheduling.Application.Patients.Commands;
 using Scheduling.Domain.Patients;
+using Scheduling.Infrastructure.Persistence;
 using Shouldly;
 
 namespace Scheduling.Tests.ApplicationTests.HandlerTests;
@@ -98,25 +97,18 @@ public class CreatePatientCommandHandlerTests : SchedulingDbTestBase
             .With(p => p.Status = PatientStatus.Active.Name)
             .Build();
 
-        var command = new CreatePatientCommand(request);
-
         // Act
         StartStopwatch();
-        var response = await InvokeAsync(command);
+        var response = await GetMediator().Send(new CreatePatientCommand(request));
         StopStopwatch();
 
         // Assert
-        response.ShouldNotBeNull();
         response.Success.ShouldBeTrue();
-        response.Message.ShouldNotBeNullOrEmpty();
-        response.PatientId.ShouldNotBe(default);
+        response.PatientId.ShouldNotBe(Guid.Empty);
 
         // Verify persistence
         var reloaded = await Uow.RepositoryFor<Patient>().GetByIdAsync(response.PatientId);
-        reloaded.ShouldNotBeNull();
         reloaded!.FirstName.ShouldBe("John");
-        reloaded.LastName.ShouldBe("Doe");
-        reloaded.Email.ShouldBe("john.doe@example.com");
         reloaded.Status.ShouldBe(PatientStatus.Active);
 
         ElapsedSeconds().ShouldBeLessThan(1M);
@@ -127,15 +119,11 @@ public class CreatePatientCommandHandlerTests : SchedulingDbTestBase
     {
         // Arrange
         var request = Builder<CreatePatientRequest>.CreateNew()
-            .With(p => p.FirstName = "John")
-            .With(p => p.LastName = "Doe")
-            .With(p => p.Email = "john.doe@example.com")
-            .With(p => p.DateOfBirth = new DateTime(1990, 1, 15))
             .With(p => p.Status = PatientStatus.Active.Name)
             .Build();
 
-        // Act - command -> PatientCreatedEvent (domain) -> PatientCreatedEventHandler -> IEventBus.PublishAsync (recorded)
-        var response = await InvokeAsync(new CreatePatientCommand(request));
+        // Act - command -> PatientCreatedEvent (domain) -> PatientCreatedEventHandler -> outbox
+        var response = await GetMediator().Send(new CreatePatientCommand(request));
 
         // Assert
         var integrationEvent = PublishedIntegrationEvents.ShouldHaveSingleItem().ShouldBeOfType<PatientCreatedIntegrationEvent>();
@@ -143,58 +131,51 @@ public class CreatePatientCommandHandlerTests : SchedulingDbTestBase
     }
 
     [TestMethod]
-    public async Task Handle_Should_CreatePatient_WithoutPhoneNumber()
+    public async Task Handle_Should_BeForbidden_AndPersistNothing_WhenUserHasNoAllowedRole()
     {
-        // Arrange
+        // Arrange - authenticated, but not a Nurse, Doctor or Admin
+        SetupUserRoles("Receptionist");
         var request = Builder<CreatePatientRequest>.CreateNew()
-            .With(p => p.FirstName = "Jane")
-            .With(p => p.LastName = "Smith")
-            .With(p => p.Email = "jane.smith@example.com")
-            .With(p => p.DateOfBirth = new DateTime(1985, 6, 20))
-            .With(p => p.PhoneNumber = null)
             .With(p => p.Status = PatientStatus.Active.Name)
             .Build();
 
-        var command = new CreatePatientCommand(request);
-
         // Act
-        var response = await InvokeAsync(command);
+        var exception = await Should.ThrowAsync<ValidationException>(
+            async () => await GetMediator().Send(new CreatePatientCommand(request)));
 
         // Assert
-        response.ShouldNotBeNull();
-        response.Success.ShouldBeTrue();
-
-        var reloaded = await Uow.RepositoryFor<Patient>().GetByIdAsync(response.PatientId);
-        reloaded.ShouldNotBeNull();
-        reloaded!.PhoneNumber.ShouldBeNull();
+        exception.Errors.ShouldContain(e => e.ErrorCode == ErrorCode.Forbidden.Value);
+        (await Uow.RepositoryFor<Patient>().GetAllAsListAsync()).ShouldBeEmpty();
+        PublishedIntegrationEvents.ShouldBeEmpty();
     }
 
     [TestMethod]
-    public async Task Handle_Should_NormalizeEmail_ToLowerCase()
+    public async Task Handle_Should_RejectInvalidRequest_AndPersistNothing()
     {
         // Arrange
         var request = Builder<CreatePatientRequest>.CreateNew()
-            .With(p => p.FirstName = "Test")
-            .With(p => p.LastName = "User")
-            .With(p => p.Email = "TEST.USER@EXAMPLE.COM")
-            .With(p => p.DateOfBirth = new DateTime(2000, 1, 1))
+            .With(p => p.FirstName = "")
             .With(p => p.Status = PatientStatus.Active.Name)
             .Build();
 
-        var command = new CreatePatientCommand(request);
-
         // Act
-        var response = await InvokeAsync(command);
+        var exception = await Should.ThrowAsync<ValidationException>(
+            async () => await GetMediator().Send(new CreatePatientCommand(request)));
 
         // Assert
-        var reloaded = await Uow.RepositoryFor<Patient>().GetByIdAsync(response.PatientId);
-        reloaded.ShouldNotBeNull();
-        reloaded!.Email.ShouldBe("test.user@example.com");
+        exception.Errors.ShouldContain(e => e.ErrorCode == ErrorCode.FirstNameRequired.Value);
+        (await Uow.RepositoryFor<Patient>().GetAllAsListAsync()).ShouldBeEmpty();
     }
 }
 ```
 
-`Status` is required by `CreatePatientCommandValidator`, so every create request in a handler test must set it. Without it the pipeline throws `ValidationException` before the handler runs.
+The real file also has tests for the phone-number-less path and the email normalisation (`Handle_Should_NormalizeEmail_ToLowerCase`).
+
+Notes on what the suite covers:
+- **Persistence** is checked by reloading through `Uow`
+- **`PublishedIntegrationEvents`** (from `TestBase<TContext>`) records the integration events the unit of work handed to the outbox. A test can assert on it without a broker
+- **The forbidden path** shows that an unauthorized caller gets `ERR_FORBIDDEN` and nothing is written (`SetupUserRoles` narrows the default all-roles user)
+- **Event-handler tests** (`Scheduling.Domain.Tests/ApplicationTests/EventHandlerTests/`) test each domain-event handler in isolation with a mocked `IUnitOfWork`, for example `PatientCreatedEventHandlerTests` checks that `QueueIntegrationEvent` receives the right `PatientCreatedIntegrationEvent`
 
 ### Example: Query Handler Tests
 
@@ -222,18 +203,28 @@ public class GetPatientQueryHandlerTests : SchedulingDbTestBase
             DateOfBirth = new DateTime(1990, 1, 1),
             Status = PatientStatus.Active.Name
         });
-        var createResponse = await InvokeAsync(createCommand);
+        var createResponse = await GetMediator().Send(createCommand);
         var patientId = createResponse.PatientId;
 
         // Act
         var query = new GetPatientQuery { Id = patientId };
-        var result = await InvokeAsync(query);
+        var result = await GetMediator().Send(query);
 
         // Assert
         result.ShouldNotBeNull();
         result.Id.ShouldBe(patientId);
         result.FirstName.ShouldBe("John");
         result.LastName.ShouldBe("Doe");
+    }
+
+    [TestMethod]
+    public async Task Handle_Should_BeRejectedByValidation_WhenPatientDoesNotExist()
+    {
+        // The query's validator (NotFound) runs before the handler
+        var exception = await Should.ThrowAsync<ValidationException>(
+            async () => await GetMediator().Send(new GetPatientQuery { Id = Guid.NewGuid() }));
+
+        exception.Errors.ShouldContain(e => e.ErrorCode == ErrorCode.NotFound.Value);
     }
 }
 
@@ -244,7 +235,7 @@ public class GetAllPatientsQueryHandlerTests : SchedulingDbTestBase
     public async Task Handle_Should_ReturnAllPatients()
     {
         // Arrange - Create multiple patients
-        await InvokeAsync(new CreatePatientCommand(new CreatePatientRequest
+        await GetMediator().Send(new CreatePatientCommand(new CreatePatientRequest
         {
             FirstName = "John",
             LastName = "Doe",
@@ -253,7 +244,7 @@ public class GetAllPatientsQueryHandlerTests : SchedulingDbTestBase
             Status = PatientStatus.Active.Name
         }));
 
-        await InvokeAsync(new CreatePatientCommand(new CreatePatientRequest
+        await GetMediator().Send(new CreatePatientCommand(new CreatePatientRequest
         {
             FirstName = "Jane",
             LastName = "Smith",
@@ -264,7 +255,7 @@ public class GetAllPatientsQueryHandlerTests : SchedulingDbTestBase
 
         // Act
         var query = new GetAllPatientsQuery();
-        var result = await InvokeAsync(query);
+        var result = await GetMediator().Send(query);
 
         // Assert
         result.ShouldNotBeNull();
@@ -276,43 +267,12 @@ public class GetAllPatientsQueryHandlerTests : SchedulingDbTestBase
     {
         // Act
         var query = new GetAllPatientsQuery();
-        var result = await InvokeAsync(query);
+        var result = await GetMediator().Send(query);
 
         // Assert
         result.ShouldNotBeNull();
         result.ShouldBeEmpty();
     }
-}
-```
-
-### Validation and Authorization
-
-The snippets below need `using FluentValidation;` (for `ValidationException`) and `using BuildingBlocks.Enumerations;` (for `ErrorCode`).
-
-Validators run inside the pipeline, so a handler test sees the same `ValidationException` that production turns into a 400 (or a 403 for `ERR_FORBIDDEN`). The test user has every role unless the test calls `SetupUserRoles(...)`.
-
-```csharp
-[TestMethod]
-public async Task Handle_Should_BeRejectedByValidation_WhenPatientDoesNotExist()
-{
-    var query = new GetPatientQuery { Id = Guid.NewGuid() };
-
-    var exception = await Should.ThrowAsync<ValidationException>(async () => await InvokeAsync(query));
-
-    exception.Errors.ShouldContain(e => e.ErrorCode == ErrorCode.NotFound.Value);
-}
-
-[TestMethod]
-public async Task Handle_Should_BeForbidden_AndPersistNothing_WhenUserHasNoAllowedRole()
-{
-    SetupUserRoles("Receptionist");
-
-    var command = new CreatePatientCommand(request);   // request built as in the example above
-
-    var exception = await Should.ThrowAsync<ValidationException>(async () => await InvokeAsync(command));
-
-    exception.Errors.ShouldContain(e => e.ErrorCode == ErrorCode.Forbidden.Value);
-    PublishedIntegrationEvents.ShouldBeEmpty();
 }
 ```
 
@@ -359,7 +319,7 @@ public async Task Handle_Should_DoSomething_When_Condition()
     var command = new SomeCommand { /* ... */ };
 
     // Act - Execute the handler
-    var result = await InvokeAsync(command);
+    var result = await GetMediator().Send(command);
 
     // Assert - Verify expectations
     result.ShouldNotBeNull();
@@ -379,14 +339,15 @@ reloaded!.Status.ShouldBe(PatientStatus.Suspended);
 
 ```csharp
 [TestMethod]
-public async Task Handle_Should_SuspendExistingPatient()
+public async Task Handle_Should_UpdateExistingPatient()
 {
     // Arrange - Create existing patient
-    var createResponse = await InvokeAsync(new CreatePatientCommand(/* ... */));
+    var createResponse = await GetMediator().Send(new CreatePatientCommand(/* ... */));
     var patientId = createResponse.PatientId;
 
-    // Act - Suspend the patient
-    var result = await InvokeAsync(new SuspendPatientCommand { Id = patientId });
+    // Act - Send update command (illustrative: UpdatePatientCommand is not in the codebase)
+    var updateCommand = new UpdatePatientCommand { Id = patientId, /* ... */ };
+    var result = await GetMediator().Send(updateCommand);
 
     // Assert
     result.Success.ShouldBeTrue();
@@ -399,7 +360,7 @@ public async Task Handle_Should_SuspendExistingPatient()
 
 Handler tests are slower than unit tests because they:
 1. Create a SQLite database
-2. Run migrations/schema creation
+2. Create the schema (`EnsureCreated`, see `TestBase<TContext>`)
 3. Execute actual SQL queries
 4. Manage transactions
 
@@ -408,7 +369,7 @@ Keep handler tests focused on integration concerns:
 - Does the query return expected data?
 - Do complex scenarios work end-to-end?
 
-For validation logic, use validator tests instead (faster). Handler tests also run the validators, so use them to check the handler-level outcome (a rejected command persists nothing), not to enumerate every rule.
+For validation logic, use validator tests instead (faster).
 
 ---
 

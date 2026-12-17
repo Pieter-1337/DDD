@@ -1,18 +1,4 @@
-# Supported Messaging × Broker Matrix
-
-## Current matrix: Wolverine × broker
-
-Wolverine is the only messaging framework. MassTransit and MediatR were removed (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). The one remaining choice is the broker, set by `MessageBroker` (`RabbitMq` by default, or `AzureServiceBus`). `AddWolverineMessaging` picks the transport from it (`BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/WolverineExtensions.cs:98-126`).
-
-| Flow (Scheduling → Billing, `PatientCreatedIntegrationEvent`) | RabbitMq | Azure Service Bus |
-| --- | --- | --- |
-| Wolverine → Wolverine (conventional routing, integration events only) | Verified end to end through the AppHost after ADR-0004 | Wiring as in ADR-0003, plus the integration-event routing filter from ADR-0004. Not re-run after ADR-0004 |
-
-The Azure Service Bus emulator path has no management UI. Use the Aspire dashboard traces to follow messages. The historical two-framework matrix below is kept for the broker-alignment and interop history.
-
-## Historical: the two-framework matrix (before ADR-0004)
-
-Everything below this heading describes the `MessagingFramework` switch and the MassTransit interop bridge, which ADR-0004 removed. Do not use it as a description of the current code.
+# Supported Messaging-Framework × Broker Matrix
 
 This is the recorded-knowledge record of **which messaging-framework / message-broker
 combinations actually work in this system, which fail, and which are not wired** — so the
@@ -24,6 +10,7 @@ as the **spec for a future automated contract test** (out of scope — see [Out 
 > Authoritative decisions live in:
 > - **[ADR-0001 — message broker selection](../adr/0001-message-broker-selection.md)** (broker-alignment rule & interop bridge design).
 > - **[ADR-0003 — native Wolverine flow & framework alignment](../adr/0003-native-wolverine-flow-and-framework-alignment.md)** (framework-alignment rule & native W→W design).
+> - **[ADR-0005 — in-house mediator & framework switch](../adr/0005-in-house-mediator-and-framework-switch.md)** (sets the default `MessagingFramework` to `Wolverine`; MassTransit stays as the opt-in alternative).
 > 
 > Requirements and `O(frameworks²)` interop rationale live in
 > **[docs/requirements/native-framework-flows.md](../requirements/native-framework-flows.md)**.
@@ -43,15 +30,15 @@ enforcement — ADR-0001):
 
 Both services now support a **`MessagingFramework` switch**:
 
-1. **`Scheduling.WebApi`** — `MassTransit` (default) or `Wolverine` (switch added in PRD #24).
-2. **`Billing.WebApi`** — `MassTransit` (default) or `Wolverine`.
+1. **`Scheduling.WebApi`** — `Wolverine` (default since ADR-0005) or `MassTransit` (switch added in PRD #24).
+2. **`Billing.WebApi`** — `Wolverine` (default) or `MassTransit`.
 
 The cross-context flows in the system are:
 
 ```
-Scheduling [MassTransit]  --PatientCreatedIntegrationEvent-->  Billing [MassTransit native] ✅ (default)
+Scheduling [MassTransit]  --PatientCreatedIntegrationEvent-->  Billing [MassTransit native] ✅
 Scheduling [MassTransit]  --PatientCreatedIntegrationEvent-->  Billing [Wolverine interop]  ✅ (legacy reference, RabbitMQ-only)
-Scheduling [Wolverine]    --PatientCreatedIntegrationEvent-->  Billing [Wolverine native]   ✅ (verified on RabbitMQ + ASB emulator; both on Wolverine)
+Scheduling [Wolverine]    --PatientCreatedIntegrationEvent-->  Billing [Wolverine native]   ✅ (default; verified on RabbitMQ + ASB emulator)
 ```
 
 The **framework-alignment rule** constrains realizable flows: all services on a single flow must run 
@@ -66,8 +53,8 @@ Each framework in isolation (publish + consume of its own native messages):
 
 | Framework      | RabbitMq                          | Azure Service Bus                                                                 |
 | -------------- | --------------------------------- | -------------------------------------------------------------------------------- |
-| **MassTransit**| ✅ works (default, original path) | ✅ works *(wiring confirmed in code; live emulator topology-creation pending — see notes)* |
-| **Wolverine**  | ✅ works                          | ✅ works *(native publish + native W→W on the **emulator** since the WolverineFx 6 upgrade (#28) wired `ManagementConnectionString`; also valid on a real namespace by construction — not live-verified)*; the **MassTransit-interop listener fails fast** |
+| **MassTransit**| ✅ works (original path)          | ✅ works *(wiring confirmed in code; live emulator topology-creation pending — see notes)* |
+| **Wolverine**  | ✅ works (default, ADR-0005)      | ✅ works *(native publish + native W→W on the **emulator** since the WolverineFx 6 upgrade (#28) wired `ManagementConnectionString`; also valid on a real namespace by construction — not live-verified)*; the **MassTransit-interop listener fails fast** |
 
 Notes:
 
@@ -90,13 +77,13 @@ Notes:
 
 Both services now carry a `MessagingFramework` switch (PRD #24), so the publisher is no longer
 fixed. Of the four conceptual framework pairings (MT→MT, MT→W, W→MT, W→W), the **two
-framework-aligned native flows are realizable** today — MT→MT (default) and W→W (verified on
+framework-aligned native flows are realizable** today — MT→MT and W→W (the default since ADR-0005; verified on
 RabbitMQ) — plus the **MT→W interop bridge** kept as a RabbitMQ-only legacy reference. **W→MT is
 not wired.**
 
 | Flow (publisher → consumer) | RabbitMq                                | Azure Service Bus                                                       |
 | --------------------------- | --------------------------------------- | ---------------------------------------------------------------------- |
-| **MT → Wolverine** (interop)| ✅ **works — legacy path** *(MT→W interop bridge is RabbitMQ-only; demoted to reference in ADR-0003)* | ❌ **fails by design** (guard throws at startup — both emulator AND real namespace) |
+| **MT → Wolverine** (interop)| ✅ **works — legacy path** *(MT→W interop bridge is RabbitMQ-only; demoted to reference in ADR-0003)* | ❌ **fails by design** when the interop listener is enabled on the Wolverine side (guard throws at startup — both emulator AND real namespace) |
 | **MT → MassTransit** (native)| ✅ works                                | ✅ works *(ASB demo config; emulator wiring confirmed in code, live topology-creation pending)* |
 | **Wolverine → Wolverine** (native) | ✅ **works** *(verified end-to-end; framework-alignment rule applies — see below)* | ✅ **works** *(verified end-to-end on the emulator since #28; WolverineFx 6 + `ManagementConnectionString` — see notes)* |
 | **Wolverine → MassTransit** | 🚫 **not wired** (never pursued) | 🚫 **not wired** |
@@ -104,7 +91,7 @@ not wired.**
 ### MT → Wolverine interop: legacy reference — and the deliberately-dead cell on ASB
 
 - **On RabbitMq** this is a **legacy reference path — no longer the default.** Since PRD #24
-  Billing's `MessagingFramework` defaults to `MassTransit` (so the out-of-box flow is MT→MT
+  Billing's `MessagingFramework` defaulted to `MassTransit` (Wolverine since ADR-0005, so the out-of-box flow is now W→W
   native), and the interop listener `ListenToMassTransitQueue<PatientCreatedIntegrationEvent>(...)`
   is **commented out** in `Program.cs`. Re-enabling it (with Billing on `Wolverine`) restores the
   MT→W bridge: a Wolverine queue bound to MassTransit's `Namespace:TypeName` RabbitMQ exchange,
@@ -168,6 +155,8 @@ they were not ASB-specific, and the unit/handler tests missed them — those nev
 (2) setting `opts.ServiceLocationPolicy = ServiceLocationPolicy.AllowedButWarn` because the v6 default `NotAllowed` 
 rejects the `IMediator`/`IServiceProvider` service location our consumers rely on (this logs a one-line warning per 
 consumed message — an accepted tradeoff). See [ADR-0003](../adr/0003-native-wolverine-flow-and-framework-alignment.md).
+Since ADR-0005 that warning is gone: `opts.CodeGeneration.AlwaysUseServiceLocationFor<IMediator>()` declares the
+`IMediator` lookup deliberate (the mediator must come from the message's scope), while any other service location still warns.
 
 ---
 
@@ -225,9 +214,9 @@ The consequence is a **system-wide alignment requirement** for every cross-conte
    the broker alignment guard (which fails fast via connection-string format mismatch), framework 
    misalignment **cannot be caught at startup** — a service cannot see another service's 
    `MessagingFramework` choice. Alignment is enforced by:
-   - Both services defaulting to **`MassTransit`** (the out-of-box flow is MT→MT, which works on 
-     all brokers).
-   - The **AppHost exposing one `messaging-framework` parameter** (default `MassTransit`) and 
+   - Both services defaulting to **`Wolverine`** (the out-of-box flow is W→W, which works on 
+     both brokers; ADR-0005).
+   - The **AppHost exposing one `messaging-framework` parameter** (default `Wolverine`) and 
      fanning it out via `WithEnvironment(...)` to both services, so a single local knob keeps 
      them aligned and cannot drift — see [native-framework-flows.md § "Default & alignment"](../requirements/native-framework-flows.md#default--alignment).
 
@@ -244,7 +233,7 @@ Alignment is **trusted to developers now** and is **checkable by a CI/release pi
 | `MessageBroker=RabbitMq` but `messaging` is an `Endpoint=sb://` string  | `BrokerSelector` format guard throws (names the misalignment + fix)                     |
 | `messaging` connection string missing                                   | `BrokerSelector` throws (asks for the Aspire resource or `ConnectionStrings:messaging`) |
 | Unrecognized `MessageBroker` value                                      | `BrokerSelector` throws (lists valid values)                                            |
-| Billing on `MessagingFramework=Wolverine` + `MessageBroker=AzureServiceBus` | Interop guard throws (names `MessagingFramework=MassTransit` as the fix)            |
+| Billing on `MessagingFramework=Wolverine` + `MessageBroker=AzureServiceBus`, with `ListenToMassTransitQueue` enabled | `GuardMassTransitInteropSupported` throws (names `MessagingFramework=MassTransit` as the fix). Without the interop listener (the default) there is no startup error; the service runs native W→W. |
 
 ---
 
@@ -256,11 +245,13 @@ is done with **two knobs**, each set on the AppHost only and **fanned out to bot
 | Knob (AppHost) | Default | Effect |
 | --- | --- | --- |
 | `Parameters:messaging-broker` / `ASPIRE_MESSAGING_BROKER` | `RabbitMq` | provisions the chosen broker container **and** sets every service's `MessageBroker` (+ injects `messaging`, and emulator-only `messaging-admin`, connection strings) |
-| `Parameters:messaging-framework` / `ASPIRE_MESSAGING_FRAMEWORK` | `MassTransit` | sets every service's `MessagingFramework` |
+| `Parameters:messaging-framework` / `ASPIRE_MESSAGING_FRAMEWORK` | `Wolverine` | sets every service's `MessagingFramework` (`MassTransit` is the opt-in alternative, ADR-0005) |
 
-Examples: native **W→W on RabbitMQ** → set `messaging-framework=Wolverine` (broker stays
-`RabbitMq`). **ASB emulator** (MT→MT) → set `messaging-broker=AzureServiceBus` (framework stays
-`MassTransit`; the MT→W interop bridge is RabbitMQ-only). Because the AppHost fans both values
+Examples: native **W→W on RabbitMQ** is the default — set nothing. **MT→MT on RabbitMQ** → set
+`messaging-framework=MassTransit` (broker stays `RabbitMq`). **ASB emulator** → set
+`messaging-broker=AzureServiceBus`; with the default framework this runs native W→W on the emulator.
+For MT→MT on the emulator, also set `messaging-framework=MassTransit`. The MT→W interop bridge is
+RabbitMQ-only. Because the AppHost fans both values
 out, a single value moves the container and both services together — the per-service
 `MessageBroker`/`MessagingFramework` settings are **not** needed for a local AppHost run (they
 remain the mechanism for non-AppHost / production deployments). The startup guards stay as a

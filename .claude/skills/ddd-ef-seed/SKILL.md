@@ -100,7 +100,7 @@ builder.Services.AddHostedService<<Context>SeedData>();
 
 Notes:
 - Seed **through `IUnitOfWork`/`IRepository`**, mirroring the rest of the app — not raw `DbContext`. `Create(...)` keeps invariants and raises domain events (which dispatch on `SaveChangesAsync`).
-- The Identity seeder additionally calls `db.Database.MigrateAsync()` before seeding because it owns its schema lifecycle. A bounded-context seeder should run **after** the schema exists — apply migrations first (`ddd-ef-migration`), or add a `MigrateAsync()` call at the top of `StartAsync` guarded by `IsRelational()` if you want the host to own it.
+- The Identity seeder additionally calls `db.Database.MigrateAsync()` before seeding because it owns its schema lifecycle. A bounded-context seeder must run **after** the schema exists. The Billing and Scheduling WebApis already have `DatabaseMigrator` (Development only, `Program.cs:47`), so register the seeder after `AddHostedService<DatabaseMigrator>()`: hosted services start in registration order. Do not call `MigrateAsync` from the seeder. Outside Development, apply migrations first (`ddd-ef-migration`).
 - **Idempotency is critical** — guard with `ExistsAsync(...)` (a broad `_ => true`, or a specific natural key like `IdentitySeedData`'s per-email `FindByEmailAsync` check). Never rely on migrations to prevent re-seeding.
 
 ## Step 1 — Pick the mode

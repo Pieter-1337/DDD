@@ -576,4 +576,4 @@ var theme = await JSRuntime.InvokeAsync<string>("localStorage.getItem", "theme")
 
 - **Previous**: [03-blazor-consuming-apis.md](./03-blazor-consuming-apis.md)
 - **Next**: [05-blazor-forms-and-validation.md](./05-blazor-forms-and-validation.md)
-- **Up**: [README.md](./README.md)
+- **Up**: [Phase 7 Frontend Index](../00-frontend-overview.md)

@@ -15,8 +15,10 @@ Domain tests are **pure unit tests** that verify entity behavior without any dat
 |--------|----------|
 | **Factory methods** | `Patient.Create()` returns valid entity |
 | **State transitions** | `Suspend()` changes status, `Activate()` changes status |
-| **Business rules** | Can't suspend an already suspended patient, can't activate an already active patient |
-| **Invariant protection** | Required fields validated |
+| **Business rules** | Suspend, Activate and Delete are idempotent: repeating one on a patient already in that state changes nothing and raises no second event |
+| **Normalisation** | `Create` trims names and lowercases and trims the email |
+
+`Patient.Create` does not throw on bad input. Input rules (required fields, email format, status) are FluentValidation rules on the command (see [Phase 3 – Validation](../phase-3-cqrs/04-validation.md)), so test them in the validator tests, not here.
 
 ---
 
@@ -32,6 +34,8 @@ Core/Scheduling/Scheduling.Domain.Tests/
 ---
 
 ## Example: PatientTests
+
+The real file (`Core/Scheduling/Scheduling.Domain.Tests/DomainTests/Patients/PatientTests.cs`) covers create, suspend, activate, delete and `UpdateContactInfo`. The example below is an extended version with more cases for the same behaviour.
 
 ```csharp
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -206,20 +210,18 @@ public class PatientTests
 
     #endregion
 
-    #region Update Tests
+    #region UpdateContactInfo Tests
 
     [TestMethod]
-    public void Update_ShouldChangePatientDetails()
+    public void UpdateContactInfo_ShouldUpdateEmailAndPhone()
     {
         // Arrange
         var patient = Patient.Create("John", "Doe", "john@test.com", new DateTime(1990, 1, 15));
 
-        // Act
-        patient.Update("Jonathan", "Doe-Smith", "jonathan@test.com", "+1234567890");
+        // Act - the only mutator for contact details; there is no general Update(...) method
+        patient.UpdateContactInfo("  Jonathan@Test.com ", "+1234567890");
 
         // Assert
-        patient.FirstName.ShouldBe("Jonathan");
-        patient.LastName.ShouldBe("Doe-Smith");
         patient.Email.ShouldBe("jonathan@test.com");
         patient.PhoneNumber.ShouldBe("+1234567890");
     }
@@ -230,33 +232,28 @@ public class PatientTests
 
 ---
 
-## Testing Invariants
+## Testing Normalisation Instead of Invariants
 
-Entities should protect their invariants:
+`Patient.Create` does not throw. It trims the names, and it trims and lowercases the email. Test that behaviour on the entity:
 
 ```csharp
 [TestMethod]
-public void Create_ShouldThrow_WhenFirstNameIsEmpty()
+public void Create_ShouldTrimNamesAndNormalizeEmail()
 {
-    // Act & Assert
-    Should.Throw<ArgumentException>(() =>
-        Patient.Create("", "Doe", "john@test.com", new DateTime(1990, 1, 15)));
-}
+    var patient = Patient.Create("  John ", " Doe", "  John@Test.COM ", new DateTime(1990, 1, 15));
 
-[TestMethod]
-public void Create_ShouldThrow_WhenEmailIsInvalid()
-{
-    // Act & Assert
-    Should.Throw<ArgumentException>(() =>
-        Patient.Create("John", "Doe", "not-an-email", new DateTime(1990, 1, 15)));
+    patient.FirstName.ShouldBe("John");
+    patient.Email.ShouldBe("john@test.com");
 }
 ```
+
+Rejecting an empty first name or a malformed email is a request-level rule. Write those tests in the validator suite (`CreatePatientCommandValidatorTests`, see [03-validator-tests.md](./03-validator-tests.md)).
 
 ---
 
 ## Adding a New Bounded Context
 
-To add testing for a new bounded context (e.g., Billing):
+To add testing for a new bounded context. The steps below use an illustrative `Invoice` aggregate (not in the codebase). Billing already has a test project, `Core/Billing/Billing.Tests`, with `BillingValidatorTestBase`, `BillingDbTestBase` and a `BillingProfile` aggregate, so use it as the reference.
 
 ### 1. Create Test Project
 
@@ -267,9 +264,11 @@ dotnet sln add Core/Billing/Billing.Tests
 
 ### 2. Add References
 
+From `Core/Billing/Billing.Tests/`, the path to `BuildingBlocks` is three levels up:
+
 ```xml
 <ItemGroup>
-  <ProjectReference Include="..\..\..\..\BuildingBlocks\BuildingBlocks.Tests\BuildingBlocks.Tests.csproj" />
+  <ProjectReference Include="..\..\..\BuildingBlocks\BuildingBlocks.Tests\BuildingBlocks.Tests.csproj" />
   <ProjectReference Include="..\Billing.Domain\Billing.Domain.csproj" />
   <ProjectReference Include="..\Billing.Application\Billing.Application.csproj" />
   <ProjectReference Include="..\Billing.Infrastructure\Billing.Infrastructure.csproj" />
@@ -277,6 +276,8 @@ dotnet sln add Core/Billing/Billing.Tests
 ```
 
 ### 3. Create Test Bases
+
+Illustrative (`Invoice` and `AddBillingApplication` shown for the pattern; the codebase's `BillingValidatorTestBase.cs` and `BillingDbTestBase.cs` are the real versions):
 
 ```csharp
 // BillingValidatorTestBase.cs - for validator unit tests

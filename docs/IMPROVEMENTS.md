@@ -4,8 +4,6 @@
 
 **Purpose**: This document tracks potential improvements and gaps in the DDD learning project. These are not immediate tasks, but areas worth revisiting to deepen understanding or address architectural risks.
 
-**Note**: MassTransit and MediatR were removed in issue #37; Wolverine is the mediator and the only messaging framework ([ADR-0004](adr/0004-wolverine-only-messaging-and-mediator.md)). Items that name them describe the state at the review date (or are marked done); read them as history.
-
 ---
 
 ## High Priority
@@ -48,7 +46,7 @@
 **Why It Matters**:
 - Core pattern for managing distributed transactions in microservices
 - Teaches compensation logic (rollback across services)
-- MassTransit state machines were the original candidate; MassTransit was removed in issue #37, so re-evaluate before choosing
+- MassTransit state machines provide natural implementation
 - Bridges theory and practice for event-driven workflows
 
 **Related Phases**: Phase 5 (Event-Driven Architecture), Phase 6 (Integration)
@@ -59,7 +57,7 @@
 
 **Implementation Notes**:
 - Design saga state machine (e.g., AppointmentBookingSaga)
-- Implement state persistence (saga repository; the MassTransit one went with issue #37)
+- Implement state persistence (MassTransit saga repository)
 - Add compensation commands (CancelAppointment, RefundBilling)
 - Handle timeout scenarios
 - Test happy path and failure scenarios
@@ -235,7 +233,7 @@
 **Implementation Notes**:
 - Add new event version with additional fields
 - Update consumers to handle both v1 and v2
-- Use message headers for version routing (originally planned with MassTransit headers; MassTransit was removed in issue #37)
+- Use MassTransit message headers for version routing
 - Test mixed-version scenarios
 - Document migration strategy
 
@@ -243,9 +241,9 @@
 
 ### 8. Idempotent Message Handlers in Practice
 
-**Status**: Documented only
+**Status**: Partly done for `PatientCreatedIntegrationEvent`. The Billing handler is a no-op on redelivery, and there is a unique index on `BillingProfiles.PatientId` (ADR-0005). There is no durable inbox (Wolverine) and MassTransit's inbox is not wired. Other consumers are not covered yet.
 
-**Description**: Idempotency is documented but not enforced. Adding an idempotency check (e.g., deduplication table, inbox pattern) to at least one consumer ensures at-least-once delivery doesn't cause duplicate side effects.
+**Description**: Idempotency is partly enforced: one consumer (Billing's `PatientCreatedIntegrationEvent` handler) tolerates duplicates. Other consumers still need a check (e.g., deduplication table) so at-least-once delivery doesn't cause duplicate side effects.
 
 **Why It Matters**:
 - Essential for reliable message processing
@@ -318,7 +316,7 @@
 **Implementation Notes**:
 - Create `Result<T>` and `Error` types in BuildingBlocks.Domain
 - Refactor command handlers to return `Result<TResponse>` instead of throwing `ValidationException`
-- Update `ValidationMiddleware` (formerly `ValidationBehavior`) to return `Result.Failure` instead of throwing
+- Update `ValidationBehavior` to return `Result.Failure` instead of throwing
 - Update API controllers/filters to map `Result.Failure` to appropriate HTTP status codes
 - Consider keeping exceptions for truly unexpected errors only
 - Migrate incrementally (one handler at a time)
@@ -378,46 +376,15 @@
 **Implementation Notes**:
 - Add new event version with additional fields
 - Update consumers to handle both v1 and v2
-- Use message headers for version routing (originally planned with MassTransit headers; MassTransit was removed in issue #37)
+- Use MassTransit message headers for version routing
 - Test mixed-version scenarios
 - Document migration strategy
 
 ---
 
-### 8. Idempotent Message Handlers in Practice
-
-**Status**: Documented only
-
-**Description**: Idempotency is documented but not enforced. Adding an idempotency check (e.g., deduplication table, inbox pattern) to at least one consumer ensures at-least-once delivery doesn't cause duplicate side effects.
-
-**Why It Matters**:
-- Essential for reliable message processing
-- Prevents duplicate operations (e.g., double-billing)
-- Teaches defensive programming for distributed systems
-
-**Related Phases**: Phase 5 (Event-Driven Architecture)
-
-**Related Documentation**: `docs/phase-5-event-driven/05-idempotency-error-handling.md`
-
-**Effort**: Small-Medium
-
-**Implementation Approaches**:
-- **Inbox Pattern**: Store processed message IDs in database table
-- **Natural Idempotency**: Design operations to be naturally idempotent
-- **Deduplication Window**: Track message IDs for recent time window
-
-**Implementation Notes**:
-- Add `ProcessedMessages` table with MessageId and ProcessedAt
-- Check table in consumer before processing
-- Use database transaction to ensure atomic check+process
-- Add metrics for duplicate detection rate
-- Test redelivery scenarios
-
----
-
 ### 12. MediatR Replacement Strategy
 
-**Status**: Done in issue #37. MediatR and MassTransit were removed; Wolverine is the mediator and the only messaging framework. See [ADR-0004](adr/0004-wolverine-only-messaging-and-mediator.md). The text below is the original analysis.
+**Status**: Done. MediatR is replaced by an in-house mediator with the same API shape (`BuildingBlocks.Application/Mediation`, see [ADR-0005](adr/0005-in-house-mediator-and-framework-switch.md)). The text below is the original analysis.
 
 **Description**: MediatR is transitioning to a commercial model. Milan Jovanovic has already removed MediatR from his Clean Architecture template. While MediatR still works under its current license, it's worth having a migration plan. Alternatives include building a lightweight in-house mediator, using Wolverine's built-in mediator capabilities, or adopting another open-source library.
 
@@ -463,3 +430,4 @@
 | 2026-03-12 | Initial document creation with 8 improvement areas identified |
 | 2026-03-27 | Completed #1 Transactional Outbox Pattern (MassTransit EF Core outbox) |
 | 2026-04-09 | Added #9-#12: Architecture Tests, Result Pattern, Dapper for reads, MediatR replacement strategy (from Milan Jovanovic comparison) |
+| 2026-12-17 | #12 done: MediatR replaced by an in-house mediator (ADR-0005) |

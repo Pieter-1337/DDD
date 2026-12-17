@@ -1,6 +1,6 @@
 # CQRS - Command Query Responsibility Segregation
 
-> **Historical material.** This page was written when the repo used MediatR. MediatR was removed in issue #37 because version 13+ is commercially licensed and 12.x is frozen; Wolverine is now the in-process mediator. The concepts here still apply, but the code does not match the repo any more. For the current model see [Wolverine as the Mediator](06-wolverine-mediator.md) and [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md).
+> **Note:** This tutorial was written with MediatR. MediatR was replaced by an in-house mediator with the same interfaces (`BuildingBlocks.Application/Mediation`), so the code below applies with `using BuildingBlocks.Application.Mediation;`. See [ADR-0005](../adr/0005-in-house-mediator-and-framework-switch.md).
 
 ## What Is CQRS?
 
@@ -136,6 +136,8 @@ public class GetPatientByIdQueryHandler : IRequestHandler<GetPatientByIdQuery, P
 
 ## CQRS Components
 
+> The snippets in this section are conceptual. The real types differ: commands and queries derive from the `Command<TResponse>` and `Query<TResponse>` base records (`BuildingBlocks.Application/Cqrs`), take a request DTO, and the non-generic `IRequest` does not exist in the in-house mediator. See [02-commands-and-handlers.md](./02-commands-and-handlers.md) and [03-queries-and-handlers.md](./03-queries-and-handlers.md) for the code as built.
+
 ### Commands
 
 Commands represent **intent to change** state:
@@ -226,14 +228,13 @@ public class GetPatientByIdQueryHandler : IRequestHandler<GetPatientByIdQuery, P
 
 ---
 
-## MediatR - The Dispatcher
+## The Dispatcher (MediatR-style)
 
-MediatR routes commands/queries to their handlers:
+The mediator routes commands/queries to their handlers:
 
 ```csharp
 // Registration (in Program.cs or ServiceCollectionExtensions)
-services.AddMediatR(cfg =>
-    cfg.RegisterServicesFromAssembly(typeof(CreatePatientCommandHandler).Assembly));
+services.AddBoundedContext(typeof(CreatePatientCommandHandler).Assembly);
 
 // Usage
 public class PatientsController : ControllerBase

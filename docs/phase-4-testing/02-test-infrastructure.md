@@ -36,20 +36,18 @@ dotnet sln add BuildingBlocks/BuildingBlocks.Tests
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="Microsoft.EntityFrameworkCore" />
     <PackageReference Include="FluentValidation.DependencyInjectionExtensions" />
-    <PackageReference Include="Microsoft.Extensions.Configuration" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\BuildingBlocks.Application\BuildingBlocks.Application.csproj" />
     <ProjectReference Include="..\BuildingBlocks.Infrastructure.EfCore\BuildingBlocks.Infrastructure.EfCore.csproj" />
     <ProjectReference Include="..\BuildingBlocks.Domain\BuildingBlocks.Domain.csproj" />
-    <ProjectReference Include="..\BuildingBlocks.Infrastructure.Wolverine\BuildingBlocks.Infrastructure.Wolverine.csproj" />
   </ItemGroup>
 
 </Project>
 ```
 
-**Note:** Package versions come from `Directory.Packages.props` (central package management).
+**Note:** Package versions come from `Directory.Packages.props` (central package management). The current `BuildingBlocks.Tests.csproj` also references `BuildingBlocks.Infrastructure.Wolverine` and `Microsoft.Extensions.Configuration`.
 
 ---
 
@@ -64,6 +62,7 @@ using System.Diagnostics;
 using System.Globalization;
 using BuildingBlocks.Application.Auth;
 using BuildingBlocks.Application.Interfaces;
+using BuildingBlocks.Infrastructure.EfCore;
 using FluentValidation;
 using FluentValidation.Results;
 using Microsoft.Extensions.DependencyInjection;
@@ -75,7 +74,7 @@ namespace BuildingBlocks.Tests;
 
 /// <summary>
 /// Base class for validator unit tests.
-/// Provides DI container with validators and a mocked IUnitOfWork.
+/// Provides DI container with validators, a mocked IUnitOfWork and a mocked ICurrentUser.
 /// </summary>
 [TestClass]
 public abstract class ValidatorTestBase
@@ -107,9 +106,9 @@ public abstract class ValidatorTestBase
 
     protected Mock<IUnitOfWork> UnitOfWorkMock { get; private set; } = null!;
 
-    public TestContext? TestContext { get; set; }
-
     protected Mock<ICurrentUser> CurrentUserMock { get; private set; } = null!;
+
+    public TestContext? TestContext { get; set; }
 
     /// <summary>
     /// Override to register validators and any additional services.
@@ -126,8 +125,9 @@ public abstract class ValidatorTestBase
         // Register mocked IUnitOfWork for validators that need it
         UnitOfWorkMock = new Mock<IUnitOfWork>();
         services.AddSingleton(UnitOfWorkMock.Object);
+        services.AddSingleton<IQueryExecutor, EfCoreQueryExecutor>();
 
-        // Authenticated, with no roles by default. Role-gated validators need SetupUserRoles(...).
+        // Authenticated, but with no roles by default. Role-gated validators need SetupUserRoles(...)
         CurrentUserMock = new Mock<ICurrentUser>();
         CurrentUserMock.Setup(u => u.IsAuthenticated).Returns(true);
         CurrentUserMock.Setup(u => u.UserId).Returns("test-user-id");
@@ -144,8 +144,8 @@ public abstract class ValidatorTestBase
     }
 
     /// <summary>
-    /// Configure the mocked ICurrentUser to return the given roles.
-    /// Call this in the Arrange section of any test that exercises a role-gated validator.
+    /// Makes the mocked ICurrentUser hold the given roles. Call it in the Arrange block of a test
+    /// that exercises a role-gated validator.
     /// </summary>
     protected void SetupUserRoles(params string[] roles)
     {
@@ -220,7 +220,7 @@ public static class ValidationResultExtensions
 | Feature | Description |
 |---------|-------------|
 | **Mocked `IUnitOfWork`** | Fast tests without database |
-| **Mocked `ICurrentUser`** | Authenticated, no roles by default; `SetupUserRoles(...)` narrows them |
+| **Mocked `ICurrentUser` + `SetupUserRoles(...)`** | Role-gated validators (`UserValidator<T>`) get the roles the test sets; none by default |
 | **Validation error code constants** | For asserting specific validation rules |
 | **`ShouldContainValidation()` extension** | Assert validation errors using `nameof()` |
 | **Stopwatch helpers** | For performance assertions |
@@ -230,47 +230,36 @@ public static class ValidationResultExtensions
 
 ## Step 3: Create TestBase<TContext> (Integration Tests)
 
-This base class **inherits from `ValidatorTestBase`** and adds a real database and a Wolverine host that runs the handler pipeline.
+This base class **inherits from `ValidatorTestBase`** and adds real database support.
 
 Location: `BuildingBlocks.Tests/TestBase.cs`
 
 ```csharp
-using System.Collections.Concurrent;
-using System.Reflection;
-using System.Text.RegularExpressions;
-using BuildingBlocks.Application.Auth;
-using BuildingBlocks.Application.Cqrs;
+using BuildingBlocks.Application;
 using BuildingBlocks.Application.Interfaces;
 using BuildingBlocks.Application.Messaging;
 using BuildingBlocks.Domain;
 using BuildingBlocks.Infrastructure.EfCore;
-using BuildingBlocks.Infrastructure.Wolverine;
-using FizzWare.NBuilder;
-using FluentValidation;
-using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Hosting;
+using System.Text.RegularExpressions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
-using Moq;
-using Wolverine;
-using Wolverine.Runtime;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.DependencyInjection;
+using BuildingBlocks.Application.Mediation;
+using FluentValidation;
+using FizzWare.NBuilder;
 
 namespace BuildingBlocks.Tests;
 
 /// <summary>
-/// Base class for integration tests. Commands and queries go through the real Wolverine pipeline
-/// (transaction, logging, performance, validation) in mediator-only mode: no broker, no message store.
-/// One Wolverine host per test class; every test gets its own SQLite in-memory database.
-/// Tests of one class must not run in parallel.
+/// Base class for integration tests.
+/// Each test gets its own SQLite in-memory database, disposed after the test.
+/// There is no outer transaction. Each top-level command opens its own transaction (depth 1) and really commits or rolls back; nested commands join it.
 /// </summary>
 [TestClass]
 public abstract class TestBase<TContext> : ValidatorTestBase where TContext : DbContext
 {
-    private static readonly ConcurrentDictionary<Type, Lazy<TestHost>> Hosts = new();
-
-    private TestHost? _testHost;
+    private ServiceProvider? _serviceProvider;
     private SqliteConnection? _connection;
     private IServiceScope? _scope;
 
@@ -280,50 +269,60 @@ public abstract class TestBase<TContext> : ValidatorTestBase where TContext : Db
     }
 
     /// <summary>
-    /// Override to register bounded context-specific services (validators, domain-event handlers, etc.)
+    /// Override to register bounded context-specific services (handlers, validators, etc.)
     /// </summary>
     protected abstract void RegisterBoundedContextServices(IServiceCollection services);
 
-    /// <summary>
-    /// Assemblies Wolverine scans for command/query handlers and integration-event consumers.
-    /// </summary>
-    protected abstract Assembly[] HandlerAssemblies { get; }
-
-    /// <summary>
-    /// Override to add test-only Wolverine configuration on top of the shared pipeline.
-    /// </summary>
-    protected virtual void ConfigureWolverine(WolverineOptions options)
-    {
-    }
-
     protected sealed override void RegisterServices(IServiceCollection services)
     {
-        // Not used: everything is registered in TestInitialize
+        // Not used - we register everything in TestInitialize with real database
     }
 
     [TestInitialize]
     public override void TestInitialize()
     {
-        // Creates the stopwatch and the per-test mocks
-        base.TestInitialize();
+        base.TestInitialize(); // For stopwatch and the ICurrentUser mock
 
-        // The caller is authorized for everything unless a test narrows it with SetupUserRoles(...)
+        // The caller is authorized for everything unless a test narrows it with SetupUserRoles(...).
         CurrentUserMock.Setup(u => u.HasRole(It.IsAny<string>())).Returns(true);
-
-        _testHost = Hosts.GetOrAdd(GetType(), _ => new Lazy<TestHost>(BuildHost)).Value;
 
         // SQLite in-memory requires the connection to stay open
         _connection = new SqliteConnection("DataSource=:memory:");
         _connection.Open();
 
-        _testHost.Session.Connection = _connection;
-        _testHost.Session.CurrentUser = CurrentUserMock.Object;
-        _testHost.Session.PublishedIntegrationEvents.Clear();
+        var services = new ServiceCollection();
 
-        // Scope for the test's own seeding and assertions. Every dispatched command runs in its own
-        // scope, where TransactionMiddleware really commits or rolls back.
-        _scope = _testHost.Host.Services.CreateScope();
-        DbContext.Database.EnsureCreated();
+        services.AddLogging();
+
+        // Register DbContext with SQLite
+        services.AddDbContext<TContext>(options =>
+            options.UseSqlite(_connection));
+
+        // Register UnitOfWork (real implementation, not mock)
+        services.AddScoped<IUnitOfWork, EfCoreUnitOfWork<TContext>>();
+        services.AddSingleton<IQueryExecutor, EfCoreQueryExecutor>();
+
+        services.AddSingleton(CurrentUserMock.Object);
+
+        // No broker in tests: integration events handed to the outbox are recorded instead
+        PublishedIntegrationEvents = [];
+        services.AddSingleton<IEventBus>(new RecordingEventBus(PublishedIntegrationEvents));
+
+        // Register bounded context services
+        RegisterBoundedContextServices(services);
+
+        // Same pipeline as the WebApis: transaction, logging, validation, performance
+        services.AddDefaultPipelineBehaviors();
+
+        _serviceProvider = services.BuildServiceProvider();
+
+        // Ensure database is created
+        using var scope = _serviceProvider.CreateScope();
+        var dbContext = scope.ServiceProvider.GetRequiredService<TContext>();
+        dbContext.Database.EnsureCreated();
+
+        // Scope for the test. No outer transaction: TransactionBehavior commits/rolls back for real.
+        _scope = _serviceProvider.CreateScope();
     }
 
     [TestCleanup]
@@ -332,84 +331,20 @@ public abstract class TestBase<TContext> : ValidatorTestBase where TContext : Db
         _scope?.Dispose();
         _scope = null;
 
+        _serviceProvider?.Dispose();
+        _serviceProvider = null;
+
         _connection?.Dispose();
         _connection = null;
 
         base.TestCleanup();
     }
 
-    private TestHost BuildHost()
-    {
-        var session = new TestSession();
-        var builder = Host.CreateEmptyApplicationBuilder(new HostApplicationBuilderSettings());
-
-        builder.Services.AddLogging();
-
-        builder.Services.AddSingleton(session);
-        builder.Services.AddScoped<ICurrentUser>(_ => session.CurrentUser);
-
-        builder.Services.AddDbContext<TContext>(options => options.UseSqlite(session.Connection));
-
-        builder.Services.AddScoped<IUnitOfWork, EfCoreUnitOfWork<TContext>>();
-
-        RegisterBoundedContextServices(builder.Services);
-
-        // No broker in tests: integration events handed to the outbox are recorded instead
-        builder.Services.TryAddScoped<IEventBus, RecordingEventBus>();
-
-        builder.UseWolverine(options =>
-        {
-            options.Durability.Mode = DurabilityMode.MediatorOnly;
-            options.ApplicationAssembly = HandlerAssemblies[0];
-            options.UseBuildingBlocksPipeline(HandlerAssemblies);
-            ConfigureWolverine(options);
-        });
-
-        var host = builder.Build();
-        host.Start();
-
-        // Generate and compile every handler up front, so no test pays for code generation
-        var handlers = ((WolverineRuntime)host.Services.GetRequiredService<IWolverineRuntime>()).Handlers;
-        foreach (var chain in handlers.Chains)
-        {
-            handlers.HandlerFor(chain.MessageType);
-        }
-
-        return new TestHost(host, session);
-    }
-
     #region Service Accessors
 
-    /// <summary>
-    /// Dispatches a command through the full Wolverine pipeline, in a scope of its own.
-    /// </summary>
-    protected async Task<TResponse> InvokeAsync<TResponse>(Command<TResponse> command, CancellationToken cancellationToken = default)
+    protected IMediator GetMediator()
     {
-        try
-        {
-            return await GetMessageBus().InvokeCommandAsync(command, cancellationToken);
-        }
-        finally
-        {
-            // The handler used its own DbContext; drop what this test's context still tracks
-            DbContext.ChangeTracker.Clear();
-        }
-    }
-
-    /// <summary>
-    /// Dispatches a query through the full Wolverine pipeline, in a scope of its own.
-    /// </summary>
-    protected Task<TResponse> InvokeAsync<TResponse>(Query<TResponse> query, CancellationToken cancellationToken = default)
-        => GetMessageBus().InvokeQueryAsync(query, cancellationToken);
-
-    protected IMessageBus GetMessageBus()
-    {
-        return _scope!.ServiceProvider.GetRequiredService<IMessageBus>();
-    }
-
-    protected new T GetService<T>() where T : notnull
-    {
-        return _scope!.ServiceProvider.GetRequiredService<T>();
+        return _scope!.ServiceProvider.GetRequiredService<IMediator>();
     }
 
     protected new IValidator<T> ValidatorFor<T>()
@@ -417,28 +352,12 @@ public abstract class TestBase<TContext> : ValidatorTestBase where TContext : Db
         return _scope!.ServiceProvider.GetRequiredService<IValidator<T>>();
     }
 
-    /// <summary>
-    /// Integration events written to the outbox during this test, committed or not.
-    /// </summary>
-    protected IReadOnlyCollection<IIntegrationEvent> PublishedIntegrationEvents => _testHost!.Session.PublishedIntegrationEvents;
+    /// <summary>Integration events the unit of work handed to the outbox during this test.</summary>
+    protected List<IIntegrationEvent> PublishedIntegrationEvents { get; private set; } = [];
 
     protected IUnitOfWork Uow => _scope!.ServiceProvider.GetRequiredService<IUnitOfWork>();
 
     protected TContext DbContext => _scope!.ServiceProvider.GetRequiredService<TContext>();
-
-    #endregion
-
-    #region Validation Helpers
-
-    /// <summary>
-    /// Returns true if the errorMessage matches the validationMessage with arguments matching pattern
-    /// </summary>
-    protected bool RegexMatchValidation(string errorMessage, string validationMessage)
-    {
-        string patternForArguments = Regex.Escape("{") + @"[\w.,:\/ ]+}";
-        string valMessagePattern = Regex.Replace(validationMessage, patternForArguments, @"[\w.,:\/ ]+");
-        return Regex.IsMatch(errorMessage, valMessagePattern.Replace("(", "\\(").Replace(")", "\\)"));
-    }
 
     #endregion
 
@@ -452,24 +371,19 @@ public abstract class TestBase<TContext> : ValidatorTestBase where TContext : Db
     #endregion
 }
 
-internal sealed record TestHost(IHost Host, TestSession Session);
-
-internal sealed class TestSession
-{
-    public SqliteConnection Connection { get; set; } = null!;
-    public ICurrentUser CurrentUser { get; set; } = null!;
-    public ConcurrentQueue<IIntegrationEvent> PublishedIntegrationEvents { get; } = new();
-}
-
-internal sealed class RecordingEventBus(TestSession session) : IEventBus
+internal sealed class RecordingEventBus(List<IIntegrationEvent> published) : IEventBus
 {
     public Task PublishAsync<TEvent>(TEvent @event, CancellationToken ct = default) where TEvent : class, IIntegrationEvent
     {
-        session.PublishedIntegrationEvents.Enqueue(@event);
+        published.Add(@event);
         return Task.CompletedTask;
     }
 }
 ```
+
+The snippet above is abridged: it omits `RegexMatchValidation` and the `#region` helpers. The current file is `BuildingBlocks/BuildingBlocks.Tests/TestBase.cs`.
+
+Abridged from `BuildingBlocks/BuildingBlocks.Tests/TestBase.cs`, which also has the `RegexMatchValidation` helper.
 
 ### Key Differences from ValidatorTestBase
 
@@ -477,7 +391,6 @@ internal sealed class RecordingEventBus(TestSession session) : IEventBus
 |---------|------------------|-------------------|
 | Database | Mocked | Real SQLite in-memory |
 | IUnitOfWork | Mocked | Real implementation |
-| Dispatch | None | Wolverine host (mediator-only) with the full pipeline |
 | Test isolation | DI scope | Fresh in-memory database per test |
 | Use case | Validator unit tests | Handler integration tests |
 
@@ -491,21 +404,21 @@ internal sealed class RecordingEventBus(TestSession session) : IEventBus
 |--------|-------------|
 | `ValidatorFor<T>()` | Returns `IValidator<T>` for direct validator testing |
 | `UnitOfWorkMock` | Mocked `IUnitOfWork` for setup |
+| `CurrentUserMock` / `SetupUserRoles(...)` | Mocked `ICurrentUser`; holds no roles until `SetupUserRoles(...)` is called |
 | `StartStopwatch()` / `StopStopwatch()` | Performance timing |
 | `ElapsedSeconds()` / `ElapsedMilliseconds()` | Get timing results |
 | `SetCurrentCulture(language)` | Set culture for localization tests |
-| `SetupUserRoles(...)` | Set the roles of the mocked `ICurrentUser` |
-| `CurrentUserMock` | Mocked `ICurrentUser` for further setup |
 
 ### From TestBase<TContext> (inherits ValidatorTestBase)
 
 | Helper | Description |
 |--------|-------------|
-| `InvokeAsync(command)` / `InvokeAsync(query)` | Dispatches through the Wolverine pipeline, in a scope of its own |
-| `GetMessageBus()` | Returns the scope's `IMessageBus` |
-| `PublishedIntegrationEvents` | Integration events written to the outbox during the test |
+| `GetMediator()` | Returns `IMediator` for sending commands/queries |
 | `Uow` | Returns real `IUnitOfWork` for repository access |
 | `DbContext` | Returns the bounded context's `DbContext` |
+| `PublishedIntegrationEvents` | Integration events the unit of work handed to the outbox during the test (no broker) |
+| `CurrentUserMock` | Inherited. In `TestBase<TContext>` it holds every role by default (unlike `ValidatorTestBase`, where it holds none) |
+| `SetupUserRoles(...)` | Inherited from `ValidatorTestBase`. Narrows the role set for a test |
 
 ### FluentValidation Error Codes
 

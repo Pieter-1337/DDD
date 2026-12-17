@@ -341,4 +341,4 @@ Use this checklist to verify your API consumption implementation:
 
 - **Previous**: [02-blazor-components-and-routing.md](./02-blazor-components-and-routing.md)
 - **Next**: [04-blazor-state-management.md](./04-blazor-state-management.md)
-- **Up**: [Phase 7 Frontend Index](../README.md)
+- **Up**: [Phase 7 Frontend Index](../00-frontend-overview.md)

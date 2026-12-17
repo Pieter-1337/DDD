@@ -1,7 +1,5 @@
 # Transactional Outbox: MassTransit Implementation
 
-> **Historical material.** This page was written when the repo could run MassTransit next to Wolverine. MassTransit was removed in issue #37: version 9 is commercially licensed and version 8 reportedly only receives security patches and critical fixes until the end of 2026 (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). Wolverine is now the only messaging framework. The concepts here still apply, but the code and configuration do not match the repo any more. For the current setup see [RabbitMQ with Wolverine](03-rabbitmq-wolverine-setup.md), [Transactional Outbox with Wolverine](08b-transactional-outbox-wolverine.md) and [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md).
-
 > This document is a step-by-step implementation guide. For the conceptual overview of the Transactional Outbox Pattern, see [08 — Transactional Outbox Pattern](./08-transactional-outbox.md).
 
 ---
@@ -35,7 +33,8 @@ Add package reference to:
 Update `MassTransitExtensions` to make it generic over `TDbContext` and configure the outbox:
 
 ```csharp
-// BuildingBlocks.Infrastructure.MassTransit/Configuration/MassTransitExtensions.cs
+// Simplified, historical. Current file: BuildingBlocks/BuildingBlocks.Infrastructure.MassTransit/MassTransitExtensions.cs
+// (namespace BuildingBlocks.Infrastructure.MassTransit.Configuration; it also has the Azure Service Bus branch).
 using BuildingBlocks.Application.Messaging;
 using FluentValidation;
 using MassTransit;
@@ -77,7 +76,8 @@ public static class MassTransitExtensions
 
             x.UsingRabbitMq((context, cfg) =>
             {
-                // Try Aspire connection string first, fall back to manual config
+                // Historical: the RabbitMQ: config-section fallback below was removed.
+                // ConnectionStrings:messaging is now required (see docs/SETUP.md).
                 var connectionString = configuration.GetConnectionString("messaging");
 
                 if (!string.IsNullOrEmpty(connectionString))
@@ -226,8 +226,10 @@ public async Task CloseTransactionAsync(Exception? exception = null, Cancellatio
 
 **After (with outbox, no crash gap):**
 
+Simplified, and predates the current unit of work (the Wolverine-era flow, the commit strategy, and the flush after commit). For the current flow see the Atomicity Flow in [08b](./08b-transactional-outbox-wolverine.md).
+
 ```csharp
-// BuildingBlocks.Infrastructure.EfCore/EfCoreUnitOfWork.cs (key methods only)
+// Simplified — current file: BuildingBlocks/BuildingBlocks.Infrastructure.EfCore/EfCoreUnitOfWork.cs
 
 public async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
 {
@@ -380,6 +382,8 @@ x.AddEntityFrameworkOutbox<TDbContext>(o =>
 
 ## Consumer-Side Idempotency (InboxState)
 
+> **Not active in this repo.** `AddEntityFrameworkOutbox` is configured with `UseBusOutbox()` only, and the receive endpoints do not use the EF Core outbox (`BuildingBlocks/BuildingBlocks.Infrastructure.MassTransit/MassTransitExtensions.cs`). So the `InboxState` table is not written and redelivered messages are not deduplicated by MassTransit. The rest of this section describes what MassTransit's inbox does. Idempotency in this repo comes from the handler (a redelivered `PatientCreatedIntegrationEvent` is a successful no-op) plus the unique index on `BillingProfiles.PatientId` (ADR-0005).
+
 The outbox provides publisher-side reliability (events aren't lost). The **InboxState** table provides consumer-side idempotency (duplicate deliveries are handled gracefully).
 
 ### How It Works
@@ -417,7 +421,7 @@ Message delivered to consumer
 └─────────────────────┘
 ```
 
-**This gives you idempotency FOR FREE** - no need to implement "already processed" checks in your handlers (though you still can for business-specific reasons).
+**This would give you idempotency for free** - no need to implement "already processed" checks in your handlers. In this repo the inbox is not wired (see the note above), so the handler and unique index do that job.
 
 ### Example: Duplicate Delivery
 
@@ -457,7 +461,7 @@ To guard against that, you still need **business-level idempotency**: a unique c
 
 ### Consumer Outbox Middleware
 
-For InboxState to work, consumers must be configured with the outbox middleware. If you used `AddEntityFrameworkOutbox<TDbContext>`, this is automatic for all consumers registered via MassTransit — including those registered via assembly scanning:
+For InboxState to work, consumers must be configured with the outbox middleware. The tutorial's claim that `AddEntityFrameworkOutbox<TDbContext>` makes this automatic does not hold in this repo: the receive endpoints are not configured with the EF Core outbox. Within the tutorial's intended design, the middleware would apply to all consumers registered via MassTransit, including those registered via assembly scanning:
 
 ```csharp
 // All consumers discovered by assembly scanning get InboxState tracking automatically
@@ -489,7 +493,7 @@ Entity.Create() -> AddDomainEvent(PatientCreatedEvent)
 │ UnitOfWork.SaveChangesAsync()                                              │
 │                                                                            │
 │ 1. DispatchDomainEventsAsync()                                             │
-│    → MediatR publishes PatientCreatedEvent                                 │
+│    → dispatcher runs PatientCreatedEvent                                   │
 │    → PatientCreatedEventHandler receives event                             │
 │    → Handler calls: _uow.QueueIntegrationEvent(PatientCreatedIntEvent)     │
 │        → QueueIntegrationEvent calls _eventBus.PublishAsync()              │
@@ -562,7 +566,7 @@ After implementing the outbox pattern:
 - [ ] Billing receives `PatientCreatedIntegrationEvent`
 - [ ] `Billing_InboxState` contains entry for the MessageId
 - [ ] Create same patient again (idempotency test)
-- [ ] Second event is processed once (check InboxState for duplicate MessageId)
+- [ ] Second event is processed once (historical checklist; in this repo check the handler no-op and the unique index on `BillingProfiles.PatientId`, since InboxState is not wired)
 
 ### Crash Resilience Testing
 - [ ] Create a patient, STOP the API before outbox delivery (within 5 seconds)

@@ -56,7 +56,7 @@ Create the following structure:
 ```
 BuildingBlocks/                       ← Shared building blocks (split by concern)
 ├── BuildingBlocks.Domain/            ← Entity, interfaces
-├── BuildingBlocks.Infrastructure/    ← Repository, UnitOfWork implementations
+├── BuildingBlocks.Infrastructure.EfCore/  ← Repository, UnitOfWork implementations (EfCoreRepository, EfCoreUnitOfWork)
 └── BuildingBlocks.WebApplications/   ← Web infrastructure (OpenAPI, JSON converters)
 Core/
 └── Scheduling/                       ← Bounded context
@@ -86,11 +86,11 @@ Location: `BuildingBlocks/BuildingBlocks.Domain/BuildingBlocks.Domain.csproj`
 
 This project contains pure domain building blocks: `Entity`, `IEntityBase`.
 
-**Note:** This is a minimal project with only the base `Entity` class and `IEntityBase` interface. It references no messaging or mediator package: integration events are queued by application-layer domain-event handlers and published through Wolverine ([Wolverine as the Mediator](../phase-3-cqrs/06-wolverine-mediator.md)).
+**Note:** This is a minimal project with only the base `Entity` class and `IEntityBase` interface. No package dependencies are needed here: domain events are plain types, and integration events are published from the Application and Infrastructure layers.
 
-### Step 3: Create BuildingBlocks.Infrastructure project
+### Step 3: Create BuildingBlocks.Infrastructure.EfCore project
 
-Location: `BuildingBlocks/BuildingBlocks.Infrastructure/BuildingBlocks.Infrastructure.csproj`
+Location: `BuildingBlocks/BuildingBlocks.Infrastructure.EfCore/BuildingBlocks.Infrastructure.EfCore.csproj`
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
@@ -108,12 +108,13 @@ Location: `BuildingBlocks/BuildingBlocks.Infrastructure/BuildingBlocks.Infrastru
 
   <ItemGroup>
     <ProjectReference Include="..\BuildingBlocks.Domain\BuildingBlocks.Domain.csproj" />
+    <ProjectReference Include="..\BuildingBlocks.Application\BuildingBlocks.Application.csproj" />
   </ItemGroup>
 
 </Project>
 ```
 
-This project contains infrastructure implementations: `EfCoreRepository<TContext, TEntity>`, `EfCoreUnitOfWork<TContext>`.
+This project contains infrastructure implementations: `EfCoreRepository<TContext, TEntity>`, `EfCoreUnitOfWork<TContext>` and `EfCoreQueryExecutor`. It references `BuildingBlocks.Application` because the unit of work implements `IUnitOfWork` and publishes through `IEventBus`.
 
 ### Step 3a: Create BuildingBlocks.WebApplications project
 
@@ -216,19 +217,24 @@ Location: `Core/Scheduling/Scheduling.Application/Scheduling.Application.csproj`
     </PropertyGroup>
 
     <ItemGroup>
+        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
         <PackageReference Include="FluentValidation" />
         <PackageReference Include="FluentValidation.DependencyInjectionExtensions" />
-        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     </ItemGroup>
 
     <ItemGroup>
+        <ProjectReference Include="..\..\..\BuildingBlocks\BuildingBlocks.Application\BuildingBlocks.Application.csproj" />
+        <ProjectReference Include="..\..\..\Shared\Auth\Auth.csproj" />
+        <ProjectReference Include="..\..\..\Shared\IntegrationEvents\IntegrationEvents.csproj" />
         <ProjectReference Include="..\Scheduling.Domain\Scheduling.Domain.csproj" />
     </ItemGroup>
 
 </Project>
 ```
 
-**Why these packages?** The application layer holds commands, queries, handlers, FluentValidation validators and domain-event handlers. Wolverine dispatches them; it is wired in the WebApi host, not in this project ([Wolverine as the Mediator](../phase-3-cqrs/06-wolverine-mediator.md)).
+The Application project references `BuildingBlocks.Application` (the CQRS base types, the mediator, the interfaces). It does **not** reference `BuildingBlocks.Infrastructure.EfCore` or EF Core, which is why queries use `IUnitOfWork` and `IQueryExecutor` (see Phase 3). The `Shared/Auth` and `Shared/IntegrationEvents` references are later additions (roles, integration event contracts).
+
+**Why a mediator?** The Application layer dispatches commands and queries through the in-house mediator (`BuildingBlocks.Application/Mediation`, same API shape as MediatR, see [ADR-0005](../adr/0005-in-house-mediator-and-framework-switch.md)). Domain-event handlers are dispatched separately, by the unit of work.
 
 ### Step 6: Create Scheduling.Infrastructure.csproj
 
@@ -247,17 +253,19 @@ Location: `Core/Scheduling/Scheduling.Infrastructure/Scheduling.Infrastructure.c
     <ItemGroup>
         <ProjectReference Include="..\Scheduling.Domain\Scheduling.Domain.csproj" />
         <ProjectReference Include="..\Scheduling.Application\Scheduling.Application.csproj" />
-        <ProjectReference Include="..\..\..\BuildingBlocks\BuildingBlocks.Infrastructure\BuildingBlocks.Infrastructure.csproj" />
+        <ProjectReference Include="..\..\..\BuildingBlocks\BuildingBlocks.Infrastructure.EfCore\BuildingBlocks.Infrastructure.EfCore.csproj" />
     </ItemGroup>
 
 </Project>
 ```
 
-**Why reference BuildingBlocks.Infrastructure?** Infrastructure uses `UnitOfWork<TContext>` and `Repository<TContext, TEntity>` from the shared project.
+**Why reference BuildingBlocks.Infrastructure.EfCore?** Infrastructure uses `EfCoreUnitOfWork<TContext>` and `EfCoreRepository<TContext, TEntity>` from the shared project. (The current project also references `BuildingBlocks.Infrastructure.MassTransit` and `IntegrationEvents`; see Phase 5.)
 
-### Step 7: Create Scheduling.Domain.Tests.csproj
+### Step 7: Create the Scheduling test project
 
-Location: `Core/Scheduling/Scheduling.Domain.Tests/Scheduling.Domain.Tests.csproj`
+The test project lives in the `Scheduling.Domain.Tests` folder, and its project file is `Scheduling.Tests.csproj`. It uses MSTest, Shouldly, Moq and NBuilder (not xUnit or FluentAssertions):
+
+Location: `Core/Scheduling/Scheduling.Domain.Tests/Scheduling.Tests.csproj`
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
@@ -267,38 +275,40 @@ Location: `Core/Scheduling/Scheduling.Domain.Tests/Scheduling.Domain.Tests.cspro
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
         <IsPackable>false</IsPackable>
-        <RootNamespace>Scheduling.Domain.Tests</RootNamespace>
+        <RootNamespace>Scheduling.Tests</RootNamespace>
     </PropertyGroup>
 
     <ItemGroup>
         <PackageReference Include="Microsoft.NET.Test.Sdk" />
-        <PackageReference Include="xunit" />
-        <PackageReference Include="xunit.runner.visualstudio">
-            <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
-            <PrivateAssets>all</PrivateAssets>
-        </PackageReference>
-        <PackageReference Include="FluentAssertions" />
+        <PackageReference Include="MSTest.TestAdapter" />
+        <PackageReference Include="MSTest.TestFramework" />
+        <PackageReference Include="Moq" />
+        <PackageReference Include="Shouldly" />
+        <PackageReference Include="NBuilder" />
     </ItemGroup>
 
     <ItemGroup>
+        <ProjectReference Include="..\..\..\BuildingBlocks\BuildingBlocks.Tests\BuildingBlocks.Tests.csproj" />
         <ProjectReference Include="..\Scheduling.Domain\Scheduling.Domain.csproj" />
+        <ProjectReference Include="..\Scheduling.Application\Scheduling.Application.csproj" />
+        <ProjectReference Include="..\Scheduling.Infrastructure\Scheduling.Infrastructure.csproj" />
     </ItemGroup>
 
 </Project>
 ```
 
-**Note:** No version numbers - uses Central Package Management (see Step 8).
+**Note:** No version numbers - uses Central Package Management (see Step 8). The current file also references `Microsoft.EntityFrameworkCore.Sqlite` and `FluentValidation.DependencyInjectionExtensions`. `FluentAssertions` is still pinned in `Directory.Packages.props`, but the Scheduling tests use Shouldly.
 
 ### Step 8: Add projects to solution
 
 ```bash
 dotnet sln DDD.sln add BuildingBlocks/BuildingBlocks.Domain/BuildingBlocks.Domain.csproj
-dotnet sln DDD.sln add BuildingBlocks/BuildingBlocks.Infrastructure/BuildingBlocks.Infrastructure.csproj
+dotnet sln DDD.sln add BuildingBlocks/BuildingBlocks.Infrastructure.EfCore/BuildingBlocks.Infrastructure.EfCore.csproj
 dotnet sln DDD.sln add BuildingBlocks/BuildingBlocks.WebApplications/BuildingBlocks.WebApplications.csproj
 dotnet sln DDD.sln add Core/Scheduling/Scheduling.Domain/Scheduling.Domain.csproj
 dotnet sln DDD.sln add Core/Scheduling/Scheduling.Application/Scheduling.Application.csproj
 dotnet sln DDD.sln add Core/Scheduling/Scheduling.Infrastructure/Scheduling.Infrastructure.csproj
-dotnet sln DDD.sln add Core/Scheduling/Scheduling.Domain.Tests/Scheduling.Domain.Tests.csproj
+dotnet sln DDD.sln add Core/Scheduling/Scheduling.Domain.Tests/Scheduling.Tests.csproj
 dotnet sln DDD.sln add WebApplications/Scheduling.WebApi/Scheduling.WebApi.csproj
 ```
 
@@ -318,10 +328,6 @@ Create `Directory.Packages.props` at solution root to manage package versions ce
     <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="9.0.11" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="9.0.11" />
 
-    <!-- Validation -->
-    <PackageVersion Include="FluentValidation" Version="11.11.0" />
-    <PackageVersion Include="FluentValidation.DependencyInjectionExtensions" Version="11.11.0" />
-
     <!-- ASP.NET Core -->
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="9.0.11" />
     <PackageVersion Include="Scalar.AspNetCore" Version="2.0.36" />
@@ -335,7 +341,7 @@ Create `Directory.Packages.props` at solution root to manage package versions ce
 </Project>
 ```
 
-This allows `<PackageReference Include="FluentValidation" />` without version in individual projects.
+The mediator is not a NuGet package. It lives in `BuildingBlocks.Application/Mediation` (see [ADR-0005](../adr/0005-in-house-mediator-and-framework-switch.md)).
 
 ### Step 10: Create domain folder structure
 
@@ -347,23 +353,20 @@ Patients/
 └── Events/
     ├── PatientCreatedEvent.cs
     ├── PatientSuspendedEvent.cs
-    └── PatientActivatedEvent.cs
+    ├── PatientActivatedEvent.cs
+    └── PatientDeletedEvent.cs
 ```
 
 **Why organize by aggregate?** All Patient-related code lives together. If Patient ever becomes its own microservice, it's easy to extract.
 
 ### Step 11: Configure Scheduling.WebApi Project
 
-`Program.cs` uses `AddWolverineMessaging` from the shared `BuildingBlocks.Infrastructure.Wolverine` project. That project is part of the repo's building blocks (it is not created in this tutorial): add it to the solution and reference it from `Scheduling.WebApi.csproj` (`<ProjectReference Include="..\..\BuildingBlocks\BuildingBlocks.Infrastructure.Wolverine\BuildingBlocks.Infrastructure.Wolverine.csproj" />`). It brings in the `WolverineFx` packages (`WolverineFx`, `.RuntimeCompilation`, `.EntityFrameworkCore`, `.SqlServer`, `.RabbitMQ`, `.AzureServiceBus`), pinned at the version in the repo's `Directory.Packages.props` (6.4.3 at the time of writing).
-
 Location: `WebApplications/Scheduling.WebApi/Program.cs`
 
 ```csharp
-using BuildingBlocks.Infrastructure.Wolverine;
 using BuildingBlocks.WebApplications.OpenApi;
 using Scheduling.Application;
 using Scheduling.Infrastructure;
-using Scheduling.Infrastructure.Persistence;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -380,15 +383,8 @@ var connectionString = builder.Configuration.GetConnectionString("DefaultConnect
 // Add Infrastructure (DbContext, UnitOfWork)
 builder.Services.AddSchedulingInfrastructure(connectionString);
 
-// Add Application (validators, domain-event handlers)
+// Add Application (handlers, validators)
 builder.Services.AddSchedulingApplication();
-
-// Add Wolverine (in-process mediator and messaging)
-builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingDbContext.WolverineSchema,
-[
-    typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
-    typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly
-]);
 
 var app = builder.Build();
 
@@ -407,8 +403,7 @@ app.Run();
 
 **Key configuration:**
 - `AddSchedulingInfrastructure` - Registers DbContext and UnitOfWork
-- `AddSchedulingApplication` - Registers FluentValidation validators and domain-event handlers
-- `AddWolverineMessaging` - Registers Wolverine, discovers the handlers and applies the pipeline
+- `AddSchedulingApplication` - Registers handlers and validators (`AddBoundedContext`)
 - `UseOpenApiWithScalar("Scheduling API")` - Configures OpenAPI document and Scalar UI
   - Each bounded context passes its own title (e.g., "Scheduling API", "Billing API")
   - Scalar UI available at `/scalar/v1` in development
@@ -428,12 +423,12 @@ Should build with 0 errors.
 
 After completing the steps, verify:
 
-- [ ] `BuildingBlocks.Domain.csproj` exists with no messaging or mediator package
-- [ ] `BuildingBlocks.Infrastructure.csproj` exists with EF Core packages
+- [ ] `BuildingBlocks.Domain.csproj` exists with no package dependency
+- [ ] `BuildingBlocks.Infrastructure.EfCore.csproj` exists with EF Core packages
 - [ ] `BuildingBlocks.WebApplications.csproj` exists with Scalar.AspNetCore
 - [ ] `Scheduling.Domain.csproj` only references `BuildingBlocks.Domain`
-- [ ] `Scheduling.Application.csproj` references `Scheduling.Domain` and has FluentValidation
-- [ ] `Scheduling.Infrastructure.csproj` references Domain, Application, and `BuildingBlocks.Infrastructure`
+- [ ] `Scheduling.Application.csproj` references `Scheduling.Domain` and `BuildingBlocks.Application`, and has no MediatR package and no EF Core reference
+- [ ] `Scheduling.Infrastructure.csproj` references Domain, Application, and `BuildingBlocks.Infrastructure.EfCore`
 - [ ] `Directory.Packages.props` exists at solution root
 - [ ] Solution builds successfully
 - [ ] Scalar UI accessible at `/scalar/v1` when running in development

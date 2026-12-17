@@ -1,7 +1,5 @@
 # Billing Bounded Context - Cross-BC Communication
 
-> **Historical material.** This page was written when the repo used MediatR and MassTransit. Both were removed in issue #37 for licensing reasons; Wolverine is now the mediator and the only messaging framework. The concepts here still apply, but the code does not match the repo any more. See [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md) and [Wolverine as the Mediator](../phase-3-cqrs/06-wolverine-mediator.md).
-
 ## Overview
 
 This document covers adding a second bounded context (Billing) to demonstrate cross-bounded-context communication via integration events. The Billing context reacts to events from the Scheduling context, creating a `BillingProfile` when a new patient is created.
@@ -28,7 +26,7 @@ This document covers adding a second bounded context (Billing) to demonstrate cr
 |                                                    AddDomainEvent(PatientCreatedEvent)
 |                                                                  |           |
 |                           +------------------------+             v           |
-|                           |PatientCreatedEventHandler|<---- MediatR dispatch |
+|                           |PatientCreatedEventHandler|<---- mediator dispatch|
 |                           +------------------------+                         |
 |                                      |                                       |
 |                     _uow.QueueIntegrationEvent(PatientCreatedIntegrationEvent)
@@ -65,7 +63,7 @@ This document covers adding a second bounded context (Billing) to demonstrate cr
 2. **Scheduling**: `PatientCreatedEventHandler` queues `PatientCreatedIntegrationEvent`
 3. **MassTransit**: Event published to RabbitMQ after transaction commits
 4. **Billing**: `PatientCreatedIntegrationEventHandler` consumes the event
-5. **Billing**: Handler sends `CreateBillingProfileCommand` via MediatR
+5. **Billing**: Handler sends `CreateBillingProfileCommand` via the mediator
 6. **Billing**: `BillingProfile` entity created with reference to patient ID
 
 ---
@@ -134,7 +132,7 @@ Core/
     |   |   +-- MassTransit/
     |   |   |   +-- PatientCreatedIntegrationEventHandler.cs
     |   |   +-- Wolverine/
-    |   |       +-- PatientCreatedHandler.cs
+    |   |       +-- PatientCreatedIntegrationEventHandler.cs
     |   +-- ServiceCollectionExtensions.cs
     |
     +-- Billing.WebApi/                        # Separate API host (for Aspire)
@@ -299,130 +297,58 @@ public record BillingProfileCreatedEvent(
 
 **Billing.Application/BillingProfiles/Commands/CreateBillingProfileCommand.cs**:
 
+Simplified — current file: `Core/Billing/Billing.Application/BillingProfiles/Commands/CreateBillingProfileCommand.cs`. The command is a positional record wrapping a request DTO, and the validators are `internal` classes in the same file:
+
 ```csharp
-using BuildingBlocks.Application.Cqrs;
-using BuildingBlocks.Application.Dtos;
+public record CreateBillingProfileCommand(CreateBillingProfileRequest billingProfile) : Command<CreateBillingProfileCommandResponse>;
 
-namespace Billing.Application.BillingProfiles.Commands;
-
-/// <summary>
-/// Command to create a billing profile for a patient.
-/// Typically triggered by PatientCreatedIntegrationEvent.
-/// </summary>
-public record CreateBillingProfileCommand : Command<CreateBillingProfileCommandResponse>
+public class CreateBillingProfileRequest
 {
-    /// <summary>
-    /// The patient's ID from the Scheduling context.
-    /// </summary>
-    public required Guid PatientId { get; init; }
-
-    /// <summary>
-    /// Contact email for billing.
-    /// </summary>
-    public required string Email { get; init; }
-
-    /// <summary>
-    /// Patient's full name for invoices.
-    /// </summary>
-    public required string FullName { get; init; }
+    public Guid PatientId { get; set; }
+    public string Email { get; set; }
+    public string FullName { get; set; }
 }
 
-/// <summary>
-/// Response for CreateBillingProfileCommand.
-/// </summary>
 public class CreateBillingProfileCommandResponse : SuccessOrFailureDto
 {
-    /// <summary>
-    /// The ID of the created billing profile.
-    /// </summary>
     public Guid BillingProfileId { get; set; }
 }
+
+internal class CreateBillingProfileCommandValidator : AbstractValidator<CreateBillingProfileCommand> { /* NotNull + SetValidator(request validator) */ }
+internal class CreateBillingProfileRequestValidator : AbstractValidator<CreateBillingProfileRequest> { /* PatientId, Email, FullName rules */ }
 ```
 
-**Billing.Application/BillingProfiles/Commands/CreateBillingProfileCommandHandler.cs**:
+There is no "already exists" validation rule, on purpose. `PatientCreatedIntegrationEvent` is delivered at least once, so a duplicate is a successful no-op in the handler, not a validation failure.
+
+**Billing.Application/BillingProfiles/Commands/CreateBillingProfileCommandHandler.cs** (simplified, current file is the same class name):
 
 ```csharp
-using Billing.Domain.BillingProfiles;
-using BuildingBlocks.Application.Interfaces;
-using MediatR;
-
-namespace Billing.Application.BillingProfiles.Commands;
-
-public class CreateBillingProfileCommandHandler
-    : IRequestHandler<CreateBillingProfileCommand, CreateBillingProfileCommandResponse>
+public class CreateBillingProfileCommandHandler : IRequestHandler<CreateBillingProfileCommand, CreateBillingProfileCommandResponse>
 {
-    private readonly IUnitOfWork _uow;
+    private IUnitOfWork _uow;
 
-    public CreateBillingProfileCommandHandler(IUnitOfWork uow)
+    public CreateBillingProfileCommandHandler(IUnitOfWork uow) { _uow = uow; }
+
+    public async Task<CreateBillingProfileCommandResponse> Handle(CreateBillingProfileCommand cmd, CancellationToken cancellationToken)
     {
-        _uow = uow;
-    }
+        var request = cmd.billingProfile;
 
-    public async Task<CreateBillingProfileCommandResponse> Handle(
-        CreateBillingProfileCommand request,
-        CancellationToken cancellationToken)
-    {
-        // Check if profile already exists (idempotency)
-        var existingProfile = await _uow
-            .RepositoryFor<BillingProfile>()
-            .FirstOrDefaultAsync(bp => bp.PatientId == request.PatientId, cancellationToken);
-
+        // Idempotency: a redelivered event finds the profile created by the first delivery
+        var existingProfile = await _uow.RepositoryFor<BillingProfile>().FirstOrDefaultAsync(bp => bp.PatientId == request.PatientId, cancellationToken);
         if (existingProfile != null)
         {
-            // Already processed - return existing ID (idempotent)
-            return new CreateBillingProfileCommandResponse
-            {
-                Success = true,
-                BillingProfileId = existingProfile.Id
-            };
+            return new CreateBillingProfileCommandResponse { Success = true, BillingProfileId = existingProfile.Id, Message = "Billing profile already existed" };
         }
 
-        // Create new billing profile
-        var profile = BillingProfile.Create(
-            request.PatientId,
-            request.Email,
-            request.FullName);
-
+        var profile = BillingProfile.Create(request.PatientId, request.Email, request.FullName);
         _uow.RepositoryFor<BillingProfile>().Add(profile);
         await _uow.SaveChangesAsync(cancellationToken);
-
-        return new CreateBillingProfileCommandResponse
-        {
-            Success = true,
-            BillingProfileId = profile.Id
-        };
+        return new CreateBillingProfileCommandResponse { Success = true, BillingProfileId = profile.Id, Message = "Billing profile succesfully created" };
     }
 }
 ```
 
-**Billing.Application/BillingProfiles/Commands/CreateBillingProfileCommandValidator.cs**:
-
-```csharp
-using FluentValidation;
-
-namespace Billing.Application.BillingProfiles.Commands;
-
-public class CreateBillingProfileCommandValidator
-    : AbstractValidator<CreateBillingProfileCommand>
-{
-    public CreateBillingProfileCommandValidator()
-    {
-        RuleFor(x => x.PatientId)
-            .NotEmpty()
-            .WithMessage("Patient ID is required");
-
-        RuleFor(x => x.Email)
-            .NotEmpty()
-            .EmailAddress()
-            .WithMessage("Valid email is required");
-
-        RuleFor(x => x.FullName)
-            .NotEmpty()
-            .MaximumLength(200)
-            .WithMessage("Full name is required (max 200 characters)");
-    }
-}
-```
+The validators are in the command file (see above), not in a separate `CreateBillingProfileCommandValidator.cs`. The unique index on `BillingProfiles.PatientId` (migration `AddUniquePatientIndexToBillingProfile`) is the database backstop for the same rule.
 
 ### Step 5: Consume PatientCreatedIntegrationEvent
 
@@ -432,9 +358,9 @@ public class CreateBillingProfileCommandValidator
 
 ```csharp
 using Billing.Application.BillingProfiles.Commands;
+using BuildingBlocks.Application.Mediation;
 using BuildingBlocks.Infrastructure.MassTransit;
 using IntegrationEvents.Scheduling;
-using MediatR;
 using Microsoft.Extensions.Logging;
 
 namespace Billing.Infrastructure.Consumers.MassTransit;
@@ -464,12 +390,12 @@ public class PatientCreatedIntegrationEventHandler
             message.PatientId,
             $"{message.FirstName} {message.LastName}");
 
-        var command = new CreateBillingProfileCommand
+        var command = new CreateBillingProfileCommand(new CreateBillingProfileRequest
         {
             PatientId = message.PatientId,
             Email = message.Email,
             FullName = $"{message.FirstName} {message.LastName}"
-        };
+        });
 
         var response = await _mediator.Send(command, cancellationToken);
 
@@ -485,70 +411,52 @@ public class PatientCreatedIntegrationEventHandler
 
 When using Wolverine, the handler is a plain class in a separate folder:
 
-**Billing.Infrastructure/Consumers/Wolverine/PatientCreatedHandler.cs**:
+**Billing.Infrastructure/Consumers/Wolverine/PatientCreatedIntegrationEventHandler.cs** (current file; a plain class, no base class):
 
 ```csharp
-using Billing.Application.BillingProfiles.Commands;
-using IntegrationEvents.Scheduling;
-using MediatR;
-using Microsoft.Extensions.Logging;
-
 namespace Billing.Infrastructure.Consumers.Wolverine;
 
-/// <summary>
-/// Wolverine handler for PatientCreatedIntegrationEvent from the Scheduling context.
-/// Creates a BillingProfile for the new patient.
-/// </summary>
-public class PatientCreatedHandler
+public class PatientCreatedIntegrationEventHandler
 {
     public async Task Handle(
         PatientCreatedIntegrationEvent message,
         IMediator mediator,
-        ILogger<PatientCreatedHandler> logger,
+        ILogger<PatientCreatedIntegrationEventHandler> logger,
         CancellationToken cancellationToken)
     {
         logger.LogInformation(
-            "Wolverine: Received PatientCreatedIntegrationEvent for {PatientId} ({FullName})",
+            "Creating billing profile for patient {PatientId} ({FullName})",
             message.PatientId,
             $"{message.FirstName} {message.LastName}");
 
-        var command = new CreateBillingProfileCommand
+        var command = new CreateBillingProfileCommand(new CreateBillingProfileRequest
         {
             PatientId = message.PatientId,
             Email = message.Email,
             FullName = $"{message.FirstName} {message.LastName}"
-        };
+        });
 
-        var response = await mediator.Send(command, cancellationToken);
-
-        logger.LogInformation(
-            "Created billing profile {BillingProfileId} for patient {PatientId}",
-            response.BillingProfileId,
-            message.PatientId);
+        await mediator.Send(command, cancellationToken);
     }
 }
 ```
 
-**Folder organization** when supporting both frameworks:
+**Folder organization** when supporting both frameworks (current layout):
 
 ```
 Billing.Infrastructure/
 └── Consumers/
     ├── MassTransit/
-    │   └── PatientCreatedIntegrationEventHandler.cs   ← MassTransit consumer
+    │   └── PatientCreatedIntegrationEventHandler.cs   ← MassTransit consumer (IntegrationEventHandler<T>)
     └── Wolverine/
-        └── PatientCreatedHandler.cs                    ← Wolverine handler
+        └── PatientCreatedIntegrationEventHandler.cs   ← Wolverine handler (plain class)
 ```
 
 ### Step 6: Create EF Core Configuration
 
-**Billing.Infrastructure/Persistence/BillingDbContext.cs**:
+**Billing.Infrastructure/Persistence/BillingDbContext.cs** (simplified; the current `OnModelCreating` also maps the MassTransit outbox entities and `MapWolverineEnvelopeStorage("wolverine_billing")`, see [08b](../phase-5-event-driven/08b-transactional-outbox-wolverine.md)):
 
 ```csharp
-using Microsoft.EntityFrameworkCore;
-
-namespace Billing.Infrastructure.Persistence;
-
 public class BillingDbContext : DbContext
 {
     public BillingDbContext(DbContextOptions<BillingDbContext> options)
@@ -659,7 +567,7 @@ public static class ServiceCollectionExtensions
 
 ### Step 8: Create Billing.WebApi
 
-**Billing.WebApi/Program.cs** (MassTransit version):
+**Billing.WebApi/Program.cs** (historical first version, MassTransit only; the current file selects the framework, see below):
 
 ```csharp
 using Billing.Application;
@@ -694,7 +602,7 @@ builder.Services.AddDefaultPipelineBehaviors();
 
 // Add MassTransit for event consumption
 // RabbitMQ connection string injected by Aspire via WithReference(messaging)
-builder.Services.AddMassTransitEventBus(builder.Configuration, configure =>
+builder.Services.AddMassTransitEventBus<BillingDbContext>(builder.Configuration, configure =>
 {
     // Register consumers from Billing.Infrastructure
     configure.AddConsumers(typeof(Billing.Infrastructure.ServiceCollectionExtensions).Assembly);
@@ -740,23 +648,21 @@ builder.Services.AddBillingInfrastructure(connectionString);
 builder.Services.AddBillingApplication();
 builder.Services.AddDefaultPipelineBehaviors();
 
-// Choose messaging framework based on configuration
-var messagingFramework = builder.Configuration.GetValue<string>("MessagingFramework") ?? "MassTransit";
+// Current file (simplified): the framework is validated by MessagingFrameworkSelector; Wolverine is the default
+var messagingFramework = MessagingFrameworkSelector.Resolve(builder.Configuration);
 
-if (messagingFramework == "Wolverine")
+if (messagingFramework == MessagingFrameworkNames.Wolverine)
 {
-    // Historical: AddWolverineEventBus and the MessagingFramework switch no longer exist.
-    // The current call is AddWolverineMessaging<BillingDbContext>(connectionString, BillingDbContext.WolverineSchema, [assemblies]), see Billing.WebApi/Program.cs.
     builder.AddWolverineEventBus<BillingDbContext>(connectionString, "wolverine_billing", opts =>
     {
         // Handler discovery is filtered by IIntegrationEvent in WolverineExtensions
         // Just specify which assemblies to scan
-        opts.Discovery.IncludeAssembly(typeof(Billing.Infrastructure.Consumers.Wolverine.PatientCreatedHandler).Assembly);
+        opts.Discovery.IncludeAssembly(typeof(Billing.Infrastructure.Consumers.Wolverine.PatientCreatedIntegrationEventHandler).Assembly);
     });
 }
 else
 {
-    builder.Services.AddMassTransitEventBus(builder.Configuration, cfg =>
+    builder.Services.AddMassTransitEventBus<BillingDbContext>(builder.Configuration, cfg =>
     {
         cfg.AddConsumers(typeof(Billing.Infrastructure.ServiceCollectionExtensions).Assembly);
     });
@@ -780,7 +686,8 @@ Set `MessagingFramework` in `appsettings.json` or environment variables:
 
 ```json
 {
-  "MessagingFramework": "MassTransit",
+  "MessageBroker": "RabbitMq",
+  "MessagingFramework": "Wolverine",
   "Logging": {
     "LogLevel": {
       "Default": "Information",
@@ -793,7 +700,7 @@ Set `MessagingFramework` in `appsettings.json` or environment variables:
 
 > **Why Both Consumers Can Coexist in the Same Assembly**
 >
-> MassTransit only registers classes explicitly added via `AddConsumer<T>()`. Wolverine only scans assemblies passed to `Discovery.IncludeAssembly()`. Since only one framework is active at a time (controlled by `MessagingFramework` config), the other framework's handlers are just unused classes in the assembly — they don't cause conflicts.
+> MassTransit's `AddConsumers(assembly)` registers every `IConsumer<T>` in the assembly (or only the types passed to `AddConsumer<T>()` when you register explicitly). Wolverine only scans assemblies passed to `Discovery.IncludeAssembly()`, and only picks up methods whose first parameter is an `IIntegrationEvent`. Since only one framework is active at a time (controlled by `MessagingFramework` config), the other framework's handlers are just unused classes in the assembly — they don't cause conflicts.
 >
 > To switch frameworks, simply change the `MessagingFramework` configuration value and restart the service. No code changes needed.
 
@@ -801,8 +708,8 @@ Set `MessagingFramework` in `appsettings.json` or environment variables:
 >
 > | Switching to | Delete these stale queues |
 > |---|---|
-> | **Wolverine** | MassTransit consumer queues (e.g., `billing-patient-created` if MassTransit named it that, or the full consumer type name) |
-> | **MassTransit** | `billing-patient-created`, `billing-patient-created_error` (Wolverine's explicit listener queues) |
+> | **Wolverine** | The MassTransit consumer queue for `PatientCreatedIntegrationEvent` (MassTransit's endpoint name for the consumer) |
+> | **MassTransit** | The Wolverine conventional queue `IntegrationEvents.Scheduling.PatientCreatedIntegrationEvent`, plus `billing-patient-created` / `billing-patient-created_error` if the interop listener was ever enabled |
 >
 > For local development with Aspire, the simplest option is to recreate the RabbitMQ container for a clean broker state.
 
@@ -818,7 +725,7 @@ Set `MessagingFramework` in `appsettings.json` or environment variables:
 
 .NET Aspire orchestrates the services. Register Billing.WebApi in the AppHost.
 
-**AppHost/Program.cs**:
+**Simplified, historical — current file: `Aspire.AppHost/AppHost.cs`** (it also fans out `MessagingFramework` and `MessageBroker` and launches the Vue app):
 
 ```csharp
 var builder = DistributedApplication.CreateBuilder(args);
@@ -1054,7 +961,7 @@ public record PatientActivatedIntegrationEvent : IntegrationEventBase { ... }
    |                                                                   |
    |  Queues:                                                          |
    |    +-- scheduling-patient-created (Scheduling context, if any)    |
-   |    +-- billing-patient-created (Billing context) ----------------->+ 4.
+   |    +-- Billing consumer queue (Wolverine: IntegrationEvents.Scheduling.PatientCreatedIntegrationEvent) ->+ 4.
    +------------------------------------------------------------------+
         |
         v

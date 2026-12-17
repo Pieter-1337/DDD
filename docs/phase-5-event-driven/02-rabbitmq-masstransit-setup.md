@@ -1,7 +1,5 @@
 # RabbitMQ & MassTransit Setup
 
-> **Historical material.** This page was written when the repo could run MassTransit next to Wolverine. MassTransit was removed in issue #37: version 9 is commercially licensed and version 8 reportedly only receives security patches and critical fixes until the end of 2026 (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). Wolverine is now the only messaging framework. The concepts here still apply, but the code and configuration do not match the repo any more. For the current setup see [RabbitMQ with Wolverine](03-rabbitmq-wolverine-setup.md), [Transactional Outbox with Wolverine](08b-transactional-outbox-wolverine.md) and [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md).
-
 This document provides a complete guide for setting up MassTransit as a messaging framework for event-driven communication between bounded contexts. MassTransit is a mature .NET service bus abstraction that provides enterprise messaging patterns out of the box.
 
 ---
@@ -90,14 +88,14 @@ This setup separates messaging concerns across multiple projects, following Clea
 All events are:
 - Published to RabbitMQ via MassTransit
 - Defined in `Shared/IntegrationEvents/`
-- Queued in command handlers via `_uow.QueueIntegrationEvent()`
-- Published after `SaveChangesAsync()` succeeds
+- Queued in domain-event handlers via `_uow.QueueIntegrationEvent()`
+- Written to the outbox inside `SaveChangesAsync()`; delivered to the broker after the commit (historical wording for this MassTransit-era tutorial; the current flow is in [08b](./08b-transactional-outbox-wolverine.md))
 
 | Project | Purpose | Contains |
 |---------|---------|----------|
 | **BuildingBlocks.Application/Messaging** | Application-layer abstractions | `IEventBus`, `IIntegrationEvent`, `IntegrationEventBase` |
 | **BuildingBlocks.Application/Interfaces** | Unit of work with event queuing | `IUnitOfWork.QueueIntegrationEvent()` |
-| **BuildingBlocks.Infrastructure.MassTransit** | MassTransit provider | `MassTransitEventBus`, `AddMassTransitEventBus()` extension |
+| **BuildingBlocks.Infrastructure.MassTransit** | MassTransit provider (opt-in) | `MassTransitEventBus`, `AddMassTransitEventBus<TDbContext>()` extension |
 | **Shared/IntegrationEvents** | Integration event definitions | `PatientCreatedIntegrationEvent`, etc. |
 | **[BC].Infrastructure/Consumers/MassTransit** | MassTransit consumers | Handles incoming integration events |
 | **[BC].WebApi** | Composition root | MassTransit registration with consumer discovery |
@@ -140,10 +138,10 @@ public interface IIntegrationEvent
 ### Publishing Flow
 
 1. Command handler creates entity
-2. Command handler calls `_uow.QueueIntegrationEvent(new PatientCreatedIntegrationEvent(...))`
+2. The domain-event handler calls `_uow.QueueIntegrationEvent(new PatientCreatedIntegrationEvent(...))`
 3. Command handler calls `await _uow.SaveChangesAsync()`
 4. `SaveChangesAsync()` commits the database transaction
-5. After successful commit, queued integration events are published to RabbitMQ via `IEventBus`
+5. Queued integration events are written to the outbox before the save and delivered to RabbitMQ after the commit
 
 This ensures events are only published if the database save succeeds.
 
@@ -153,7 +151,7 @@ MassTransit is registered in `WebApplications/Scheduling.WebApi/Program.cs`
 
 ```csharp
 // WebApplications/Scheduling.WebApi/Program.cs
-builder.Services.AddMassTransitEventBus(builder.Configuration, configure =>
+builder.Services.AddMassTransitEventBus<SchedulingDbContext>(builder.Configuration, configure =>
 {
     configure.AddConsumers(typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly);
 });
@@ -241,7 +239,7 @@ The `IEventBus` abstraction allows swapping messaging providers without changing
 
 **Current setup** (MassTransit + RabbitMQ):
 ```csharp
-builder.Services.AddMassTransitEventBus(builder.Configuration, configure =>
+builder.Services.AddMassTransitEventBus<SchedulingDbContext>(builder.Configuration, configure =>
 {
     configure.AddConsumers(typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly);
 });
@@ -368,8 +366,8 @@ namespace BuildingBlocks.Application.Messaging;
 /// </summary>
 public abstract record IntegrationEventBase : IIntegrationEvent
 {
-    public Guid EventId { get; } = Guid.NewGuid();
-    public DateTime OccurredOn { get; } = DateTime.UtcNow;
+    public Guid EventId { get; init; } = Guid.NewGuid(); // init: the consumer must receive the sender's id
+    public DateTime OccurredOn { get; init; } = DateTime.UtcNow;
 }
 ```
 
@@ -478,7 +476,8 @@ public static class MassTransitExtensions
 
             x.UsingRabbitMq((context, cfg) =>
             {
-                var rabbitMqSettings = configuration.GetSection("RabbitMQ");
+                // Historical: this RabbitMQ: section fallback was removed. ConnectionStrings:messaging is now required (docs/SETUP.md).
+                    var rabbitMqSettings = configuration.GetSection("RabbitMQ");
 
                 cfg.Host(
                     rabbitMqSettings["Host"] ?? "localhost",
@@ -536,7 +535,7 @@ Register in `WebApplications/Scheduling.WebApi/Program.cs` (the composition root
 using BuildingBlocks.Infrastructure.MassTransit.Configuration;
 
 // Add MassTransit for event-driven messaging
-builder.Services.AddMassTransitEventBus(builder.Configuration, configure =>
+builder.Services.AddMassTransitEventBus<SchedulingDbContext>(builder.Configuration, configure =>
 {
     // Register consumers from bounded context assemblies
     configure.AddConsumers(typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly);
@@ -548,11 +547,12 @@ builder.Services.AddMassTransitEventBus(builder.Configuration, configure =>
 To support switching messaging frameworks at runtime, use a configuration setting:
 
 ```csharp
+// Historical: the default is now Wolverine (ADR-0005). Use MessagingFrameworkSelector.Resolve(builder.Configuration).
 var messagingFramework = builder.Configuration.GetValue<string>("MessagingFramework") ?? "MassTransit";
 
 if (messagingFramework == "MassTransit")
 {
-    builder.Services.AddMassTransitEventBus(builder.Configuration, configure =>
+    builder.Services.AddMassTransitEventBus<SchedulingDbContext>(builder.Configuration, configure =>
     {
         configure.AddConsumers(typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly);
     });
@@ -1003,13 +1003,13 @@ You've set up the messaging infrastructure following Clean Architecture and Depe
 **Event publishing:**
 - All events go through RabbitMQ via MassTransit
 - All events get durability, retry, and dead-letter queues
-- MediatR is used for CQRS (commands/queries)
+- The in-house mediator (same API shape as MediatR, see [ADR-0005](../adr/0005-in-house-mediator-and-framework-switch.md)) is used for CQRS (commands/queries)
 
 **Publishing flow:**
 1. Command handler creates entity
-2. Command handler queues integration event: `_uow.QueueIntegrationEvent(new PatientCreatedIntegrationEvent(...))`
+2. The domain-event handler queues integration event: `_uow.QueueIntegrationEvent(new PatientCreatedIntegrationEvent(...))`
 3. Command handler saves: `await _uow.SaveChangesAsync()`
-4. After successful database commit, queued events are published to RabbitMQ
+4. After successful database commit, the outbox is flushed and queued events are delivered to RabbitMQ
 
 **Framework registration:**
 - Registered in the WebApi host (`Scheduling.WebApi/Program.cs`) — the composition root where all infrastructure gets wired up
@@ -1024,7 +1024,7 @@ You've set up the messaging infrastructure following Clean Architecture and Depe
 This architecture ensures:
 - **Durability**: All events persisted to message broker
 - **Dependency Inversion**: Application layer depends on `IEventBus`, not on MassTransit
-- **Transactional Publishing**: Events only published after successful database commit
+- **Transactional Publishing**: Events are written to the outbox with the data and delivered only after the database commit
 - **Provider Swappability**: Swap messaging providers by implementing `IEventBus` with an alternative provider
 
 **See Also:**

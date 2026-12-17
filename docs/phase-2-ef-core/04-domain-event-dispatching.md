@@ -1,12 +1,10 @@
 # Domain Event Dispatching
 
-> **Current dispatch model, with some history.** Domain events are dispatched by `IDomainEventDispatcher` (from `EfCoreUnitOfWork`) and integration events go through the Wolverine outbox. This page was first written with MediatR and MassTransit; MediatR was removed in issue #37 (version 13+ is commercially licensed, 12.x is frozen) and MassTransit went with it. Where a sentence or sample still says MediatR, MassTransit or `INotificationHandler`, read it as history. For the current mediator see [Wolverine as the Mediator](../phase-3-cqrs/06-wolverine-mediator.md) and [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md).
-
 ## Overview
 
-This document explains how domain events are dispatched via IDomainEventDispatcher during `SaveChangesAsync()`, and how the unit of work hands integration events to the bus. Domain events enable internal decoupling within a bounded context and serve as the bridge to integration events.
+This document explains how domain events are dispatched in-process (`IDomainEventDispatcher`) during `SaveChangesAsync()`, and how the unit of work hands integration events to the bus. Domain events enable internal decoupling within a bounded context and serve as the bridge to integration events.
 
-**Pattern:** Command handlers are kept clean (just entity operations + save). Domain event handlers listen for domain events via IDomainEventDispatcher and queue integration events for cross-bounded context communication.
+**Pattern:** Command handlers are kept clean (just entity operations + save). Domain event handlers listen for domain events through `IDomainEventDispatcher` and queue integration events for cross-bounded context communication.
 
 ---
 
@@ -89,7 +87,7 @@ SaveChangesAsync() (no transaction)
 
 ### Step 1: EfCoreUnitOfWork with Domain Event Dispatching
 
-The UnitOfWork collects domain events from entities, dispatches them via IDomainEventDispatcher, hands integration events to the bus, and owns the transaction and the post-commit flush.
+The UnitOfWork collects domain events from entities, dispatches them through `IDomainEventDispatcher`, hands integration events to the bus, and owns the transaction and the post-commit flush.
 
 Location: `BuildingBlocks/BuildingBlocks.Infrastructure.EfCore/EfCoreUnitOfWork.cs`
 
@@ -152,8 +150,11 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
             }
         }
 
-        throw new InvalidOperationException(
-            $"Domain events were still being raised after {MaxDomainEventRounds} dispatch rounds; ...");
+        if (HasPendingDomainEvents())
+        {
+            throw new InvalidOperationException(
+                $"Domain events were still being raised after {MaxDomainEventRounds} dispatch rounds; ...");
+        }
     }
 
     // PublishIntegrationEventsToOutboxAsync: while the queue is non-empty, call
@@ -164,9 +165,9 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
 ```
 
 Key points:
-- Domain events dispatch BEFORE the database save, in rounds. Each round publishes everything pending, and the loop ends when no entity has events left. The cap is `MaxDomainEventRounds` (`EfCoreUnitOfWork.cs:26`).
+- Domain events dispatch BEFORE the database save, in rounds. Each round publishes everything pending, and the loop ends when no entity has events left. The cap is the `MaxDomainEventRounds` constant in `EfCoreUnitOfWork.cs`.
 - A domain event is removed from its entity only after its handler returns. A failing handler leaves that event, and the ones after it, on the entity.
-- Integration events go to `IEventBus.PublishAsync` one at a time, inside `SaveChangesAsync()`, before the database save. An event leaves the queue only after its publish returns. Nothing is sent to RabbitMQ from this call. With Wolverine the message is buffered in the outbox.
+- Integration events go to `IEventBus.PublishAsync` one at a time, inside `SaveChangesAsync()`, before the database save. An event leaves the queue only after its publish returns. Nothing is sent to RabbitMQ from this call. With Wolverine the message is buffered in the outbox. With MassTransit the call is `IPublishEndpoint.Publish`, which is what the bus outbox intercepts (see [08a](../phase-5-event-driven/08a-transactional-outbox-masstransit.md)).
 - Any exception from the unit of work rolls back, including `ValidationException`.
 - Rollback clears the queue and the change tracker first. If the rollback itself throws, the failure is logged and the original exception is kept.
 - Commit comes first. The Wolverine flush runs after the commit. If it fails, the error is logged with `LogError` and not thrown.
@@ -175,7 +176,7 @@ Key points:
 
 ## Nested Transaction Support
 
-`EfCoreUnitOfWork` keeps a depth counter for nested `Begin`/`Close` calls on the same unit of work. The database transaction starts at depth 0 -> 1, and is committed or rolled back only when the depth returns to 0. A transactional command dispatched through the bus from inside another one does not reach this counter: it gets its own unit of work, and `TransactionMiddleware` rejects it (see [Wolverine as the Mediator](../phase-3-cqrs/06-wolverine-mediator.md)).
+When a command handler calls another command through the mediator, both go through `TransactionBehavior`. `EfCoreUnitOfWork` keeps a depth counter. The database transaction starts at depth 0 -> 1, and is committed or rolled back only when the depth returns to 0.
 
 ### How Nesting Works
 
@@ -239,29 +240,28 @@ For detailed examples and usage guidance, see [Pipeline Behaviors - Nested Trans
 
 ## Domain Event Handlers
 
-Domain event handlers implement `IDomainEventHandler<T>` (`BuildingBlocks/BuildingBlocks.Application/DomainEvents/IDomainEventHandler.cs`). They are internal to the bounded context and resolved from the unit of work's scope, not from the message bus. They are responsible for:
+Domain event handlers implement `IDomainEventHandler<T>` (`BuildingBlocks.Application/DomainEvents`). They are responsible for:
 1. Internal side effects (logging, auditing, cache invalidation)
 2. Queueing integration events for cross-bounded context communication
 
 ### Example: PatientCreatedEventHandler
 
 ```csharp
-// Scheduling.Application/Patients/EventHandlers/PatientCreatedEventHandler.cs
+// Core/Scheduling/Scheduling.Application/Patients/EventHandlers/PatientCreatedEventHandler.cs
+using BuildingBlocks.Application.DomainEvents;
 using BuildingBlocks.Application.Interfaces;
+using IntegrationEvents.Scheduling;
 using Microsoft.Extensions.Logging;
 using Scheduling.Domain.Patients.Events;
-using Shared.IntegrationEvents.Scheduling;
 
 namespace Scheduling.Application.Patients.EventHandlers;
 
-public class PatientCreatedEventHandler : IDomainEventHandler<PatientCreatedEvent>
+internal class PatientCreatedEventHandler : IDomainEventHandler<PatientCreatedEvent>
 {
     private readonly ILogger<PatientCreatedEventHandler> _logger;
     private readonly IUnitOfWork _unitOfWork;
 
-    public PatientCreatedEventHandler(
-        ILogger<PatientCreatedEventHandler> logger,
-        IUnitOfWork unitOfWork)
+    public PatientCreatedEventHandler(ILogger<PatientCreatedEventHandler> logger, IUnitOfWork unitOfWork)
     {
         _logger = logger;
         _unitOfWork = unitOfWork;
@@ -270,41 +270,42 @@ public class PatientCreatedEventHandler : IDomainEventHandler<PatientCreatedEven
     public Task Handle(PatientCreatedEvent notification, CancellationToken cancellationToken)
     {
         // 1. Internal side effect: logging
-        _logger.LogInformation("Patient created: {PatientId}", notification.PatientId);
+        _logger.LogInformation("Patient created: {PatientId} - {FirstName} {LastName}",
+            notification.PatientId, notification.FirstName, notification.LastName);
 
         // 2. Queue integration event for cross-BC communication
-        _unitOfWork.QueueIntegrationEvent(new PatientCreatedIntegrationEvent
-        {
-            PatientId = notification.PatientId,
-            Email = notification.Email,
-            FullName = $"{notification.FirstName} {notification.LastName}",
-            DateOfBirth = notification.DateOfBirth
-        });
+        _unitOfWork.QueueIntegrationEvent(new PatientCreatedIntegrationEvent(
+            notification.PatientId,
+            notification.FirstName,
+            notification.LastName,
+            notification.Email,
+            notification.DateOfBirth));
 
         return Task.CompletedTask;
     }
 }
 ```
 
+The integration event records are positional (`PatientCreatedIntegrationEvent(Guid PatientId, string FirstName, string LastName, string Email, DateTime DateOfBirth)`), not object-initialized. The domain event is `PatientCreatedEvent` (`OccurredOn`, not `OccurredAt`).
+
 ### Example: PatientSuspendedEventHandler
 
 ```csharp
-// Scheduling.Application/Patients/EventHandlers/PatientSuspendedEventHandler.cs
+// Core/Scheduling/Scheduling.Application/Patients/EventHandlers/PatientSuspendedEventHandler.cs
+using BuildingBlocks.Application.DomainEvents;
 using BuildingBlocks.Application.Interfaces;
+using IntegrationEvents.Scheduling;
 using Microsoft.Extensions.Logging;
 using Scheduling.Domain.Patients.Events;
-using Shared.IntegrationEvents.Scheduling;
 
 namespace Scheduling.Application.Patients.EventHandlers;
 
-public class PatientSuspendedEventHandler : IDomainEventHandler<PatientSuspendedEvent>
+internal class PatientSuspendedEventHandler : IDomainEventHandler<PatientSuspendedEvent>
 {
     private readonly ILogger<PatientSuspendedEventHandler> _logger;
     private readonly IUnitOfWork _unitOfWork;
 
-    public PatientSuspendedEventHandler(
-        ILogger<PatientSuspendedEventHandler> logger,
-        IUnitOfWork unitOfWork)
+    public PatientSuspendedEventHandler(ILogger<PatientSuspendedEventHandler> logger, IUnitOfWork unitOfWork)
     {
         _logger = logger;
         _unitOfWork = unitOfWork;
@@ -312,43 +313,37 @@ public class PatientSuspendedEventHandler : IDomainEventHandler<PatientSuspended
 
     public Task Handle(PatientSuspendedEvent notification, CancellationToken cancellationToken)
     {
-        _logger.LogInformation(
-            "Handling PatientSuspendedEvent for patient {PatientId}",
-            notification.PatientId);
-
-        // Internal side effect: audit log, cache invalidation, etc.
+        _logger.LogInformation("Patient suspended: {PatientId} - Reason: {Reason}",
+            notification.PatientId, notification.Reason);
 
         // Queue integration event for cross-BC communication
-        _unitOfWork.QueueIntegrationEvent(new PatientSuspendedIntegrationEvent
-        {
-            PatientId = notification.PatientId,
-            SuspendedAt = notification.OccurredAt
-        });
+        _unitOfWork.QueueIntegrationEvent(new PatientSuspendedIntegrationEvent(notification.PatientId));
 
         return Task.CompletedTask;
     }
 }
 ```
 
+`PatientSuspendedEvent` carries a `Reason` as well as the patient id. The integration event carries only the id, so the reason stays inside the context.
+
 ### Example: PatientActivatedEventHandler
 
 ```csharp
-// Scheduling.Application/Patients/EventHandlers/PatientActivatedEventHandler.cs
+// Core/Scheduling/Scheduling.Application/Patients/EventHandlers/PatientActivatedEventHandler.cs
+using BuildingBlocks.Application.DomainEvents;
 using BuildingBlocks.Application.Interfaces;
+using IntegrationEvents.Scheduling;
 using Microsoft.Extensions.Logging;
 using Scheduling.Domain.Patients.Events;
-using Shared.IntegrationEvents.Scheduling;
 
 namespace Scheduling.Application.Patients.EventHandlers;
 
-public class PatientActivatedEventHandler : IDomainEventHandler<PatientActivatedEvent>
+internal class PatientActivatedEventHandler : IDomainEventHandler<PatientActivatedEvent>
 {
     private readonly ILogger<PatientActivatedEventHandler> _logger;
     private readonly IUnitOfWork _unitOfWork;
 
-    public PatientActivatedEventHandler(
-        ILogger<PatientActivatedEventHandler> logger,
-        IUnitOfWork unitOfWork)
+    public PatientActivatedEventHandler(ILogger<PatientActivatedEventHandler> logger, IUnitOfWork unitOfWork)
     {
         _logger = logger;
         _unitOfWork = unitOfWork;
@@ -356,18 +351,10 @@ public class PatientActivatedEventHandler : IDomainEventHandler<PatientActivated
 
     public Task Handle(PatientActivatedEvent notification, CancellationToken cancellationToken)
     {
-        _logger.LogInformation(
-            "Handling PatientActivatedEvent for patient {PatientId}",
-            notification.PatientId);
-
-        // Internal side effect: audit log, cache invalidation, etc.
+        _logger.LogInformation("Patient activated: {PatientId}", notification.PatientId);
 
         // Queue integration event for cross-BC communication
-        _unitOfWork.QueueIntegrationEvent(new PatientActivatedIntegrationEvent
-        {
-            PatientId = notification.PatientId,
-            ActivatedAt = notification.OccurredAt
-        });
+        _unitOfWork.QueueIntegrationEvent(new PatientActivatedIntegrationEvent(notification.PatientId));
 
         return Task.CompletedTask;
     }
@@ -377,22 +364,21 @@ public class PatientActivatedEventHandler : IDomainEventHandler<PatientActivated
 ### Example: PatientDeletedEventHandler
 
 ```csharp
-// Scheduling.Application/Patients/EventHandlers/PatientDeletedEventHandler.cs
+// Core/Scheduling/Scheduling.Application/Patients/EventHandlers/PatientDeletedEventHandler.cs
+using BuildingBlocks.Application.DomainEvents;
 using BuildingBlocks.Application.Interfaces;
+using IntegrationEvents.Scheduling;
 using Microsoft.Extensions.Logging;
 using Scheduling.Domain.Patients.Events;
-using Shared.IntegrationEvents.Scheduling;
 
 namespace Scheduling.Application.Patients.EventHandlers;
 
-public class PatientDeletedEventHandler : IDomainEventHandler<PatientDeletedEvent>
+internal class PatientDeletedEventHandler : IDomainEventHandler<PatientDeletedEvent>
 {
     private readonly ILogger<PatientDeletedEventHandler> _logger;
     private readonly IUnitOfWork _unitOfWork;
 
-    public PatientDeletedEventHandler(
-        ILogger<PatientDeletedEventHandler> logger,
-        IUnitOfWork unitOfWork)
+    public PatientDeletedEventHandler(ILogger<PatientDeletedEventHandler> logger, IUnitOfWork unitOfWork)
     {
         _logger = logger;
         _unitOfWork = unitOfWork;
@@ -400,9 +386,7 @@ public class PatientDeletedEventHandler : IDomainEventHandler<PatientDeletedEven
 
     public Task Handle(PatientDeletedEvent notification, CancellationToken cancellationToken)
     {
-        _logger.LogInformation(
-            "Handling PatientDeletedEvent for patient {PatientId}",
-            notification.PatientId);
+        _logger.LogInformation("Patient deleted: {PatientId}", notification.PatientId);
 
         // Queue integration event for cross-BC communication
         _unitOfWork.QueueIntegrationEvent(new PatientDeletedIntegrationEvent(notification.PatientId));
@@ -423,16 +407,18 @@ This project uses domain event handlers to queue integration events. This keeps 
 ### The Pattern
 
 ```csharp
-// 1. Entity raises domain event during state change
-public static Patient Create(string firstName, string lastName, string email, DateTime dateOfBirth)
+// 1. Entity raises a domain event during the state change (abridged from Patient.Create)
+public static Patient Create(string firstName, string lastName, string email, DateTime dateOfBirth,
+    string? phoneNumber = null, PatientStatus? status = null)
 {
-    var patient = new Patient { /* ... */ };
+    var patient = new Patient { Id = Guid.NewGuid(), /* ... */ };
     patient.AddDomainEvent(new PatientCreatedEvent(
-        patient.Id, email, firstName, lastName, dateOfBirth));
+        patient.Id, patient.FirstName, patient.LastName, patient.Email, patient.DateOfBirth));
     return patient;
 }
 
 // 2. Command handler is clean - just entity operations + save
+//    (CreatePatientCommandHandler in the codebase; it also parses the status and returns a response)
 public async Task<Guid> Handle(CreatePatientCommand cmd, CancellationToken ct)
 {
     var patient = Patient.Create(
@@ -443,33 +429,7 @@ public async Task<Guid> Handle(CreatePatientCommand cmd, CancellationToken ct)
     return patient.Id;
 }
 
-// 3. Domain event handler queues integration event
-public class PatientCreatedEventHandler : IDomainEventHandler<PatientCreatedEvent>
-{
-    private readonly ILogger<PatientCreatedEventHandler> _logger;
-    private readonly IUnitOfWork _unitOfWork;
-
-    public PatientCreatedEventHandler(ILogger<PatientCreatedEventHandler> logger, IUnitOfWork unitOfWork)
-    {
-        _logger = logger;
-        _unitOfWork = unitOfWork;
-    }
-
-    public Task Handle(PatientCreatedEvent notification, CancellationToken cancellationToken)
-    {
-        _logger.LogInformation("Patient created: {PatientId}", notification.PatientId);
-
-        _unitOfWork.QueueIntegrationEvent(new PatientCreatedIntegrationEvent
-        {
-            PatientId = notification.PatientId,
-            Email = notification.Email,
-            FullName = $"{notification.FirstName} {notification.LastName}",
-            DateOfBirth = notification.DateOfBirth
-        });
-
-        return Task.CompletedTask;
-    }
-}
+// 3. Domain event handler queues the integration event (PatientCreatedEventHandler, shown above)
 ```
 
 ### Benefits
@@ -563,8 +523,8 @@ TransactionBehavior
     +-- SuspendPatientCommandHandler
     |       |
     |       +-- patient.Suspend()
-    |       +-- _uow.QueueIntegrationEvent(...)
-    |       +-- _uow.SaveChangesAsync() --> EXCEPTION!
+    |       +-- _uow.SaveChangesAsync() --> dispatches PatientSuspendedEvent; the
+    |       |       PatientSuspendedEventHandler queues the integration event; then EXCEPTION!
     |
     +-- CloseTransactionAsync(exception)
             |
@@ -589,7 +549,7 @@ public async Task Handle_ShouldQueueIntegrationEvent()
     var mockUow = new Mock<IUnitOfWork>();
     var handler = new PatientSuspendedEventHandler(_logger, mockUow.Object);
 
-    var domainEvent = new PatientSuspendedEvent(Guid.NewGuid());
+    var domainEvent = new PatientSuspendedEvent(Guid.NewGuid(), "Test reason");
 
     // Act
     await handler.Handle(domainEvent, CancellationToken.None);
@@ -645,7 +605,8 @@ public async Task SaveChangesAsync_ShouldPublishQueuedEvents()
 {
     // Arrange
     var mockEventBus = new Mock<IEventBus>();
-    var uow = new EfCoreUnitOfWork<TestContext>(_context, mockEventBus.Object, mediator: _mediator);
+    // Constructor: (context, eventBus, commitStrategy, domainEventDispatcher, logger); the last three are optional
+    var uow = new EfCoreUnitOfWork<TestContext>(_context, mockEventBus.Object);
 
     var integrationEvent = new PatientSuspendedIntegrationEvent { PatientId = Guid.NewGuid() };
     uow.QueueIntegrationEvent(integrationEvent);
@@ -667,11 +628,15 @@ public async Task SaveChangesAsync_ShouldPublishQueuedEvents()
 ```
 BuildingBlocks/
 +-- BuildingBlocks.Domain/
-|   +-- IDomainEvent.cs              <- Marker interface
-|   +-- IHasDomainEvents.cs          <- Interface for entities with events
-|   +-- DomainEventBase.cs           <- Base record
+|   +-- Entity.cs                    <- Holds the DomainEvents list (AddDomainEvent / RemoveDomainEvent)
+|   +-- Events/
+|       +-- IDomainEvent.cs          <- Marker interface (OccurredOn)
+|       +-- IHasDomainEvents.cs      <- Interface the UnitOfWork scans for
 |
 +-- BuildingBlocks.Application/
+|   +-- DomainEvents/
+|   |   +-- IDomainEventDispatcher.cs
+|   |   +-- IDomainEventHandler.cs
 |   +-- Interfaces/
 |   |   +-- IUnitOfWork.cs           <- Includes QueueIntegrationEvent()
 |   +-- Messaging/
@@ -684,7 +649,7 @@ BuildingBlocks/
 Core/Scheduling/
 +-- Scheduling.Domain/
 |   +-- Patients/
-|       +-- Patient.cs               <- Implements IHasDomainEvents
+|       +-- Patient.cs               <- Inherits Entity (so IHasDomainEvents)
 |       +-- Events/
 |           +-- PatientCreatedEvent.cs
 |           +-- PatientSuspendedEvent.cs
@@ -714,7 +679,7 @@ Shared/
 
 - [ ] `EfCoreUnitOfWork` collects domain events from entities
 - [ ] Domain events removed from entities only after their handler succeeds
-- [ ] Domain events dispatched via IDomainEventDispatcher before the save, until none remain
+- [ ] Domain events dispatched via `IDomainEventDispatcher` before the save, until none remain
 - [ ] Integration events handed to `IEventBus` during `SaveChangesAsync()`, after domain events
 - [ ] Domain event handlers can queue integration events
 - [ ] A failing handler or a `ValidationException` rolls the command back
@@ -727,13 +692,13 @@ You now have:
 - EF Core DbContext with proper configuration
 - Generic Repository and UnitOfWork
 - Database migrations
-- **Domain event dispatching via IDomainEventDispatcher**
-- **Integration event publishing via the Wolverine outbox** (MassTransit in the original phase; removed in #37)
+- **Domain event dispatching via `IDomainEventDispatcher`**
+- **Integration event publishing via `IEventBus`** (Wolverine by default; MassTransit is selectable with `MessagingFramework`)
 
 **Next: Phase 3 - CQRS Pattern**
 
 We'll implement:
 - Commands and Command Handlers
 - Queries and Query Handlers
-- Pipeline behaviors (MediatR in the original phase; Wolverine middleware now)
+- Mediator pipeline behaviors
 - Validation with FluentValidation

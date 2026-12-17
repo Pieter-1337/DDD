@@ -17,7 +17,7 @@ Isolated tests of a single class. Three shapes:
 2. **Domain entity** — no base class; exercise `Create` + named mutators + raised events.
 3. **Domain-event handler** — no base class; manual Moq mocks + `Verify`.
 
-For handler tests through the Wolverine pipeline against a real (SQLite) DB, use `ddd-backend-integration-test` instead.
+For handler-through-the-mediator tests against a real (SQLite) DB, use `ddd-backend-integration-test` instead.
 
 ## Conventions
 - Test project: `Core/<Context>/<Context>.Tests` (Scheduling's is `Scheduling.Domain.Tests`, assembly `Scheduling.Tests`).
@@ -29,7 +29,7 @@ For handler tests through the Wolverine pipeline against a real (SQLite) DB, use
 - Method naming: `Scenario_Expectation` / `Invalid_When_X` / `Valid_When_X` / `Handle_Should_X`. Arrange-Act-Assert comments.
 - Assertions: **Shouldly** (`result.ShouldBe(...)`, `x.ShouldBeTrue()`, `.ShouldThrowAsync<T>()`).
 - Mocks: **Moq** (`Mock<IRepository<T>>`, `Mock<IUnitOfWork>`).
-- Test data: entities via the per-aggregate `Builder` (calls `Create(...)`); request/response DTOs via NBuilder `Builder<T>.CreateNew().With(...).Build()` (NBuilder can't set private setters on entities).
+- Test data: entities via the aggregate's `Create(...)` factory (there is no `Builders/` folder in the repo today); request/response DTOs via NBuilder `Builder<T>.CreateNew().With(...).Build()` (NBuilder can't set private setters on entities).
 - Validator assertions use `result.Errors.ShouldContainValidation(propertyName, errorCode)` from `ValidatorTestBase` — `errorCode` is either a built-in rule constant (`VALIDATION_NOT_NULL_VALIDATOR`, `VALIDATION_EMAIL_VALIDATOR`, …) or a custom `ErrorCode.X.Value`.
 - Run with `dotnet test DDD.sln` (or the specific test project).
 
@@ -43,7 +43,6 @@ For handler tests through the Wolverine pipeline against a real (SQLite) DB, use
 Each context has a `<Context>ValidatorTestBase : ValidatorTestBase` that registers the application assembly and wires repository mocks onto `UnitOfWorkMock`. If it doesn't exist yet, create `Core/<Context>/<Context>.Tests/<Context>ValidatorTestBase.cs`:
 
 ```csharp
-using System.Linq.Expressions;
 using BuildingBlocks.Application.Interfaces;
 using BuildingBlocks.Tests;
 using Microsoft.Extensions.DependencyInjection;
@@ -59,7 +58,7 @@ public abstract class <Context>ValidatorTestBase : ValidatorTestBase
 
     protected override void RegisterServices(IServiceCollection services)
     {
-        services.Add<Context>Application(); // registers validators (incl. internal) and domain-event handlers
+        services.Add<Context>Application(); // registers handlers + validators (incl. internal)
 
         <Aggregate>RepositoryMock = new Mock<IRepository<<Aggregate>>>();
         UnitOfWorkMock.Setup(u => u.RepositoryFor<<Aggregate>>())
@@ -68,7 +67,7 @@ public abstract class <Context>ValidatorTestBase : ValidatorTestBase
 
     protected void Setup<Aggregate>Exists(bool exists = true) =>
         <Aggregate>RepositoryMock
-            .Setup(r => r.ExistsAsync(It.IsAny<Expression<Func<<Aggregate>, bool>>>(), It.IsAny<CancellationToken>()))
+            .Setup(r => r.ExistsAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(exists);
 }
 ```
@@ -81,6 +80,7 @@ public abstract class <Context>ValidatorTestBase : ValidatorTestBase
 
 ```csharp
 using BuildingBlocks.Enumerations;
+using BuildingBlocks.Tests;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Shouldly;
 using <Context>.Application.<Aggregates>.Commands;
@@ -203,7 +203,7 @@ public class <Aggregate>CreatedEventHandlerTests
 }
 ```
 
-(Match the real handler's constructor — `PatientCreatedEventHandler` takes `(ILogger<...>, IUnitOfWork)`. Domain-event handlers are `internal`; the Application csproj grants `<Context>.Tests` access via `InternalsVisibleTo`, so the test can construct them directly.)
+(Match the real handler's constructor — `PatientCreatedEventHandler` takes `(ILogger<...>, IUnitOfWork)`.)
 
 ## Step 6 — Run
 

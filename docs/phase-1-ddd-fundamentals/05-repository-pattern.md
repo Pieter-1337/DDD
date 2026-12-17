@@ -74,10 +74,10 @@ The repository infrastructure lives in the shared `BuildingBlocks` projects and 
 
 ### Step 1: IEntityBase interface (in BuildingBlocks.Domain)
 
-Location: `BuildingBlocks/BuildingBlocks.Domain/Interfaces/IEntityBase.cs`
+Location: `BuildingBlocks/BuildingBlocks.Domain/IEntityBase.cs`
 
 ```csharp
-namespace BuildingBlocks.Domain.Interfaces;
+namespace BuildingBlocks.Domain;
 
 public interface IEntityBase
 {
@@ -89,34 +89,34 @@ public interface IEntityBase
 
 ### Step 2: IEntityDto interface (in BuildingBlocks.Application)
 
-Location: `BuildingBlocks.Application/IEntityDto.cs`
+Location: `BuildingBlocks/BuildingBlocks.Application/Interfaces/IEntityDto.cs`
 
 ```csharp
 using System.Linq.Expressions;
 
-namespace BuildingBlocks.Application;
+namespace BuildingBlocks.Application.Interfaces;
 
 public interface IEntityDto<TEntity, TDto> where TDto : IEntityDto<TEntity, TDto>
 {
-    static abstract Expression<Func<TEntity, TDto>> Projection { get; }
-    static abstract TDto FromEntity(TEntity entity);
+    static abstract Expression<Func<TEntity, TDto>> Project { get; }
+    static abstract TDto ToDto(TEntity entity);
 }
 ```
 
 **Key points:**
 - Uses C# 11 static abstract interface members
-- `Projection` - Expression for EF Core to translate to SQL (efficient)
-- `FromEntity` - For in-memory mapping when entity is already loaded
+- `Project` - Expression for EF Core to translate to SQL (efficient)
+- `ToDto` - For in-memory mapping when entity is already loaded
 
 ### Step 3: Generic repository interface (in BuildingBlocks.Application)
 
-Location: `BuildingBlocks.Application/IRepository.cs`
+Location: `BuildingBlocks/BuildingBlocks.Application/Interfaces/IRepository.cs`
 
 ```csharp
 using System.Linq.Expressions;
-using BuildingBlocks.Domain.Interfaces;
+using BuildingBlocks.Domain;
 
-namespace BuildingBlocks.Application;
+namespace BuildingBlocks.Application.Interfaces;
 
 public interface IRepository<TEntity> where TEntity : class, IEntityBase
 {
@@ -140,12 +140,12 @@ public interface IRepository<TEntity> where TEntity : class, IEntityBase
 
 ### Step 4: Unit of Work interface (in BuildingBlocks.Application)
 
-Location: `BuildingBlocks.Application/IUnitOfWork.cs`
+Location: `BuildingBlocks/BuildingBlocks.Application/Interfaces/IUnitOfWork.cs`
 
 ```csharp
-using BuildingBlocks.Domain.Interfaces;
+using BuildingBlocks.Domain;
 
-namespace BuildingBlocks.Application;
+namespace BuildingBlocks.Application.Interfaces;
 
 public interface IUnitOfWork
 {
@@ -156,7 +156,7 @@ public interface IUnitOfWork
 
 **Key points:**
 - `RepositoryFor<T>()` - Get a repository for any entity type dynamically
-- `SaveChangesAsync()` - Dispatches domain events, writes queued integration events to the outbox, then saves the changes. Inside a transaction the commit happens when the outermost transaction closes; a save outside a transaction commits immediately
+- `SaveChangesAsync()` - Commits all changes and publishes queued events
 
 ### Step 5: Why interfaces are in Application layer?
 
@@ -180,7 +180,7 @@ Infrastructure: Repository, UnitOfWork (implementations)
 Example usage in an Application layer handler:
 
 ```csharp
-using BuildingBlocks.Application;
+using BuildingBlocks.Application.Interfaces;
 using Scheduling.Domain.Patients;
 
 public class CreatePatientHandler
@@ -220,7 +220,7 @@ var patientDto = await _unitOfWork
     .FirstOrDefaultAsDtoAsync<PatientDto>(p => p.Id == id, ct);
 ```
 
-This uses the `Projection` expression from the DTO, which EF Core translates to SQL.
+This uses the `Project` expression from the DTO, which EF Core translates to SQL.
 
 ---
 
@@ -248,8 +248,8 @@ Repositories work with domain entities or project to DTOs. The `IEntityDto` cons
 
 ## Verification Checklist
 
-- [ ] `IEntityBase` interface exists in `BuildingBlocks/BuildingBlocks.Domain/Interfaces/`
-- [ ] `IEntityDto<TEntity, TDto>` interface exists in `BuildingBlocks.Application/`
+- [ ] `IEntityBase` interface exists in `BuildingBlocks/BuildingBlocks.Domain/`
+- [ ] `IEntityDto<TEntity, TDto>` interface exists in `BuildingBlocks.Application/Interfaces/`
 - [ ] `IRepository<TEntity>` interface exists in `BuildingBlocks.Application/`
 - [ ] `IUnitOfWork` interface exists in `BuildingBlocks.Application/`
 - [ ] Application layer can use `IUnitOfWork` to access repositories
@@ -262,25 +262,24 @@ Repositories work with domain entities or project to DTOs. The `IEntityDto` cons
 BuildingBlocks/
 +-- BuildingBlocks.Domain/                 <- Pure domain abstractions
 |   +-- Entity.cs
-|   +-- Interfaces/
-|       +-- IEntityBase.cs                 <- Only marker interface
+|   +-- IEntityBase.cs                     <- Only marker interface
 |
 +-- BuildingBlocks.Application/            <- Application layer contracts
 |   +-- Interfaces/
 |   |   +-- IRepository.cs                 <- Repository interface
 |   |   +-- IUnitOfWork.cs                 <- Unit of Work interface
+|   |   +-- IEntityDto.cs                  <- DTO projection interface
 |   +-- Messaging/
 |   |   +-- IEventBus.cs                   <- Event publishing abstraction
 |   |   +-- IIntegrationEvent.cs           <- Event marker interface
 |   |   +-- IntegrationEventBase.cs        <- Base class for events
-|   +-- IEntityDto.cs                      <- DTO projection interface
 |
 +-- BuildingBlocks.Infrastructure.EfCore/  <- EF Core implementations
     +-- EfCoreRepository.cs
     +-- EfCoreUnitOfWork.cs
 ```
 
-**Note:** Integration events are written to the Wolverine outbox and sent to the broker (RabbitMQ or Azure Service Bus). See [Wolverine as the Mediator](../phase-3-cqrs/06-wolverine-mediator.md) and the Phase 5 documentation.
+**Note:** Integration events are published through `IEventBus`. The implementation is Wolverine by default, or MassTransit when `MessagingFramework` says so, with RabbitMQ or Azure Service Bus as the broker. See Phase 5 documentation for details.
 
 ---
 

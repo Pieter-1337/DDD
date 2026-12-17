@@ -279,7 +279,7 @@ Each frontend gets its own BFF.
 | **Business logic** | Duplicates domain rules | Domain layer in backend APIs |
 | **Data validation** | Commands already validated | FluentValidation in Application layer |
 | **Database access** | BFF should be stateless | Backend APIs via EF Core |
-| **Event publishing** | Domain events belong in aggregates | Domain layer → Wolverine (integration events) |
+| **Event publishing** | Domain events belong in aggregates | Domain layer → MassTransit |
 | **Authorization logic** | BFF checks roles, not business rules | Domain layer (aggregate invariants) |
 
 ### Example: What Goes Where

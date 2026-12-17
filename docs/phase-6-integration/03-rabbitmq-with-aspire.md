@@ -1,7 +1,5 @@
 # RabbitMQ with .NET Aspire
 
-> **Historical material.** This page was written when the repo used MediatR and MassTransit. Both were removed in issue #37 for licensing reasons; Wolverine is now the mediator and the only messaging framework. The concepts here still apply, but the code does not match the repo any more. See [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md) and [Wolverine as the Mediator](../phase-3-cqrs/06-wolverine-mediator.md).
-
 This document covers migrating RabbitMQ from docker-compose to .NET Aspire, simplifying configuration and gaining automatic connection string injection, health checks, and dashboard integration.
 
 **Key Insight:** MassTransit is already your RabbitMQ client. You don't need `Aspire.RabbitMQ.Client` - it would create a redundant second connection. Instead, configure MassTransit to read the connection string that Aspire injects.
@@ -75,7 +73,7 @@ AppHost (Orchestrator)
 Add the hosting package to the AppHost.
 
 ```bash
-cd DDD.AppHost
+cd Aspire.AppHost
 dotnet add package Aspire.Hosting.RabbitMQ
 ```
 
@@ -90,7 +88,7 @@ Verify `Directory.Packages.props` contains:
 
 ### Step 2: Add RabbitMQ to AppHost
 
-Update `DDD.AppHost/Program.cs`:
+Update `Aspire.AppHost/AppHost.cs`:
 
 **Before (without RabbitMQ):**
 ```csharp
@@ -138,6 +136,7 @@ Update `BuildingBlocks.Infrastructure.MassTransit/MassTransitExtensions.cs`:
 
 **Before:**
 ```csharp
+// Historical snippet (removed config-section fallback). Current code: BuildingBlocks/BuildingBlocks.Infrastructure.MassTransit/MassTransitExtensions.cs
 public static IServiceCollection AddMassTransitEventBus(
     this IServiceCollection services,
     IConfiguration configuration,
@@ -172,6 +171,7 @@ public static IServiceCollection AddMassTransitEventBus(
 
 **After:**
 ```csharp
+// Historical snippet (removed config-section fallback). Current code: BuildingBlocks/BuildingBlocks.Infrastructure.MassTransit/MassTransitExtensions.cs
 public static IServiceCollection AddMassTransitEventBus(
     this IServiceCollection services,
     IConfiguration configuration,
@@ -276,13 +276,13 @@ MassTransit's `cfg.Host(new Uri(connectionString))` parses this format directly.
 
 ## 5. Health Checks
 
-### MassTransit Provides Built-In Health Checks
+### Broker health check (MassTransit path only)
 
-MassTransit automatically registers health checks for RabbitMQ when you add the event bus. No additional packages or configuration needed.
+On the MassTransit path, the library registers its own bus health checks. This repo adds nothing on top of that, and the Wolverine path has no broker health check configured. The WebApi hosts register a SQL Server check (`AddHealthChecks()` in `WebApplications/*/Program.cs`).
 
 When you call:
 ```csharp
-builder.Services.AddMassTransitEventBus(builder.Configuration, configure =>
+builder.Services.AddMassTransitEventBus<TDbContext>(builder.Configuration, configure =>
 {
     configure.AddConsumers(typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly);
 });
@@ -382,7 +382,7 @@ For local development convenience, we override the default random password with 
 
 ### AppHost Configuration
 
-Update `DDD.AppHost/Program.cs` to use a parameterized password:
+Update `Aspire.AppHost/AppHost.cs` to use a parameterized password:
 
 ```csharp
 var builder = DistributedApplication.CreateBuilder(args);
@@ -423,7 +423,7 @@ This way, secrets set via `--project Aspire.AppHost` are also available to WebAp
 dotnet user-secrets set "Parameters:messaging-password" "guest" --project Aspire.AppHost
 
 # SQL Server connection string (used by WebApi directly, not managed by Aspire)
-dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Data Source=MSI;Initial Catalog=DDD;Integrated Security=true;MultipleActiveResultSets=true;TrustServerCertificate=True" --project Aspire.AppHost
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Data Source=(localdb)\MSSQLLocalDB;Initial Catalog=DDD;Integrated Security=true;TrustServerCertificate=True" --project WebApplications\Scheduling.WebApi
 ```
 
 This keeps connection strings and credentials **out of `appsettings.json`** and out of source control.
@@ -525,7 +525,7 @@ This keeps the target in the file for reference but prevents it from running. If
 ```json
 {
   "ConnectionStrings": {
-    "DefaultConnection": "Data Source=MSI;Initial Catalog=DDD;Integrated Security=true;MultipleActiveResultSets=true;TrustServerCertificate=True"
+    "DefaultConnection": "Data Source=(localdb)\\MSSQLLocalDB;Initial Catalog=DDD;Integrated Security=true;TrustServerCertificate=True"
   },
   "RabbitMQ": {
     "Host": "localhost",
@@ -567,7 +567,7 @@ This keeps the target in the file for reference but prevents it from running. If
 ```csharp
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddMassTransitEventBus(builder.Configuration, configure =>
+builder.Services.AddMassTransitEventBus<TDbContext>(builder.Configuration, configure =>
 {
     configure.AddConsumers(typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly);
 });
@@ -581,7 +581,7 @@ app.Run();
 var builder = WebApplication.CreateBuilder(args);
 
 // MassTransit reads Aspire connection string automatically
-builder.Services.AddMassTransitEventBus(builder.Configuration, configure =>
+builder.Services.AddMassTransitEventBus<TDbContext>(builder.Configuration, configure =>
 {
     configure.AddConsumers(typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly);
 });
@@ -593,7 +593,7 @@ app.Run();
 
 **What changed?**
 - MassTransit now reads `configuration.GetConnectionString("messaging")` internally
-- Health checks are provided by MassTransit (no separate client needed)
+- On the MassTransit path, the bus health checks come from the library (no separate client needed). The Wolverine path has no broker check configured here.
 - Added health endpoint mapping for monitoring
 
 **Wolverine Program.cs**:
@@ -656,7 +656,7 @@ dotnet run --project WebApi
 **After:**
 ```bash
 # Just press F5 in Visual Studio or:
-dotnet run --project DDD.AppHost
+dotnet run --project Aspire.AppHost
 
 # Everything starts automatically
 # Dashboard shows all services
@@ -737,16 +737,16 @@ RabbitMQ logs are visible in:
 
 ```bash
 # Run AppHost (starts all services)
-dotnet run --project DDD.AppHost
+dotnet run --project Aspire.AppHost
 
 # View Aspire Dashboard
 # URL shown in console output, e.g., https://localhost:17178
 
-# Check container status
-docker ps | grep rabbitmq
+# Check container status (Aspire names it messaging-s{slot}; slot 1 on the main checkout)
+docker ps | grep messaging-s
 
 # View RabbitMQ logs
-docker logs ddd-rabbitmq
+docker logs messaging-s1
 ```
 
 ---
@@ -756,12 +756,12 @@ docker logs ddd-rabbitmq
 - [ ] `Aspire.Hosting.RabbitMQ` added to AppHost
 - [ ] Password parameter configured with `AddParameter("messaging-password")`
 - [ ] RabbitMQ added to AppHost with `AddRabbitMQ("messaging", password: messagingPassword)`
-- [ ] User secret set: `dotnet user-secrets set "Parameters:messaging-password" "guest" --project DDD.AppHost`
+- [ ] User secret set: `dotnet user-secrets set "Parameters:messaging-password" "guest" --project Aspire.AppHost`
 - [ ] Management plugin enabled with `WithManagementPlugin()`
 - [ ] WebApi references messaging with `.WithReference(messaging)`
 - [ ] WebApi waits for messaging with `.WaitFor(messaging)`
 - [ ] MassTransit reads Aspire connection string via `configuration.GetConnectionString("messaging")`
-- [ ] Health checks accessible at `/health` endpoint (provided by MassTransit)
+- [ ] Health checks accessible at `/health` endpoint (MassTransit path: bus checks from the library; Wolverine path: SQL Server check only)
 - [ ] RabbitMQ Management UI accessible via Aspire Dashboard with guest/guest credentials
 - [ ] Application starts successfully via F5 on AppHost
 - [ ] Messages publish and consume correctly
@@ -775,7 +775,7 @@ Migrating RabbitMQ to Aspire provides:
 
 1. **Simplified configuration** - No manual connection strings in appsettings.json
 2. **Automatic container management** - No more `docker-compose up -d`
-3. **Built-in health checks** - MassTransit provides health checks out of the box
+3. **Health checks** - Aspire adds the RabbitMQ health check on the AppHost side; on the MassTransit path the bus adds its own check
 4. **Integrated dashboard** - View all services, logs, and endpoints in one place
 5. **Service discovery** - Connection strings injected automatically via `.WithReference()`
 6. **Consistent developer experience** - Same workflow for all infrastructure

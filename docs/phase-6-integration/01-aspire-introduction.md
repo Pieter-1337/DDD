@@ -182,7 +182,7 @@ Aspire provides pre-built integrations for common services. Each integration:
 **Note on this project's approach:**
 - **SQL Server** is NOT managed by Aspire - it uses direct connection strings from user secrets
 - **RabbitMQ** is orchestrated by Aspire using `Aspire.Hosting.RabbitMQ`
-- Wolverine is the messaging framework. It connects to the broker named by `MessageBroker` (RabbitMQ or Azure Service Bus) through the injected `messaging` connection string.
+- Wolverine is the default RabbitMQ client (MassTransit is the opt-in alternative). Either way, no separate `Aspire.RabbitMQ.Client` package is needed
 
 **Example - RabbitMQ integration (this project):**
 
@@ -198,12 +198,8 @@ var webApi = builder.AddProject<Projects.Scheduling_WebApi>("scheduling-webapi")
 
 ```csharp
 // In WebApplications/Scheduling.WebApi/Program.cs
-// Wolverine reads the Aspire-injected 'messaging' connection string and the MessageBroker setting
-builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingDbContext.WolverineSchema,
-[
-    typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
-    typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly
-]);
+// The framework reads the Aspire-injected connection string (ConnectionStrings:messaging) automatically
+builder.AddWolverineEventBus<BillingDbContext>(connectionString, "wolverine_billing");   // default; MassTransit: AddMassTransitEventBus<TDbContext>(...)
 ```
 
 ---
@@ -211,14 +207,11 @@ builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingD
 ## How Aspire Fits Our Architecture
 
 Our current architecture uses:
-- **Scheduling bounded context** with CQRS (Wolverine as the mediator)
-- **Wolverine** for commands, queries and integration events
-- **RabbitMQ** or Azure Service Bus as message broker (`MessageBroker`)
-
+- **Scheduling bounded context** with CQRS (in-house mediator, same API shape as MediatR, see [ADR-0005](../adr/0005-in-house-mediator-and-framework-switch.md))
+- **MassTransit** for messaging
+- **RabbitMQ** as message broker
 - **SQL Server** for persistence
 - **Docker Compose** for local infrastructure
-
-> MassTransit and MediatR were removed in issue #37; Wolverine is the only messaging framework and the in-process mediator. See [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md). The diagrams and code samples below predate that change.
 
 ### Current Project Structure
 
@@ -226,12 +219,12 @@ Our current architecture uses:
 DDD/
 +-- Core/Scheduling/
 |   +-- Scheduling.Domain/
-|   +-- Scheduling.Application/     # Command/query handlers (Wolverine)
-|   +-- Scheduling.Infrastructure/  # EF Core, Wolverine consumers
+|   +-- Scheduling.Application/     # mediator commands/queries
+|   +-- Scheduling.Infrastructure/  # EF Core, MassTransit consumers
 |
 +-- BuildingBlocks/
 |   +-- BuildingBlocks.Application/
-|   +-- BuildingBlocks.Infrastructure.Wolverine/
+|   +-- BuildingBlocks.Infrastructure.MassTransit/
 |   +-- BuildingBlocks.Infrastructure.EfCore/
 |
 +-- WebApplications/Scheduling.WebApi/  # ASP.NET Core API
@@ -249,7 +242,7 @@ DDD/
 |
 +-- BuildingBlocks/
 |   +-- BuildingBlocks.Application/
-|   +-- BuildingBlocks.Infrastructure.Wolverine/
+|   +-- BuildingBlocks.Infrastructure.MassTransit/
 |   +-- BuildingBlocks.Infrastructure.EfCore/
 |
 +-- WebApplications/Scheduling.WebApi/  # References ServiceDefaults
@@ -269,9 +262,9 @@ DDD/
 |-----------|--------------|-------------|
 | **RabbitMQ** | docker-compose, manual connection string | Aspire container with injected connection string |
 | **SQL Server** | appsettings.json | **Still uses direct connection via user secrets (NOT managed by Aspire)** |
-| **Wolverine** | `AddWolverineMessaging` in Program.cs | Same, reads the Aspire-injected `messaging` connection string |
+| **MassTransit** | Configure in Program.cs | Same, reads Aspire-injected RabbitMQ connection string |
 | **EF Core** | Configure in Program.cs | Same, reads connection string from user secrets |
-| **Health Checks** | Manual setup | Automatic from ServiceDefaults, plus the SQL Server check in each host's Program.cs |
+| **Health Checks** | Manual setup | Automatic from ServiceDefaults + MassTransit |
 | **Logging** | Serilog to console/file | Same, but visible in dashboard |
 
 ---
@@ -515,7 +508,7 @@ Before starting Phase 6:
 - **Docker Desktop** - For running container resources (RabbitMQ, SQL Server, Redis, etc.)
 - **Visual Studio 2022 17.9+** or **VS Code with C# Dev Kit**
 - **Aspire Project Templates** - Install via `dotnet new install Aspire.ProjectTemplates`
-- **Completed Phase 5** - Event-Driven Architecture with RabbitMQ (the MassTransit code from that phase has since been removed; see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md))
+- **Completed Phase 5** - Event-Driven Architecture with MassTransit/RabbitMQ
 
 > **Note**: Starting with Aspire 9, the .NET Aspire workload (`dotnet workload install aspire`) is no longer required. Aspire is now distributed entirely through NuGet packages and `dotnet new` templates, simplifying the installation process.
 

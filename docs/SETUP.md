@@ -55,8 +55,6 @@ sqllocaldb start MSSQLLocalDB
 
 Each DbContext gets its own `__EFMigrationsHistory` table — safe to share one database (the `DDD` case) or use one per context (the `IdentityDb` case).
 
-> **Design-time broker setting.** The Scheduling and Billing hosts resolve the message broker while they are being built, so `dotnet ef` needs a `messaging` connection string even though it never connects to it. Outside the AppHost, set one for the shell first: `$env:ConnectionStrings__messaging = "amqp://guest:guest@localhost:5672"; $env:MessageBroker = "RabbitMq"`.
-
 ```powershell
 # DDD database — Scheduling + Billing bounded contexts
 dotnet ef database update --project Core\Scheduling\Scheduling.Infrastructure --startup-project WebApplications\Scheduling.WebApi
@@ -67,6 +65,8 @@ dotnet ef database update --context IdentityDbContext        --project WebApplic
 dotnet ef database update --context ConfigurationDbContext   --project WebApplications\Identity.WebApi --startup-project WebApplications\Identity.WebApi
 dotnet ef database update --context PersistedGrantDbContext  --project WebApplications\Identity.WebApi --startup-project WebApplications\Identity.WebApi
 ```
+
+> **Scheduling and Billing migrations at startup.** In the Development environment, `DatabaseMigrator` (`WebApplications/Scheduling.WebApi/DatabaseMigrator.cs`, and the Billing equivalent) runs `MigrateAsync` for its own DbContext when the WebApi starts, so the `dotnet ef database update` commands above are only needed outside Development. Wolverine's outbox tables (`wolverine_scheduling`, `wolverine_billing`) are built on startup in Development too (`Wolverine:AutoBuildMessageStorageOnStartup` defaults to `CreateOrUpdate` there and `None` elsewhere; see `BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/WolverineExtensions.cs`).
 
 > **Why three commands for Identity.WebApi?** Three DbContexts (`IdentityDbContext`, `ConfigurationDbContext`, `PersistedGrantDbContext`) live in the project. `dotnet ef` requires `--context` whenever more than one is present.
 
@@ -90,52 +90,59 @@ New-Item -ItemType Directory -Force C:\SharedKeys\DDD
 
 The `docker-compose.yml` at the repo root is kept as a fallback for CI/CD or running without Aspire.
 
-### Selecting the broker locally — one AppHost knob
+### Selecting broker & framework locally — two AppHost knobs
 
-Under the AppHost, **one parameter is the single source of truth** for the broker in local dev,
-and it is **fanned out to both services** so they cannot drift:
+Under the AppHost, **two parameters are the single source of truth** for local dev, and each
+is **fanned out to both services** so they cannot drift:
 
 | Knob (AppHost config) | Default | Controls | Fanned to services as |
 | --- | --- | --- | --- |
 | `Parameters:messaging-broker` (or env `ASPIRE_MESSAGING_BROKER`) | `RabbitMq` | which container the AppHost provisions **and** each service's transport | `MessageBroker` |
+| `Parameters:messaging-framework` (or env `ASPIRE_MESSAGING_FRAMEWORK`) | `Wolverine` | which messaging library each service runs (`MassTransit` is the opt-in alternative, ADR-0005) | `MessagingFramework` |
 
-Set the knob on the **AppHost only** — the AppHost injects the resolved value into both
-`Scheduling.WebApi` and `Billing.WebApi` via `WithEnvironment(...)`, so flipping it moves
+Set a knob on the **AppHost only** — the AppHost injects the resolved value into both
+`Scheduling.WebApi` and `Billing.WebApi` via `WithEnvironment(...)`, so flipping one value moves
 the provisioned broker container *and* both services together. You no longer set `MessageBroker`
-per service for a local AppHost run. Wolverine is the messaging framework on either broker; there is no framework switch.
-Both WebApi `appsettings.json` files default `MessageBroker` to `RabbitMq`, the same as the AppHost, so the transport choice matches.
-
-A host started **on its own** (outside the AppHost) additionally needs `ConnectionStrings:messaging`, which `AddWolverineMessaging` requires and the AppHost normally injects. It is deliberately not committed to `appsettings.json` (connection strings come from user-secrets or environment, like `DefaultConnection`; the old `RabbitMQ:` section is no longer read). For example, with the docker-compose RabbitMQ:
-
-```powershell
-dotnet user-secrets set "ConnectionStrings:messaging" "amqp://<user>:<password>@localhost:5672" --project WebApplications/Scheduling.WebApi
-dotnet user-secrets set "ConnectionStrings:messaging" "amqp://<user>:<password>@localhost:5672" --project WebApplications/Billing.WebApi
-```
-
-For `MessageBroker=AzureServiceBus` use the Service Bus connection string instead.
-
-### Wolverine tables outside Development
-
-Wolverine's durable inbox/outbox tables (`wolverine_scheduling.*`, `wolverine_billing.*`) are created automatically **only in Development** (`AutoBuildMessageStorageOnStartup`). EF migrations do not create them. In any other environment provision them at deploy time, before the first start, with each host's Wolverine command line, e.g. `dotnet run --project WebApplications/Scheduling.WebApi -- resources setup` and `dotnet run --project WebApplications/Billing.WebApi -- resources setup` (against the target environment's configuration). Alternatively set `Wolverine:AutoBuildMessageStorageOnStartup` (see [08b](phase-5-event-driven/08b-transactional-outbox-wolverine.md)). Without the tables, outbox and inbox writes fail.
+or `MessagingFramework` per service for a local AppHost run.
 
 > **Other deployments are unchanged.** The env injection happens **only when the AppHost launches
 > the services**. Production (and any non-AppHost run) starts each service from its own config
-> files / user-secrets, so `MessageBroker` remains **per-service config** there — the AppHost is
-> just a local-dev config *source* supplying an aligned value, not a second production mechanism
-> (consistent with [ADR-0001](adr/0001-message-broker-selection.md) and
-> [ADR-0003](adr/0003-native-wolverine-flow-and-framework-alignment.md), as amended by
-> [ADR-0004](adr/0004-wolverine-only-messaging-and-mediator.md)).
+> files / user-secrets, so `MessageBroker` and `MessagingFramework` remain **per-service config**
+> there — the AppHost is just a local-dev config *source* supplying an aligned value, not a second
+> production mechanism (consistent with [ADR-0001](adr/0001-message-broker-selection.md) and
+> [ADR-0003](adr/0003-native-wolverine-flow-and-framework-alignment.md)).
 
-The framework × broker matrix in [phase 5](phase-5-event-driven/09-broker-framework-matrix.md) describes the removed MassTransit/Wolverine interop and is historical.
+**Which combinations work, fail, or are not wired** is recorded in the **[supported framework ×
+broker matrix](phase-5-event-driven/09-broker-framework-matrix.md)** — read it before switching.
 
 ```powershell
-# Azure Service Bus emulator (the AppHost fans MessageBroker out to both services):
+# Default: Wolverine→Wolverine on RabbitMQ. Nothing to set.
+
+# MassTransit on RabbitMQ (opt-in):
+dotnet user-secrets set "Parameters:messaging-framework" MassTransit --project Aspire.AppHost
+#   (or: $env:ASPIRE_MESSAGING_FRAMEWORK = "MassTransit" before `dotnet run`)
+
+# Azure Service Bus emulator. Setting only the broker keeps the Wolverine default, so this runs
+# Wolverine→Wolverine on the emulator. ONE knob — the AppHost fans MessageBroker out to both services:
 dotnet user-secrets set "Parameters:messaging-broker" AzureServiceBus --project Aspire.AppHost
 ```
 
 The ASB emulator has **no management UI** (and is incompatible with the community Service Bus Explorer tools). Message-flow observability is the **Aspire dashboard's OpenTelemetry traces**.
 
-To switch back to the default, remove the AppHost secret or set `Parameters:messaging-broker` back to `RabbitMq`.
+To switch back to defaults, remove the AppHost secret(s) (or set `Parameters:messaging-broker` back to `RabbitMq` / `Parameters:messaging-framework` back to `Wolverine`).
+
+The RabbitMQ container's password comes from the AppHost parameter `messaging-password` (`AddParameter("messaging-password")` in `Aspire.AppHost/AppHostHelper.cs`), so it can be overridden with `dotnet user-secrets set "Parameters:messaging-password" <value> --project Aspire.AppHost`.
+
+### Running a service without the AppHost
+
+The AppHost is the only place that injects `ConnectionStrings:messaging`. A service started on its own (`dotnet run --project WebApplications\Scheduling.WebApi`, or `Billing.WebApi`) needs it in its own secrets. `MessageBroker` (`RabbitMq` in `appsettings.json`) and `MessagingFramework` (`Wolverine`) are read from the service's own config.
+
+```powershell
+dotnet user-secrets set "ConnectionStrings:messaging" "amqp://guest:guest@localhost:5672" --project WebApplications\Scheduling.WebApi
+dotnet user-secrets set "ConnectionStrings:messaging" "amqp://guest:guest@localhost:5672" --project WebApplications\Billing.WebApi
+```
+
+`BrokerSelector` fails at startup if `messaging` is missing or is not an AMQP URI for `RabbitMq`. The old `RabbitMQ:` config-section fallback is gone.
 
 ---
 
@@ -155,7 +162,7 @@ npm ci --prefix Frontend\Angular\Scheduling.AngularApp
 dotnet run --project Aspire.AppHost
 ```
 
-Aspire opens its dashboard and launches Identity, Scheduling, Billing, the Angular SPA, and RabbitMQ.
+Aspire opens its dashboard and launches Identity, Scheduling, Billing, the Angular SPA, the Vue SPA, and the broker container (RabbitMQ, or the ASB emulator when selected above). Container name: `messaging-s{slot}`.
 
 On first startup, `IdentitySeedData` runs and seeds the test users:
 

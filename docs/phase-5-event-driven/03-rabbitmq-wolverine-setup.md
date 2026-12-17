@@ -1,6 +1,6 @@
 # RabbitMQ + Wolverine Setup
 
-This document provides a complete guide for setting up Wolverine as the messaging framework for event-driven communication between bounded contexts. Wolverine is MIT-licensed and is the only messaging framework in this repo (MassTransit was removed, see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). It also serves as the in-process mediator for commands and queries.
+This document provides a complete guide for setting up Wolverine as a messaging framework for event-driven communication between bounded contexts. Wolverine is an MIT-licensed alternative to MassTransit that uses convention-based handler discovery and minimal configuration.
 
 ---
 
@@ -35,7 +35,7 @@ await _messageBus.PublishAsync(new PatientCreatedIntegrationEvent { ... });
 | **Method injection** | Dependencies can be injected into handler method parameters |
 | **No base classes** | Plain classes with `Handle()` methods |
 | **Auto-provisioning** | Automatically creates queues and exchanges. Outbox tables are created on startup in Development only by default (see [08b](./08b-transactional-outbox-wolverine.md#message-storage-outside-development)) |
-| **Transport support** | RabbitMQ and Azure Service Bus are wired in this repo (`MessageBroker`) |
+| **Transport support** | RabbitMQ, Azure Service Bus, Amazon SQS |
 | **Active maintenance** | Actively maintained by Jeremy Miller |
 
 ### Why RabbitMQ?
@@ -63,7 +63,7 @@ Wolverine provides:
 
 **Wolverine is MIT-licensed** — free forever for commercial and personal use. There are no licensing tiers, no production restrictions, and no cost changes planned.
 
-This is why Wolverine replaced MassTransit, which moved to commercial licensing (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)).
+This makes Wolverine a compelling alternative to messaging frameworks that have moved to commercial licensing models.
 
 > **Note**: For an alternative messaging framework with mature enterprise patterns and saga support, see [02-rabbitmq-masstransit-setup.md](./02-rabbitmq-masstransit-setup.md).
 
@@ -76,18 +76,18 @@ This setup separates messaging concerns across multiple projects, following Clea
 ### Core Principle
 
 All events are:
-- Published to the broker via Wolverine's outbox
+- Published to RabbitMQ via Wolverine
 - Defined in `Shared/IntegrationEvents/`
-- Queued in command handlers via `_uow.QueueIntegrationEvent()`
+- Queued in domain-event handlers via `_uow.QueueIntegrationEvent()`
 - Published after `SaveChangesAsync()` succeeds
 
 | Project | Purpose | Contains |
 |---------|---------|----------|
 | **BuildingBlocks.Application/Messaging** | Application-layer abstractions | `IEventBus`, `IIntegrationEvent`, `IntegrationEventBase` |
 | **BuildingBlocks.Application/Interfaces** | Unit of work with event queuing | `IUnitOfWork.QueueIntegrationEvent()` |
-| **BuildingBlocks.Infrastructure.Wolverine** | Wolverine provider | `WolverineDbContextEventBus<TDbContext>`, `AddWolverineMessaging<TDbContext>()` extension |
+| **BuildingBlocks.Infrastructure.Wolverine** | Wolverine provider | `WolverineDbContextEventBus<TDbContext>`, `AddWolverineEventBus<TDbContext>(connectionString, schemaName, configure)` extension |
 | **Shared/IntegrationEvents** | Integration event definitions | `PatientCreatedIntegrationEvent`, etc. |
-| **[BC].Infrastructure/Consumers** | Wolverine handlers | Handles incoming integration events |
+| **[BC].Infrastructure/Consumers/Wolverine** | Wolverine handlers | Handles incoming integration events |
 | **[BC].WebApi** | Composition root | Wolverine registration with Bounded context handlers |
 
 ### Key Interfaces
@@ -128,10 +128,10 @@ public interface IIntegrationEvent
 ### Publishing Flow
 
 1. Command handler creates entity
-2. Command handler calls `_uow.QueueIntegrationEvent(new PatientCreatedIntegrationEvent(...))`
+2. The domain-event handler calls `_uow.QueueIntegrationEvent(new PatientCreatedIntegrationEvent(...))`
 3. Command handler calls `await _uow.SaveChangesAsync()`
 4. `SaveChangesAsync()` commits the database transaction
-5. After successful commit, queued integration events are sent to the broker from the Wolverine outbox
+5. The queued events are written to the outbox before the save; after the commit they are delivered to RabbitMQ via `IEventBus` and the Wolverine outbox
 
 This ensures events are only published if the database save succeeds.
 
@@ -141,11 +141,12 @@ Wolverine is registered in `WebApplications/Scheduling.WebApi/Program.cs`
 
 ```csharp
 // WebApplications/Scheduling.WebApi/Program.cs
-builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingDbContext.WolverineSchema,
-[
-    typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
-    typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly
-]);
+builder.AddWolverineEventBus<SchedulingDbContext>(connectionString, "wolverine_scheduling", opts =>
+{
+    // Handler discovery is filtered by IIntegrationEvent in WolverineExtensions
+    // Just specify which assemblies to scan
+    opts.Discovery.IncludeAssembly(typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly);
+});
 ```
 
 ### What Lives Where
@@ -156,9 +157,9 @@ builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingD
 - `IntegrationEventBase` - base class with `EventId` and `OccurredOn`
 
 **BuildingBlocks.Infrastructure.Wolverine** provides:
-- `WolverineDbContextEventBus<TDbContext>` - implements the `IEventBus` abstraction by staging messages in the Wolverine outbox
-- `AddWolverineMessaging<TDbContext>()` - extension method for host registration
-- Transport chosen by `MessageBroker` (RabbitMQ or Azure Service Bus), with AutoProvision
+- `WolverineEventBus` - implements `IEventBus` abstraction
+- `AddWolverineEventBus<TDbContext>()` - extension method for host registration
+- RabbitMQ transport configuration with AutoProvision
 
 **Shared/IntegrationEvents** provides:
 - Integration event definitions (e.g., `PatientCreatedIntegrationEvent`)
@@ -166,10 +167,10 @@ builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingD
 
 **[BC].Infrastructure/Consumers/Wolverine** provides:
 - Wolverine handlers (e.g., `PatientCreatedHandler`)
-- These are discovered from the assemblies passed to `AddWolverineMessaging`. Domain-event handlers are excluded
+- These get discovered via `Discovery.IncludeAssembly(assembly)` and `CustomizeHandlerDiscovery()` filter
 
 **[BC].WebApi/Host** does:
-- Calls `AddWolverineMessaging<TDbContext>()` once
+- Calls `AddWolverineEventBus<TDbContext>()` once
 - Passes in assemblies containing handlers
 
 ### Project Structure Diagram
@@ -188,7 +189,7 @@ src/
 |   |
 |   +-- BuildingBlocks.Infrastructure.Wolverine/
 |       +-- WolverineEventBus.cs              # IEventBus implementation
-|       +-- WolverineExtensions.cs            # AddWolverineEventBus() extension
+|       +-- WolverineExtensions.cs            # AddWolverineEventBus<TDbContext>() extension
 |
 +-- Shared/
 |   +-- IntegrationEvents/                    # Integration event definitions
@@ -216,20 +217,29 @@ src/
 | **{BC}.Infrastructure** | Yes | Optional (only if using Wolverine-specific types) | Yes (handlers) |
 | **{BC}.WebApi** | Yes | Yes | No |
 
-> **Note**: Wolverine handlers are plain classes with no base class or interface dependency. In practice `{BC}.Infrastructure` does reference `BuildingBlocks.Infrastructure.Wolverine`: the Billing consumer dispatches with `InvokeCommandAsync`, an extension from that project.
+> **Note**: Unlike MassTransit, `{BC}.Infrastructure` does NOT need to reference `BuildingBlocks.Infrastructure.Wolverine` — Wolverine handlers are plain classes with no base class or interface dependency. The reference is only needed if you import Wolverine-specific types (like `Envelope`).
 
-### Broker Swappability
+### Provider Swappability
 
-The `IEventBus` abstraction keeps application code independent of the broker. The broker is chosen by `MessageBroker` (`RabbitMq` by default, or `AzureServiceBus`) together with the `messaging` connection string. Wolverine is the only messaging framework (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)), so there is no framework switch.
+The `IEventBus` abstraction allows swapping messaging providers without changing business logic. All application code depends on `IEventBus`, not on Wolverine directly.
 
-**Current setup** (Wolverine, broker from `MessageBroker`):
+**Current setup** (Wolverine + RabbitMQ):
 ```csharp
 // In WebApplications/Scheduling.WebApi/Program.cs
-builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingDbContext.WolverineSchema,
-[
-    typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
-    typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly
-]);
+builder.AddWolverineEventBus<SchedulingDbContext>(connectionString, "wolverine_scheduling", opts =>
+{
+    opts.Discovery.IncludeAssembly(typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly);
+});
+```
+
+**If switching to MassTransit** (historical: the project and `IEventBus` implementation already exist; switching is the `MessagingFramework` setting, with `MassTransit` as the value):
+1. Set `MessagingFramework` to `MassTransit` (AppHost: `Parameters:messaging-framework`)
+2. The host branch then calls the MassTransit registration:
+```csharp
+builder.Services.AddMassTransitEventBus<SchedulingDbContext>(builder.Configuration, configure =>
+{
+    configure.AddConsumers(typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly);
+});
 ```
 
 **No changes required in**:
@@ -270,11 +280,11 @@ dotnet add package WolverineFx.RabbitMQ
 dotnet add reference ../BuildingBlocks.Application
 ```
 
-Verify `Directory.Packages.props` contains (the repo is on WolverineFx 6.4.3; `WolverineFx.RuntimeCompilation` is required in 6.x):
+Verify `Directory.Packages.props` contains:
 ```xml
+<!-- Historical 4.12.2 snippet. Current: 6.4.3, plus WolverineFx.RuntimeCompilation (Directory.Packages.props) -->
 <PackageVersion Include="WolverineFx" Version="6.4.3" />
 <PackageVersion Include="WolverineFx.RabbitMQ" Version="6.4.3" />
-<PackageVersion Include="WolverineFx.RuntimeCompilation" Version="6.4.3" />
 ```
 
 ### Step 3: Set Up Project References
@@ -348,8 +358,8 @@ namespace BuildingBlocks.Application.Messaging;
 /// </summary>
 public abstract record IntegrationEventBase : IIntegrationEvent
 {
-    public Guid EventId { get; } = Guid.NewGuid();
-    public DateTime OccurredOn { get; } = DateTime.UtcNow;
+    public Guid EventId { get; init; } = Guid.NewGuid(); // init: the consumer must receive the sender's id
+    public DateTime OccurredOn { get; init; } = DateTime.UtcNow;
 }
 ```
 
@@ -374,8 +384,6 @@ public interface IUnitOfWork
 ```
 
 ### Step 5: Create Wolverine Implementation
-
-> **Superseded.** The repo no longer has `WolverineEventBus`. `IEventBus` is implemented by `WolverineDbContextEventBus<TDbContext>` (`BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/WolverineDbContextEventBus.cs`), which stages messages in the Wolverine outbox. The code below is the first version of this step.
 
 Create `BuildingBlocks.Infrastructure.Wolverine/WolverineEventBus.cs`:
 
@@ -439,8 +447,6 @@ public record PatientCreatedIntegrationEvent(
 See [02a-rabbitmq-docker-setup.md](./02a-rabbitmq-docker-setup.md) for the complete RabbitMQ Docker setup (docker-compose.yml, starting, verifying, Management UI access).
 
 ### Step 8: Configure Wolverine
-
-> **Superseded.** The current code is `AddWolverineMessaging<TDbContext>()` in `BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/WolverineExtensions.cs`. It picks the transport from `MessageBroker` (RabbitMQ or Azure Service Bus), sets up the SQL Server outbox, and applies the handler pipeline. The code below is the first version of this step.
 
 Create `BuildingBlocks.Infrastructure.Wolverine/WolverineExtensions.cs`:
 
@@ -532,21 +538,50 @@ using BuildingBlocks.Infrastructure.Wolverine;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Add Wolverine (in-process mediator and messaging, broker from MessageBroker)
-builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingDbContext.WolverineSchema,
-[
-    typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
-    typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly
-]);
+// Add Wolverine for event-driven messaging
+builder.AddWolverineEventBus<SchedulingDbContext>(connectionString, "wolverine_scheduling", opts =>
+{
+    // Handler discovery is filtered by IIntegrationEvent in WolverineExtensions
+    // Just specify which assemblies to scan
+    opts.Discovery.IncludeAssembly(typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly);
+});
 
 // ... rest of app configuration ...
 ```
 
-**Why register in the host?** The WebApi project is the composition root where all infrastructure gets wired up (DbContext, Wolverine, messaging, etc.).
+**Why register in the host?** The WebApi project is the composition root where all infrastructure gets wired up (DbContext, mediator, messaging, etc.).
 
-**Framework selection (removed)**
+**Optional: Framework selection via configuration**
 
-The `MessagingFramework` setting and the MassTransit branch were removed with ADR-0004. There is no framework switch to configure. The broker is chosen by `MessageBroker` (see "Broker Swappability" above).
+To support switching messaging frameworks at runtime, use a configuration setting:
+
+```csharp
+var messagingFramework = MessagingFrameworkSelector.Resolve(builder.Configuration); // defaults to Wolverine
+
+if (messagingFramework == "Wolverine")
+{
+    builder.AddWolverineEventBus<SchedulingDbContext>(connectionString, "wolverine_scheduling", opts =>
+    {
+        opts.Discovery.IncludeAssembly(typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly);
+    });
+}
+else
+{
+    // Alternative framework (e.g., MassTransit)
+    // See 02-rabbitmq-masstransit-setup.md
+    builder.Services.AddMassTransitEventBus<SchedulingDbContext>(builder.Configuration, cfg =>
+    {
+        cfg.AddConsumers(typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly);
+    });
+}
+```
+
+Add to `appsettings.json`:
+```json
+{
+  "MessagingFramework": "Wolverine"
+}
+```
 
 ### Step 9: Create Test Endpoint
 
@@ -573,13 +608,13 @@ Notice we inject `IEventBus` (abstraction) instead of `IMessageBus` (Wolverine-s
 
 ### Step 10: Create a Handler
 
-Create `Scheduling.Infrastructure/Consumers/PatientCreatedHandler.cs`:
+Create `Scheduling.Infrastructure/Consumers/Wolverine/PatientCreatedHandler.cs`:
 
 ```csharp
 using IntegrationEvents.Scheduling;
 using Microsoft.Extensions.Logging;
 
-namespace Scheduling.Infrastructure.Consumers;
+namespace Scheduling.Infrastructure.Consumers.Wolverine;
 
 /// <summary>
 /// Wolverine handler for PatientCreatedIntegrationEvent.
@@ -610,7 +645,7 @@ public class PatientCreatedHandler
 - **No interface required**: Plain class with a `Handle` method
 - **Direct message injection**: Message is injected directly as the first parameter
 - **Method injection**: Dependencies can be injected into the `Handle` method parameters (in addition to constructor injection)
-- **Automatic discovery**: No explicit registration needed - handlers are discovered by scanning the assemblies passed to `AddWolverineMessaging`
+- **Automatic discovery**: No explicit registration needed - handlers are discovered by scanning assemblies passed to `opts.Discovery.IncludeAssembly()`
 - **Handler naming**: By convention, handler classes should end with `Handler` (e.g., `PatientCreatedHandler` for `PatientCreatedIntegrationEvent`)
 
 **Handler method signature explained:**
@@ -628,7 +663,7 @@ public class PatientCreatedHandler
 2. **Run your application** and POST to `/test-publish`
 
 3. **Check RabbitMQ Management UI** at http://localhost:15672:
-   - **Queues tab**: Should show a queue named `patient-created-integration-event` (kebab-case from message type)
+   - **Queues tab**: Should show a queue named `IntegrationEvents.Scheduling.PatientCreatedIntegrationEvent` (the full message type name, under conventional routing)
    - **Exchanges tab**: Should show the exchange
    - **Messages**: Can be viewed in queue details
 
@@ -642,16 +677,28 @@ Wolverine discovers handlers by convention — no base class, no interface requi
 
 ### What Wolverine Does Under the Hood
 
-1. Scans the assemblies passed to `AddWolverineMessaging` (domain-event handlers excluded)
+1. Scans assemblies registered via `opts.Discovery.IncludeAssembly()` or filtered via `opts.Discovery.CustomizeHandlerDiscovery()`
 2. Looks for public classes with public `Handle`/`HandleAsync` methods
 3. Inspects the first parameter of `Handle()` to determine the message type
 4. Remaining parameters are resolved from DI (method injection)
-5. Queue names are derived from message type (kebab-case)
+5. Queue names are derived from the full message type name (conventional routing)
 6. Automatically wires up the handler to consume from that queue
 
-### Discovery and Routing
+### Recommended: Filter by IIntegrationEvent
 
-Discovery takes the public handler classes in the assemblies passed to `AddWolverineMessaging`. Domain-event handlers (`IDomainEventHandler<T>`) are excluded, because they run inside the unit of work (`UseBuildingBlocksPipeline`, `WolverineExtensions.cs`). The `IIntegrationEvent` check does not limit discovery. It limits broker routing: only integration events get a broker queue (`UseConventionalRouting(routing => routing.IncludeTypes(IsIntegrationEvent))`). Commands and queries are handled in-process and never reach the broker.
+```csharp
+opts.Discovery.CustomizeHandlerDiscovery(q =>
+{
+    q.Excludes.WithCondition("Non-IIntegrationEvent handlers", t =>
+        !t.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static)
+            .Any(m =>
+                m.Name is "Handle" or "HandleAsync" &&
+                m.GetParameters().FirstOrDefault()?.ParameterType
+                    .IsAssignableTo(typeof(IIntegrationEvent)) == true));
+});
+```
+
+This prevents accidental handler registration for non-event types (e.g., a class with `Handle(string message)` would NOT be registered).
 
 ### Handler Discovery Table
 
@@ -661,7 +708,7 @@ Discovery takes the public handler classes in the assemblies passed to `AddWolve
 | **Handler method signature** | `Task Handle(T message, ...)` |
 | **Handler base class/interface** | None — plain class |
 | **Dependency injection style** | Method injection + constructor injection |
-| **Queue naming** | `kebab-case` from message type |
+| **Queue naming** | Full message type name under `UseConventionalRouting()` |
 | **Handler naming** | Class name should end with `Handler` (e.g., `PatientCreatedHandler`) |
 
 ### Method Injection Examples
@@ -692,11 +739,11 @@ public class PatientCreatedHandler
     public Task Handle(
         PatientCreatedIntegrationEvent message,
         ILogger<PatientCreatedHandler> logger,  // Injected from DI
-        IMessageBus bus,                         // Injected from DI
+        IMediator mediator,                      // Injected from DI
         CancellationToken cancellationToken)     // Injected from DI
     {
         logger.LogInformation("Processing {PatientId}", message.PatientId);
-        return bus.InvokeCommandAsync(new SomeCommand(message.PatientId), cancellationToken);
+        return mediator.Send(new SomeCommand(message.PatientId), cancellationToken);
     }
 }
 ```
@@ -726,23 +773,39 @@ public class PatientCreatedHandler
 
 Wolverine has built-in retry and error handling policies.
 
-### Global Retry Policy (current: per chain)
+### Global Retry Policy
 
-The repo has no global retry rule. Wolverine also applies retry rules to inline `InvokeAsync` calls, so the rules are added per chain, only for `IIntegrationEvent` messages, in `IntegrationEventErrorPolicy`:
+The real global policy is set in `AddWolverineEventBus` (`BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/WolverineExtensions.cs`). It applies to both brokers:
 
 ```csharp
-chain.OnException<ValidationException>().MoveToErrorQueue();
-chain.OnException<ArgumentException>().MoveToErrorQueue();
-chain.OnAnyException().RetryWithCooldown(
+opts.OnException<ValidationException>().MoveToErrorQueue();
+opts.OnException<ArgumentException>().MoveToErrorQueue();
+opts.OnAnyException().RetryWithCooldown(
     TimeSpan.FromSeconds(1),
     TimeSpan.FromSeconds(5),
     TimeSpan.FromSeconds(15),
     TimeSpan.FromSeconds(30));
 ```
 
-### Per-Handler Retry Policy (not used in this repo)
+The earlier `SqlException` / `RetryTimes(3)` example is not the current policy. Discovery is filtered in the same method:
 
-The repo sets retry rules per chain in `IntegrationEventErrorPolicy`, see [Global Retry Policy](#global-retry-policy-current-per-chain) above.
+```csharp
+builder.UseWolverine(opts =>
+{
+    // Discovery
+    opts.Discovery.CustomizeHandlerDiscovery(q =>
+    {
+        q.Excludes.WithCondition("Non-IIntegrationEvent handlers", t =>
+            !t.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static)
+                .Any(m =>
+                    m.Name is "Handle" or "HandleAsync" &&
+                    m.GetParameters().FirstOrDefault()?.ParameterType
+                        .IsAssignableTo(typeof(IIntegrationEvent)) == true));
+    });
+});
+```
+
+### Per-Handler Retry Policy
 
 You can also configure retry policies per handler using attributes:
 
@@ -762,7 +825,13 @@ public class PatientCreatedHandler
 
 ### Dead Letter Queue
 
-In this repo, integration-event chains send `ValidationException` and `ArgumentException` to the error queue at once. Any other exception is retried with cooldowns (1s, 5s, 15s, 30s) and then sent to the error queue (`IntegrationEventErrorPolicy`). Commands and queries are not retried.
+Wolverine automatically moves failed messages to an error queue after retry exhaustion:
+
+```csharp
+opts.OnException<Exception>()
+    .RetryTimes(3)
+    .ThenMoveToErrorQueue(); // Default behavior
+```
 
 ---
 
@@ -772,9 +841,7 @@ Wolverine supports the transactional outbox pattern for guaranteed message deliv
 
 ---
 
-## 8. MassTransit Interoperability (removed)
-
-> **Removed.** The MassTransit interop bridge (`ListenToMassTransitQueue`, `PublishToMassTransitExchange`) was deleted with MassTransit (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). None of the code below exists in the repo. It is kept for the reasoning only.
+## 8. MassTransit Interoperability
 
 When migrating bounded contexts independently between messaging frameworks, you may need Wolverine to consume messages published by MassTransit (or vice versa). Wolverine has built-in support for this via `.UseMassTransitInterop()`.
 
@@ -872,6 +939,8 @@ This pattern is valuable for **incremental migration**:
 
 ### Reverse Direction: Wolverine → MassTransit
 
+> **Not wired in this repo.** The W→MT direction is not part of the supported matrix ([09](./09-broker-framework-matrix.md)). The MT→W listener (`ListenToMassTransitQueue`) is RabbitMQ-only and throws at startup on Azure Service Bus. In the current Billing host it is commented out (`Billing.WebApi/Program.cs`). The snippet below is the reference for re-testing the helper, not a live path.
+
 The interop works both ways. If a Wolverine service needs to publish messages that a MassTransit consumer can understand, apply `.UseMassTransitInterop()` to the **publishing** side:
 
 ```csharp
@@ -946,7 +1015,7 @@ public class WolverineIntegrationTests
         var host = await Host.CreateDefaultBuilder()
             .UseWolverine(opts =>
             {
-                opts.Discovery.IncludeAssembly(typeof(PatientCreatedHandler).Assembly);
+                opts.Discovery.IncludeAssembly(typeof(PatientCreatedIntegrationEventHandler).Assembly);
             })
             .StartAsync();
 
@@ -973,7 +1042,7 @@ For fast unit tests, use the in-memory transport:
 ```csharp
 builder.UseWolverine(opts =>
 {
-    opts.Discovery.IncludeAssembly(typeof(PatientCreatedHandler).Assembly);
+    opts.Discovery.IncludeAssembly(typeof(PatientCreatedIntegrationEventHandler).Assembly);
     // No RabbitMQ configuration - defaults to in-memory transport
 });
 ```
@@ -998,12 +1067,12 @@ Wolverine uses kebab-case naming derived from message type:
 
 ```
 Event: PatientCreatedIntegrationEvent
-  +-- Queue: patient-created-integration-event
+  +-- Queue: IntegrationEvents.Scheduling.PatientCreatedIntegrationEvent
 ```
 
 ### Queue Topology: Per-Type vs Per-Service
 
-Wolverine defaults to **per-message-type queues** — each event type gets its own queue (e.g., `patient-created-integration-event` for `PatientCreatedIntegrationEvent`). An alternative pattern is **per-service queues**, where a single queue per bounded context (e.g., `billing`) receives all event types, with internal dispatch to the right handler.
+Wolverine defaults to **per-message-type queues** — each event type gets its own queue (e.g., `IntegrationEvents.Scheduling.PatientCreatedIntegrationEvent` for `PatientCreatedIntegrationEvent`). An alternative pattern is **per-service queues**, where a single queue per bounded context (e.g., `billing`) receives all event types, with internal dispatch to the right handler.
 
 | | Per-message-type (our approach) | Per-service |
 |---|---|---|
@@ -1027,19 +1096,24 @@ opts.UseRabbitMq()
 
 This routes all incoming messages to the `billing` queue, regardless of message type. Wolverine dispatches to the correct handler based on the message type in its envelope.
 
-### Routing Filter
-
-Only integration events are routed to the broker (`WolverineExtensions.cs`). Handler discovery is not filtered by `IIntegrationEvent` (see "Discovery and Routing" above).
+### Handler Discovery Filter
 
 ```csharp
-opts.UseRabbitMq()
-    .UseConventionalRouting(routing => routing.IncludeTypes(IsIntegrationEvent));
+opts.Discovery.CustomizeHandlerDiscovery(q =>
+{
+    q.Excludes.WithCondition("Non-IIntegrationEvent handlers", t =>
+        !t.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static)
+            .Any(m =>
+                m.Name is "Handle" or "HandleAsync" &&
+                m.GetParameters().FirstOrDefault()?.ParameterType
+                    .IsAssignableTo(typeof(IIntegrationEvent)) == true));
+});
 ```
 
 ### Verification Checklist
 
 - [ ] BuildingBlocks.Application/Messaging/ created with IEventBus, IntegrationEventBase
-- [ ] BuildingBlocks.Infrastructure.Wolverine/ created with WolverineDbContextEventBus
+- [ ] BuildingBlocks.Infrastructure.Wolverine/ created with WolverineEventBus
 - [ ] Shared/IntegrationEvents project created
 - [ ] Project references configured correctly (abstractions in Application, implementation in Infrastructure)
 - [ ] Wolverine NuGet packages installed in BuildingBlocks.Infrastructure.Wolverine
@@ -1049,7 +1123,7 @@ opts.UseRabbitMq()
 - [ ] Test publish endpoint working (uses IEventBus, not IMessageBus)
 - [ ] Messages visible in RabbitMQ Management UI
 - [ ] Handler discovered and processing messages
-- [ ] Only IIntegrationEvent types are routed to the broker
+- [ ] Handler discovery filtered by IIntegrationEvent
 
 ---
 
@@ -1059,23 +1133,23 @@ You've set up Wolverine for event-driven messaging following Clean Architecture:
 
 1. **BuildingBlocks.Application/Messaging/** - Technology-agnostic abstractions (`IEventBus`, `IIntegrationEvent`, `IntegrationEventBase`)
 2. **BuildingBlocks.Application/Interfaces/** - `IUnitOfWork` with `QueueIntegrationEvent()` for transactional event publishing
-3. **BuildingBlocks.Infrastructure.Wolverine/** - Wolverine implementation (`WolverineDbContextEventBus<TDbContext>`, `AddWolverineMessaging<TDbContext>()`)
+3. **BuildingBlocks.Infrastructure.Wolverine/** - Wolverine implementation (`WolverineDbContextEventBus<TDbContext>`, `AddWolverineEventBus<TDbContext>()`)
 4. **Shared/IntegrationEvents** - Integration event definitions (public contracts between bounded contexts)
-5. **[BC].Infrastructure/Consumers** - Wolverine handlers (plain classes with `Handle()` method)
+5. **[BC].Infrastructure/Consumers/Wolverine** - Wolverine handlers (plain classes with `Handle()` method)
 6. **[BC].WebApi/Program.cs** - Wolverine registration (composition root)
 
 ### Key Architectural Decisions
 
 **Event publishing:**
-- All events go through the broker (RabbitMQ or Azure Service Bus) via Wolverine
+- All events go through RabbitMQ via Wolverine
 - All events get durability, retry, and dead-letter queues
-- Wolverine is also the in-process mediator for CQRS (commands/queries), see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)
+- The in-house mediator (same API shape as MediatR, see [ADR-0005](../adr/0005-in-house-mediator-and-framework-switch.md)) is used for CQRS (commands/queries)
 
 **Publishing flow:**
 1. Command handler creates entity
-2. Command handler queues integration event: `_uow.QueueIntegrationEvent(new PatientCreatedIntegrationEvent(...))`
+2. The domain-event handler queues integration event: `_uow.QueueIntegrationEvent(new PatientCreatedIntegrationEvent(...))`
 3. Command handler saves: `await _uow.SaveChangesAsync()`
-4. After successful database commit, queued events are published to RabbitMQ
+4. After the database commit, the outbox is flushed and the events are delivered to RabbitMQ
 
 **Framework registration:**
 - Registered in the WebApi host (`Scheduling.WebApi/Program.cs`) — the composition root where all infrastructure gets wired up
@@ -1091,10 +1165,10 @@ This architecture ensures:
 - **Durability**: All events persisted to message broker
 - **Dependency Inversion**: Application layer depends on `IEventBus`, not on Wolverine
 - **Transactional Publishing**: Events only published after successful database commit
-- **Broker Swappability**: Change the broker with `MessageBroker`; there is one messaging framework (ADR-0004)
+- **Provider Swappability**: Swap messaging frameworks by changing the registration in `Program.cs`
 
 **See Also:**
-- [02-rabbitmq-masstransit-setup.md](./02-rabbitmq-masstransit-setup.md) - MassTransit implementation (historical)
+- [02-rabbitmq-masstransit-setup.md](./02-rabbitmq-masstransit-setup.md) - MassTransit alternative implementation
 - [04-integration-events.md](./04-integration-events.md) - Defining and publishing integration events
 
 ---

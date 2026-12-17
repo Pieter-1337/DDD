@@ -192,6 +192,7 @@ public record GetBillingProfileByPatientIdQuery(Guid PatientId) : Query<BillingP
 **2. Handler:**
 ```csharp
 public class GetBillingProfileByPatientIdQueryHandler
+    : IRequestHandler<GetBillingProfileByPatientIdQuery, BillingProfileDto>
 {
     private readonly IUnitOfWork _uow;
 
@@ -218,7 +219,7 @@ public class GetBillingProfileByPatientIdQueryHandler
 [ProducesResponseType(StatusCodes.Status404NotFound)]
 public async Task<IActionResult> GetBillingProfileAsync(Guid patientId)
 {
-    var response = await _bus.InvokeQueryAsync(new GetBillingProfileByPatientIdQuery(patientId));
+    var response = await _mediator.Send(new GetBillingProfileByPatientIdQuery(patientId));
     return Ok(response);
 }
 ```

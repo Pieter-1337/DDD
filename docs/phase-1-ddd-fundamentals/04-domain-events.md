@@ -1,7 +1,5 @@
 # Domain Events
 
-> **Historical material.** This page was written when the repo used MediatR. MediatR was removed in issue #37 because version 13+ is commercially licensed and 12.x is frozen; Wolverine is now the in-process mediator. The concepts here still apply, but the code does not match the repo any more. For the current model see [Wolverine as the Mediator](../phase-3-cqrs/06-wolverine-mediator.md) and [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md).
-
 ## What Are Domain Events?
 
 Domain events are notifications that something significant happened in the domain. They capture **facts** about state changes within your bounded context.
@@ -62,7 +60,7 @@ public class Patient : Entity, IHasDomainEvents
     private readonly List<IDomainEvent> _domainEvents = [];
     public IReadOnlyList<IDomainEvent> DomainEvents => _domainEvents;
 
-    public void Suspend()
+    public void Suspend(string reason)
     {
         if (Status == PatientStatus.Suspended)
             return;
@@ -70,7 +68,7 @@ public class Patient : Entity, IHasDomainEvents
         Status = PatientStatus.Suspended;
 
         // Just record what happened
-        AddDomainEvent(new PatientSuspendedEvent(Id, DateTime.UtcNow));
+        AddDomainEvent(new PatientSuspendedEvent(Id, reason));
     }
 
     protected void AddDomainEvent(IDomainEvent domainEvent)
@@ -86,7 +84,7 @@ Handlers react to the event independently:
 
 ```csharp
 // Each handler does one thing
-public class SendSuspensionNoticeHandler : INotificationHandler<PatientSuspendedEvent>
+public class SendSuspensionNoticeHandler : IDomainEventHandler<PatientSuspendedEvent>
 {
     public Task Handle(PatientSuspendedEvent evt, CancellationToken ct)
     {
@@ -94,7 +92,7 @@ public class SendSuspensionNoticeHandler : INotificationHandler<PatientSuspended
     }
 }
 
-public class AuditPatientSuspensionHandler : INotificationHandler<PatientSuspendedEvent>
+public class AuditPatientSuspensionHandler : IDomainEventHandler<PatientSuspendedEvent>
 {
     public Task Handle(PatientSuspendedEvent evt, CancellationToken ct)
     {
@@ -102,7 +100,7 @@ public class AuditPatientSuspensionHandler : INotificationHandler<PatientSuspend
     }
 }
 
-public class PauseBillingHandler : INotificationHandler<PatientSuspendedEvent>
+public class PauseBillingHandler : IDomainEventHandler<PatientSuspendedEvent>
 {
     public Task Handle(PatientSuspendedEvent evt, CancellationToken ct)
     {
@@ -110,7 +108,7 @@ public class PauseBillingHandler : INotificationHandler<PatientSuspendedEvent>
     }
 }
 
-public class SendActivationNoticeHandler : INotificationHandler<PatientActivatedEvent>
+public class SendActivationNoticeHandler : IDomainEventHandler<PatientActivatedEvent>
 {
     public Task Handle(PatientActivatedEvent evt, CancellationToken ct)
     {
@@ -118,7 +116,7 @@ public class SendActivationNoticeHandler : INotificationHandler<PatientActivated
     }
 }
 
-public class AuditPatientActivationHandler : INotificationHandler<PatientActivatedEvent>
+public class AuditPatientActivationHandler : IDomainEventHandler<PatientActivatedEvent>
 {
     public Task Handle(PatientActivatedEvent evt, CancellationToken ct)
     {
@@ -126,7 +124,7 @@ public class AuditPatientActivationHandler : INotificationHandler<PatientActivat
     }
 }
 
-public class ResumeBillingHandler : INotificationHandler<PatientActivatedEvent>
+public class ResumeBillingHandler : IDomainEventHandler<PatientActivatedEvent>
 {
     public Task Handle(PatientActivatedEvent evt, CancellationToken ct)
     {
@@ -148,29 +146,27 @@ public class ResumeBillingHandler : INotificationHandler<PatientActivatedEvent>
 ### IDomainEvent Interface
 
 ```csharp
-// BuildingBlocks/BuildingBlocks.Domain/IDomainEvent.cs
-using MediatR;
-
-namespace BuildingBlocks.Domain;
+// BuildingBlocks/BuildingBlocks.Domain/Events/IDomainEvent.cs
+namespace BuildingBlocks.Domain.Events;
 
 /// <summary>
 /// Marker interface for domain events.
-/// Domain events are dispatched internally via MediatR.
+/// Domain events are dispatched in-process by IDomainEventDispatcher (BuildingBlocks.Application).
 /// </summary>
-public interface IDomainEvent : INotification
+public interface IDomainEvent
 {
     /// <summary>
     /// When the event occurred
     /// </summary>
-    DateTime OccurredAt { get; }
+    DateTime OccurredOn { get; }
 }
 ```
 
 ### IHasDomainEvents Interface
 
 ```csharp
-// BuildingBlocks/BuildingBlocks.Domain/IHasDomainEvents.cs
-namespace BuildingBlocks.Domain;
+// BuildingBlocks/BuildingBlocks.Domain/Events/IHasDomainEvents.cs
+namespace BuildingBlocks.Domain.Events;
 
 /// <summary>
 /// Indicates an entity can raise domain events.
@@ -179,18 +175,18 @@ public interface IHasDomainEvents
 {
     IReadOnlyList<IDomainEvent> DomainEvents { get; }
     void ClearDomainEvents();
+    void RemoveDomainEvent(IDomainEvent domainEvent);
 }
 ```
 
-### Domain Event Base Class
+### No Base Event Class
+
+There is no `DomainEventBase`. Each event is a record that implements `IDomainEvent` and sets `OccurredOn` itself:
 
 ```csharp
-// BuildingBlocks/BuildingBlocks.Domain/DomainEventBase.cs
-namespace BuildingBlocks.Domain;
-
-public abstract record DomainEventBase : IDomainEvent
+public record PatientActivatedEvent(Guid PatientId) : IDomainEvent
 {
-    public DateTime OccurredAt { get; } = DateTime.UtcNow;
+    public DateTime OccurredOn { get; } = DateTime.UtcNow;
 }
 ```
 
@@ -201,28 +197,18 @@ public abstract record DomainEventBase : IDomainEvent
 ### Step 1: Entity Raises Events
 
 ```csharp
-// Scheduling.Domain/Patients/Patient.cs
+// Core/Scheduling/Scheduling.Domain/Patients/Patient.cs (abridged)
 using BuildingBlocks.Domain;
 
 namespace Scheduling.Domain.Patients;
 
-public class Patient : Entity, IHasDomainEvents
+// The event list, AddDomainEvent, ClearDomainEvents and RemoveDomainEvent live in the Entity base class
+public class Patient : Entity
 {
-    private readonly List<IDomainEvent> _domainEvents = [];
-
     public string FirstName { get; private set; }
     public string LastName { get; private set; }
     public string Email { get; private set; }
     public PatientStatus Status { get; private set; }
-
-    // Expose domain events
-    public IReadOnlyList<IDomainEvent> DomainEvents => _domainEvents;
-    public void ClearDomainEvents() => _domainEvents.Clear();
-
-    protected void AddDomainEvent(IDomainEvent domainEvent)
-    {
-        _domainEvents.Add(domainEvent);
-    }
 
     private Patient() { }
 
@@ -230,7 +216,9 @@ public class Patient : Entity, IHasDomainEvents
         string firstName,
         string lastName,
         string email,
-        DateTime dateOfBirth)
+        DateTime dateOfBirth,
+        string? phoneNumber = null,
+        PatientStatus? status = null)
     {
         var patient = new Patient
         {
@@ -239,16 +227,17 @@ public class Patient : Entity, IHasDomainEvents
             LastName = lastName.Trim(),
             Email = email.Trim().ToLowerInvariant(),
             DateOfBirth = dateOfBirth,
-            Status = PatientStatus.Active
+            Status = status ?? PatientStatus.Active
         };
 
         // Raise domain event
-        patient.AddDomainEvent(new PatientCreatedEvent(patient.Id, patient.Email));
+        patient.AddDomainEvent(new PatientCreatedEvent(
+            patient.Id, patient.FirstName, patient.LastName, patient.Email, patient.DateOfBirth));
 
         return patient;
     }
 
-    public void Suspend()
+    public void Suspend(string reason = "")
     {
         if (Status == PatientStatus.Suspended)
             return;
@@ -256,7 +245,7 @@ public class Patient : Entity, IHasDomainEvents
         Status = PatientStatus.Suspended;
 
         // Raise domain event
-        AddDomainEvent(new PatientSuspendedEvent(Id));
+        AddDomainEvent(new PatientSuspendedEvent(Id, reason));
     }
 
     public void Activate()
@@ -286,74 +275,60 @@ public class Patient : Entity, IHasDomainEvents
 ### Step 2: Define Domain Events
 
 ```csharp
-// Scheduling.Domain/Patients/Events/PatientCreatedEvent.cs
-using BuildingBlocks.Domain;
+// Core/Scheduling/Scheduling.Domain/Patients/Events/PatientCreatedEvent.cs
+using BuildingBlocks.Domain.Events;
 
 namespace Scheduling.Domain.Patients.Events;
 
 public record PatientCreatedEvent(
     Guid PatientId,
-    string Email
-) : DomainEventBase;
+    string FirstName,
+    string LastName,
+    string Email,
+    DateTime DateOfBirth) : IDomainEvent
+{
+    public DateTime OccurredOn { get; } = DateTime.UtcNow;
+}
 ```
 
 ```csharp
-// Scheduling.Domain/Patients/Events/PatientSuspendedEvent.cs
-using BuildingBlocks.Domain;
+// Core/Scheduling/Scheduling.Domain/Patients/Events/PatientSuspendedEvent.cs
+using BuildingBlocks.Domain.Events;
 
 namespace Scheduling.Domain.Patients.Events;
 
 public record PatientSuspendedEvent(
-    Guid PatientId
-) : DomainEventBase;
+    Guid PatientId,
+    string Reason) : IDomainEvent
+{
+    public DateTime OccurredOn { get; } = DateTime.UtcNow;
+}
 ```
 
-```csharp
-// Scheduling.Domain/Patients/Events/PatientActivatedEvent.cs
-using BuildingBlocks.Domain;
-
-namespace Scheduling.Domain.Patients.Events;
-
-public record PatientActivatedEvent(
-    Guid PatientId
-) : DomainEventBase;
-```
-
-```csharp
-// Scheduling.Domain/Patients/Events/PatientDeletedEvent.cs
-using BuildingBlocks.Domain;
-
-namespace Scheduling.Domain.Patients.Events;
-
-public record PatientDeletedEvent(
-    Guid PatientId
-) : DomainEventBase;
-```
+`PatientActivatedEvent` and `PatientDeletedEvent` follow the same shape with only `Guid PatientId` as their parameter.
 
 ### Step 3: Handle Domain Events
 
-Domain event handlers use MediatR's `INotificationHandler<T>`. Handlers are responsible for:
+Domain event handlers implement `IDomainEventHandler<T>` (`BuildingBlocks.Application/DomainEvents`). They run in the unit of work that raised the event. Handlers are responsible for:
 - Internal side effects (logging, auditing, cache invalidation)
 - Queueing integration events for cross-bounded context communication
 
 ```csharp
-// Scheduling.Application/Patients/EventHandlers/PatientCreatedEventHandler.cs
+// Core/Scheduling/Scheduling.Application/Patients/EventHandlers/PatientCreatedEventHandler.cs
+using BuildingBlocks.Application.DomainEvents;
 using BuildingBlocks.Application.Interfaces;
-using MediatR;
+using IntegrationEvents.Scheduling;
 using Microsoft.Extensions.Logging;
 using Scheduling.Domain.Patients.Events;
-using Shared.IntegrationEvents.Scheduling;
 
 namespace Scheduling.Application.Patients.EventHandlers;
 
-public class PatientCreatedEventHandler : INotificationHandler<PatientCreatedEvent>
+internal class PatientCreatedEventHandler : IDomainEventHandler<PatientCreatedEvent>
 {
     private readonly ILogger<PatientCreatedEventHandler> _logger;
     private readonly IUnitOfWork _unitOfWork;
 
-    public PatientCreatedEventHandler(
-        ILogger<PatientCreatedEventHandler> logger,
-        IUnitOfWork unitOfWork)
+    public PatientCreatedEventHandler(ILogger<PatientCreatedEventHandler> logger, IUnitOfWork unitOfWork)
     {
         _logger = logger;
         _unitOfWork = unitOfWork;
@@ -362,16 +337,16 @@ public class PatientCreatedEventHandler : INotificationHandler<PatientCreatedEve
     public Task Handle(PatientCreatedEvent notification, CancellationToken cancellationToken)
     {
         // Internal side effect: logging
-        _logger.LogInformation("Patient created: {PatientId}", notification.PatientId);
+        _logger.LogInformation("Patient created: {PatientId} - {FirstName} {LastName}",
+            notification.PatientId, notification.FirstName, notification.LastName);
 
         // Queue integration event for cross-BC communication
-        _unitOfWork.QueueIntegrationEvent(new PatientCreatedIntegrationEvent
-        {
-            PatientId = notification.PatientId,
-            Email = notification.Email,
-            FullName = $"{notification.FirstName} {notification.LastName}",
-            DateOfBirth = notification.DateOfBirth
-        });
+        _unitOfWork.QueueIntegrationEvent(new PatientCreatedIntegrationEvent(
+            notification.PatientId,
+            notification.FirstName,
+            notification.LastName,
+            notification.Email,
+            notification.DateOfBirth));
 
         return Task.CompletedTask;
     }
@@ -385,11 +360,11 @@ public class PatientCreatedEventHandler : INotificationHandler<PatientCreatedEve
 | Aspect | Domain Events | Integration Events |
 |--------|---------------|-------------------|
 | **Scope** | Within bounded context | Across bounded contexts |
-| **Transport** | In-memory (MediatR) | Message broker (RabbitMQ) |
+| **Transport** | In-memory (`IDomainEventDispatcher`) | Message broker (RabbitMQ) |
 | **Durability** | Not durable | Durable (persisted in queue) |
-| **Timing** | Dispatched before/after save | Published after save |
-| **Handlers** | `INotificationHandler<T>` | `IConsumer<T>` (MassTransit) |
-| **Location** | `BC.Domain/Events/` | `Shared/IntegrationEvents/` |
+| **Timing** | Dispatched inside `SaveChangesAsync()`, before the database save | Written to the outbox inside the save; delivered to the broker after the commit |
+| **Handlers** | `IDomainEventHandler<T>` | Consumers: `IConsumer<T>` (MassTransit) or a Wolverine handler |
+| **Location** | `Core/<BC>/<BC>.Domain/<Aggregate>/Events/` | `Shared/IntegrationEvents/` |
 
 ### When to Use Each
 
@@ -445,7 +420,7 @@ Entity.Create() -> AddDomainEvent(PatientCreatedEvent)
     v
 SaveChangesAsync()
     |
-    +-- 1. DispatchDomainEventsAsync() -> MediatR
+    +-- 1. DispatchDomainEventsAsync() -> IDomainEventDispatcher
     |       |
     |       +-- PatientCreatedEventHandler
     |               +-- Logs event
@@ -489,38 +464,7 @@ public async Task<Guid> Handle(CreatePatientCommand cmd, CancellationToken ct)
 }
 ```
 
-Domain event handlers listen via MediatR and queue integration events:
-
-```csharp
-// Domain event handler - handles side effects
-public class PatientCreatedEventHandler : INotificationHandler<PatientCreatedEvent>
-{
-    private readonly ILogger<PatientCreatedEventHandler> _logger;
-    private readonly IUnitOfWork _unitOfWork;
-
-    public PatientCreatedEventHandler(ILogger<PatientCreatedEventHandler> logger, IUnitOfWork unitOfWork)
-    {
-        _logger = logger;
-        _unitOfWork = unitOfWork;
-    }
-
-    public Task Handle(PatientCreatedEvent notification, CancellationToken cancellationToken)
-    {
-        _logger.LogInformation("Patient created: {PatientId}", notification.PatientId);
-
-        // Queue integration event for cross-BC communication
-        _unitOfWork.QueueIntegrationEvent(new PatientCreatedIntegrationEvent
-        {
-            PatientId = notification.PatientId,
-            Email = notification.Email,
-            FullName = $"{notification.FirstName} {notification.LastName}",
-            DateOfBirth = notification.DateOfBirth
-        });
-
-        return Task.CompletedTask;
-    }
-}
-```
+Domain event handlers listen in-process and queue integration events. `PatientCreatedEventHandler` is shown in Step 3 above.
 
 **Benefits of this approach:**
 - Command handlers stay simple and focused on the core operation
@@ -532,13 +476,12 @@ public class PatientCreatedEventHandler : INotificationHandler<PatientCreatedEve
 
 ## Verification Checklist
 
-- [ ] `IDomainEvent` interface created (inherits `INotification`)
-- [ ] `IHasDomainEvents` interface created
-- [ ] `DomainEventBase` record created
-- [ ] Entity implements `IHasDomainEvents`
-- [ ] Entity has `AddDomainEvent()` method
-- [ ] Domain events defined in `BC.Domain/Entity/Events/`
-- [ ] Event handlers implement `INotificationHandler<T>`
+- [ ] `IDomainEvent` interface created (marker, no package dependency)
+- [ ] `IHasDomainEvents` interface created (`BuildingBlocks.Domain.Events`)
+- [ ] Each domain event implements `IDomainEvent` and sets `OccurredOn`
+- [ ] `Entity` implements `IHasDomainEvents` and has `AddDomainEvent()`
+- [ ] Domain events defined in `Core/<BC>/<BC>.Domain/<Aggregate>/Events/`
+- [ ] Event handlers implement `IDomainEventHandler<T>`
 
 ---
 

@@ -85,28 +85,6 @@ Core/Scheduling/Scheduling.Domain.Tests/
         └── GetAllPatientsQueryValidatorTests.cs
 ```
 
-### Roles in validator tests
-
-The command validators derive from `UserValidator<T>`, which adds a role rule to every validator. The mocked `ICurrentUser` in `ValidatorTestBase` is authenticated but has **no roles**, so each test first gives the caller an allowed role with `SetupUserRoles(...)`. Without it the result contains an extra `ERR_FORBIDDEN` failure. To test the rule itself, leave the call out:
-
-```csharp
-[TestMethod]
-public async Task Invalid_When_UserHasNoAllowedRole()
-{
-    // Arrange - no SetupUserRoles call: the mock user has no roles by default
-    var patientId = Guid.NewGuid();
-    SetupPatientExists(patientId);
-
-    // Act
-    var result = await ValidatorFor<SuspendPatientCommand>().ValidateAsync(new SuspendPatientCommand { Id = patientId });
-
-    // Assert
-    result.Errors.ShouldContain(e => e.ErrorCode == ErrorCode.Forbidden.Value);
-}
-```
-
-Query validators (`AbstractValidator<T>`) have no role rule and need no setup.
-
 ### Example: CreatePatientCommandValidatorTests
 
 ```csharp
@@ -127,7 +105,7 @@ public class CreatePatientCommandValidatorTests : SchedulingValidatorTestBase
     public async Task Invalid_When_PatientIsNull()
     {
         // Arrange
-        SetupUserRoles(AppRoles.Admin);
+        SetupUserRoles(AppRoles.Admin);   // ValidatorTestBase's user has no roles by default
         var command = new CreatePatientCommand(null!);
 
         // Act
@@ -262,8 +240,8 @@ public class SuspendPatientCommandValidatorTests : SchedulingValidatorTestBase
     public async Task Invalid_When_PatientDoesNotExist()
     {
         // Arrange
-        SetupUserRoles(AppRoles.Admin);
         var patientId = Guid.NewGuid();
+        SetupUserRoles(AppRoles.Doctor);
         SetupPatientNotExists(patientId);  // <-- Mock returns false
 
         var command = new SuspendPatientCommand { Id = patientId };
@@ -283,8 +261,8 @@ public class SuspendPatientCommandValidatorTests : SchedulingValidatorTestBase
     public async Task Valid_When_PatientExists()
     {
         // Arrange
-        SetupUserRoles(AppRoles.Admin);
         var patientId = Guid.NewGuid();
+        SetupUserRoles(AppRoles.Doctor);
         SetupPatientExists(patientId);  // <-- Mock returns true
 
         var command = new SuspendPatientCommand { Id = patientId };
@@ -321,8 +299,8 @@ public class ActivatePatientCommandValidatorTests : SchedulingValidatorTestBase
     public async Task Invalid_When_PatientDoesNotExist()
     {
         // Arrange
-        SetupUserRoles(AppRoles.Admin);
         var patientId = Guid.NewGuid();
+        SetupUserRoles(AppRoles.Doctor);
         SetupPatientNotExists(patientId);  // <-- Mock returns false
 
         var command = new ActivatePatientCommand { Id = patientId };
@@ -342,8 +320,8 @@ public class ActivatePatientCommandValidatorTests : SchedulingValidatorTestBase
     public async Task Valid_When_PatientExists()
     {
         // Arrange
-        SetupUserRoles(AppRoles.Admin);
         var patientId = Guid.NewGuid();
+        SetupUserRoles(AppRoles.Doctor);
         SetupPatientExists(patientId);  // <-- Mock returns true
 
         var command = new ActivatePatientCommand { Id = patientId };
@@ -380,8 +358,8 @@ public class DeletePatientCommandValidatorTests : SchedulingValidatorTestBase
     public async Task Invalid_When_PatientDoesNotExist()
     {
         // Arrange
-        SetupUserRoles(AppRoles.Admin);
         var patientId = Guid.NewGuid();
+        SetupUserRoles(AppRoles.Admin);
         SetupPatientNotExists(patientId);
 
         var command = new DeletePatientCommand { Id = patientId };
@@ -401,8 +379,8 @@ public class DeletePatientCommandValidatorTests : SchedulingValidatorTestBase
     public async Task Valid_When_PatientExists()
     {
         // Arrange
-        SetupUserRoles(AppRoles.Admin);
         var patientId = Guid.NewGuid();
+        SetupUserRoles(AppRoles.Admin);
         SetupPatientExists(patientId);
 
         var command = new DeletePatientCommand { Id = patientId };
@@ -423,6 +401,10 @@ public class DeletePatientCommandValidatorTests : SchedulingValidatorTestBase
 ---
 
 ## Assertion Patterns
+
+### Role Checks Need SetupUserRoles
+
+Every command validator derives from `UserValidator<T>`, which adds a role rule. The `ValidatorTestBase` user has no roles, so a test that expects a successful or field-level result must call `SetupUserRoles(...)` first. Otherwise the result contains `ERR_FORBIDDEN` as well. A test for the role rule itself is in `SuspendPatientCommandValidatorTests.Invalid_When_UserHasNoAllowedRole`.
 
 ### Using Custom ErrorCodes
 

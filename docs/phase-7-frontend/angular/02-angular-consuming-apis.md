@@ -689,4 +689,4 @@ export class PatientList implements OnInit {
 
 - **Previous**: [01-angular-project-setup.md](./01-angular-project-setup.md)
 - **Next**: [03-angular-components-and-routing.md](./03-angular-components-and-routing.md)
-- **Up**: [Phase 7 Index](../README.md)
+- **Up**: [Phase 7 Index](../00-frontend-overview.md)

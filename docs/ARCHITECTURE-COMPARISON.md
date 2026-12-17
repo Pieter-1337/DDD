@@ -116,7 +116,7 @@ DTOs map straight to/from entities with `CreateMap<School, SchoolDto>().ReverseM
 | **Entity generation** | `efg8` tool from tables | Hand-crafted domain models |
 | **Cross-cutting** | Soft deletes, audit fields on all entities | Per-aggregate decisions |
 | **IoC container** | LightInject with CompositionRoot pattern | Built-in .NET DI |
-| **Communication between concerns** | Direct project references, shared Domain | Integration events (Wolverine over RabbitMQ or Azure Service Bus) |
+| **Communication between concerns** | Direct project references, shared Domain | Integration events (MassTransit/RabbitMQ) |
 | **Deployment** | Single deployable | Multiple services (microservices) |
 | **Orchestration** | N/A (single process) | .NET Aspire |
 | **Testing approach** | In-memory database | SQLite in-memory + mocked UoW |
@@ -172,9 +172,11 @@ Common/
 ```
 BuildingBlocks/
 ├── BuildingBlocks.Domain/              # Base entities, value objects, domain event interfaces
-├── BuildingBlocks.Application/         # CQRS base records, interfaces
+├── BuildingBlocks.Application/         # In-house mediator (Mediation/), pipeline behaviors, interfaces
 ├── BuildingBlocks.Infrastructure.EfCore/  # Unit of Work, repository base
-├── BuildingBlocks.Infrastructure.Wolverine/  # Mediator, pipeline middleware, integration event wiring
+├── BuildingBlocks.Infrastructure.Wolverine/  # Default messaging: event bus, outbox, consumers' plumbing
+├── BuildingBlocks.Infrastructure.MassTransit/  # Opt-in messaging: event bus, outbox
+├── BuildingBlocks.Infrastructure.Auth/ # OIDC cookie auth wiring, HttpContextCurrentUser
 ├── BuildingBlocks.WebApplications/     # API filters, JSON config, OpenAPI
 ├── BuildingBlocks.Enumerations/        # Smart enum base
 └── BuildingBlocks.Tests/               # Shared test base classes
@@ -196,10 +198,11 @@ Shared/
 
 WebApplications/
 ├── Scheduling.WebApi/                 # Scheduling API host
-└── Billing.WebApi/                    # Billing API host
+├── Billing.WebApi/                    # Billing API host
+└── Identity.WebApi/                   # Duende IdentityServer host
 
 Aspire.AppHost/                        # .NET Aspire orchestrator
-Aspire.ServiceDefaults/                # Shared OpenTelemetry, health checks, resilience
+ServiceDefaults/                       # Aspire.ServiceDefaults: shared OpenTelemetry, health checks, resilience
 ```
 
 **Key observations**:
@@ -253,39 +256,41 @@ POST /api/schools (Controller)
 ```
 POST /api/patients (Controller)
   |
-  ├─> CreatePatientCommand dispatched (IMessageBus.InvokeCommandAsync, Wolverine)
+  ├─> CreatePatientCommand dispatched (in-house mediator)
   |
-  ├─> TransactionMiddleware wraps in transaction
-  |
-  ├─> ValidationMiddleware validates command (FluentValidation)
+  ├─> TransactionBehavior opens the transaction (outermost); inside it:
+  |     LoggingBehavior -> ValidationBehavior (FluentValidation) -> PerformanceBehavior
+  |     -> UnhandledExceptionBehavior -> handler
   |
   ├─> CreatePatientCommandHandler.Handle()
   |     |
   |     ├─> Patient.Create() — domain logic
   |     |     |
-  |     |     ├─> Validates invariants (name, DOB, MRN unique)
+  |     |     ├─> Validates invariants
   |     |     |
-  |     |     └─> Raises PatientCreatedDomainEvent
+  |     |     └─> Raises PatientCreatedEvent
   |     |
-  |     ├─> Uow.RepositoryFor<Patient>().Insert(patient)
+  |     ├─> Uow.RepositoryFor<Patient>().Add(patient)
   |     |
-  |     └─> Return PatientResponse (manual mapping)
-  |
-  ├─> SaveChangesAsync()
-  |
-  ├─> DispatchDomainEventsAsync() (IDomainEventDispatcher, in-process)
+  |     ├─> SaveChangesAsync()   (called by the handler)
+  |     |     |
+  |     |     ├─> DispatchDomainEventsAsync() (IDomainEventDispatcher, in-process, before the save)
+  |     |     |     |
+  |     |     |     └─> PatientCreatedEventHandler queues PatientCreatedIntegrationEvent
+  |     |     |
+  |     |     ├─> PublishIntegrationEventsToOutboxAsync() — outbox rows, same transaction
+  |     |     |
+  |     |     └─> EF save
   |     |
-  |     └─> Domain event handlers execute
-  |           |
-  |           └─> Queue integration events
+  |     └─> Return CreatePatientCommandResponse (manual mapping)
   |
-  ├─> Transaction commits
+  ├─> TransactionBehavior: CloseTransactionAsync() commits
   |
-  ├─> FlushAfterCommitAsync() (Wolverine outbox, cross-service)
-  |     |
-  |     └─> PatientRegisteredIntegrationEvent published to RabbitMQ
+  ├─> FlushAfterCommitAsync() — outbox messages handed to the broker
   |
   └─> Response returned
+
+  (Consumers in Billing react to PatientCreatedIntegrationEvent over the broker.)
 ```
 
 **Characteristics**:
@@ -301,10 +306,10 @@ POST /api/patients (Controller)
 
 Despite the architectural differences, both approaches share several patterns:
 
-- **CQRS via a mediator**: Commands and queries are separated (MediatR in the ref-arch, Wolverine in this project)
+- **CQRS via a mediator**: Commands and queries are separated (the DDD track uses an in-house mediator with MediatR's shape, ADR-0005)
 - **Unit of Work + Repository**: Abstraction over data access
 - **FluentValidation**: Command/query validation in pipeline
-- **Pipeline Behaviors / Middleware**: Transaction, validation, logging
+- **Pipeline Behaviors**: Transaction, validation, logging
 - **Structured Project Organization**: Clear separation of concerns
 - **Dependency Injection**: Both use DI containers (LightInject vs built-in)
 - **EF Core**: Both use Entity Framework Core for persistence
