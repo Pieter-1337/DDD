@@ -1,0 +1,98 @@
+docs/phase-9-api-gateway-bff/02-bff-pattern-optional.md
+  s_7882ffd209e027::t_34d9ae0e942d36 378
+BuildingBlocks/BuildingBlocks.Enumerations/BuildingBlocks.Enumerations.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+Aspire.AppHost.Tests/Aspire.AppHost.Tests.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+docs/phase-9-api-gateway-bff/01-api-gateway-optional.md
+  s_7882ffd209e027::t_34d9ae0e942d36 181
+docs/phase-1-ddd-fundamentals/02-clean-architecture.md
+  s_7882ffd209e027::t_34d9ae0e942d36 79,99,127,185,213,247,274,327-329,332,347
+Core/Scheduling/Scheduling.Infrastructure/Scheduling.Infrastructure.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+WebApplications/Scheduling.WebApi/Scheduling.WebApi.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+BuildingBlocks/BuildingBlocks.WebApplications/BuildingBlocks.WebApplications.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+Core/Scheduling/Scheduling.Domain/Scheduling.Domain.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+ServiceDefaults/Aspire.ServiceDefaults.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+BuildingBlocks/BuildingBlocks.Infrastructure.EfCore/BuildingBlocks.Infrastructure.EfCore.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+BuildingBlocks/BuildingBlocks.Infrastructure.MassTransit/BuildingBlocks.Infrastructure.MassTransit.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+WebApplications/Identity.WebApi.Tests/Identity.WebApi.Tests.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/BuildingBlocks.Infrastructure.Wolverine.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+Core/Billing/Billing.Domain/Billing.Domain.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+BuildingBlocks/BuildingBlocks.Domain/BuildingBlocks.Domain.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+Directory.Packages.props
+  s_7882ffd209e027::t_0f1444bc8ff943 12-15,17,21-22,24,26-33,35-36,38,50,52-53,60-62,64-70,72
+  s_7882ffd209e027::t_8b2f208c251a1d 25,54-58,73-74
+docs/phase-4-testing/02-test-infrastructure.md
+  s_7882ffd209e027::t_34d9ae0e942d36 24
+Core/Billing/Billing.Infrastructure/Billing.Infrastructure.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+Core/Billing/Billing.Application/Billing.Application.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+BuildingBlocks/BuildingBlocks.Tests/BuildingBlocks.Tests.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+Shared/Auth/Auth.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+Shared/IntegrationEvents/IntegrationEvents.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+docs/phase-2-ef-core/01-setup-efcore.md
+  s_7882ffd209e027::t_34d9ae0e942d36 25-26
+WebApplications/Identity.WebApi/Identity.WebApi.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+docs/phase-6-integration/02-aspire-setup.md
+  s_7882ffd209e027::t_34d9ae0e942d36 409,431
+docs/phase-8-auth/02-authorization-server-setup.md
+  s_7882ffd209e027::t_34d9ae0e942d36 150-153,165,1197
+docs/phase-8-auth/04-api-resource-protection.md
+  s_7882ffd209e027::t_34d9ae0e942d36 85-86,98-99
+claude.md
+  s_7882ffd209e027::t_599ed7a83f65b4 8,120,129,195-197
+docs/phase-8-auth/03-shared-auth-infrastructure.md
+  s_7882ffd209e027::t_34d9ae0e942d36 65
+docs/SETUP.md
+  s_7882ffd209e027::t_34d9ae0e942d36 11
+Aspire.AppHost/Aspire.AppHost.csproj
+  s_7882ffd209e027::t_5f3657a22a1bfc 1,5
+Core/Billing/Billing.Tests/Billing.Tests.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+BuildingBlocks/BuildingBlocks.Application/BuildingBlocks.Application.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+Core/Scheduling/Scheduling.Domain.Tests/Scheduling.Tests.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+BuildingBlocks/BuildingBlocks.Infrastructure.Auth/BuildingBlocks.Infrastructure.Auth.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+.claude/agents/backend-engineer.md
+  s_7882ffd209e027::t_34d9ae0e942d36 3,11,14
+WebApplications/Billing.WebApi/Billing.WebApi.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+Core/Scheduling/Scheduling.Application/Scheduling.Application.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 4
+BuildingBlocks/BuildingBlocks.WorktreeSlots/BuildingBlocks.WorktreeSlots.csproj
+  s_7882ffd209e027::t_0f1444bc8ff943 7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "08d938c15a9c0a9a7d99ff960402fc431f6fafd6",
+  "prompts": {},
+  "sessions": {
+    "s_7882ffd209e027": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "214b2f61-247b-4222-aab3-8072cec31e31",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pieter Bracke <pieter.bracke@euri.com>"
+    }
+  }
+}
