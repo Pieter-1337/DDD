@@ -3,19 +3,17 @@ using BuildingBlocks.Application.Mediation;
 using Scheduling.Application.Patients.Commands;
 using Scheduling.Application.Patients.Dtos;
 using Scheduling.Application.Patients.Queries;
-using BuildingBlocks.Application.Interfaces;
 using Microsoft.AspNetCore.Authorization;
 
 namespace Scheduling.WebApi.Controllers
 {
     [Route("api/[controller]")]
-    [AllowAnonymous]
-    //[Authorize]
+    [Authorize]
     [ApiController]
     public class PatientsController : ControllerBase
     {
         private readonly IMediator _mediator;
-        public PatientsController(IUnitOfWork uow, IMediator mediator)
+        public PatientsController(IMediator mediator)
         {
             _mediator = mediator;
         }
