@@ -1,9 +1,10 @@
 ﻿using BuildingBlocks.Application.Interfaces;
 using Billing.Domain.BillingProfiles;
+using BuildingBlocks.Application.Mediation;
 
 namespace Billing.Application.BillingProfiles.Commands
 {
-    public class CreateBillingProfileCommandHandler
+    public class CreateBillingProfileCommandHandler : IRequestHandler<CreateBillingProfileCommand, CreateBillingProfileCommandResponse>
     {
         private IUnitOfWork _uow;
 

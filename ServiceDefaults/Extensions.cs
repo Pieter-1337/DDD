@@ -56,6 +56,8 @@ namespace Microsoft.Extensions.Hosting
                     metrics.AddAspNetCoreInstrumentation()
                         .AddHttpClientInstrumentation()
                         .AddRuntimeInstrumentation()
+                        // Both frameworks' meters are listed; only the one MessagingFramework selects runs, the other name stays unused.
+                        .AddMeter("MassTransit")
                         .AddMeter("Wolverine");
                 })
                 .WithTracing(tracing =>
@@ -71,6 +73,9 @@ namespace Microsoft.Extensions.Hosting
                         //.AddGrpcClientInstrumentation()
                         .AddHttpClientInstrumentation()
                         .AddEntityFrameworkCoreInstrumentation()
+                        // Both frameworks' sources are listed so bus spans reach the dashboard whichever one
+                        // MessagingFramework selects; the unused source is simply silent.
+                        .AddSource("MassTransit")
                         .AddSource("Wolverine");
                 });
 

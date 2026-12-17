@@ -1,3 +1,4 @@
+using MassTransit;
 using Microsoft.EntityFrameworkCore;
 using Wolverine.EntityFrameworkCore;
 
@@ -7,7 +8,7 @@ namespace Billing.Infrastructure.Persistence
     {
         /// <summary>
         /// Schema of Wolverine's envelope storage. Shared by the EF mapping below and by
-        /// <c>AddWolverineMessaging</c> in Billing.WebApi, so the two cannot drift apart.
+        /// <c>AddWolverineEventBus</c> in Billing.WebApi/Program.cs, so the two cannot drift apart.
         /// </summary>
         public const string WolverineSchema = "wolverine_billing";
 
@@ -19,11 +20,14 @@ namespace Billing.Infrastructure.Persistence
         {
             modelBuilder.ApplyConfigurationsFromAssembly(typeof(BillingDbContext).Assembly);
 
+            // MassTransit Transactional Outbox tables
+            modelBuilder.AddInboxStateEntity(o => o.ToTable("Billing_InboxState"));
+            modelBuilder.AddOutboxMessageEntity(o => o.ToTable("Billing_OutboxMessage"));
+            modelBuilder.AddOutboxStateEntity(o => o.ToTable("Billing_OutboxState"));
+
             // Wolverine Transactional Outbox — maps envelope storage for EF Core batching
-            // ExcludeFromMigrations is applied internally, so no EF migration creates these tables.
-            // By default Wolverine builds them (Weasel) only in Development; elsewhere provision them at
-            // deploy time (`resources setup`, see docs/SETUP.md) or set
-            // Wolverine:AutoBuildMessageStorageOnStartup explicitly.
+            // ExcludeFromMigrations applied internally. Wolverine builds these tables only in Development by default;
+            // elsewhere provision them at deploy time (`resources setup`, docs/SETUP.md) or set Wolverine:AutoBuildMessageStorageOnStartup.
             modelBuilder.MapWolverineEnvelopeStorage(WolverineSchema);
         }
     }

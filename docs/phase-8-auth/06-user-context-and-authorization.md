@@ -130,7 +130,7 @@ The implementation (already created in doc 03) maps OIDC claims to interface pro
 
 ## 2. HttpContextCurrentUser Implementation
 
-The implementation was created in [03-infrastructure-auth.md](./03-infrastructure-auth.md). Here's a quick recap:
+The implementation was created in [03-shared-auth-infrastructure.md](./03-shared-auth-infrastructure.md). Here's a quick recap:
 
 ```csharp
 // BuildingBlocks/BuildingBlocks.Infrastructure.Auth/HttpContextCurrentUser.cs
@@ -430,8 +430,8 @@ Logic: User must have Nurse, Doctor, or Admin role. Front desk and clinical staf
                     Request with command
                             ↓
               ┌─────────────────────────┐
-              │  Wolverine Pipeline     │
-              │  (ValidationMiddleware) │
+              │  Mediator Pipeline      │
+              │  (ValidationBehavior)   │
               └─────────────────────────┘
                             ↓
               ┌─────────────────────────┐
@@ -490,11 +490,12 @@ public class CreateAppointmentCommandValidator : UserValidator<CreateAppointment
 // Scheduling/Scheduling.Application/Commands/CreateAppointment/CreateAppointmentCommandHandler.cs
 using BuildingBlocks.Application.Auth;
 using BuildingBlocks.Infrastructure.EfCore;
+using BuildingBlocks.Application.Mediation;
 using Scheduling.Domain.Aggregates.Appointments;
 
 namespace Scheduling.Application.Commands.CreateAppointment;
 
-public class CreateAppointmentCommandHandler
+public class CreateAppointmentCommandHandler : IRequestHandler<CreateAppointmentCommand, Guid>
 {
     private readonly IUnitOfWork _uow;
     private readonly ICurrentUser _currentUser;
@@ -570,19 +571,22 @@ public class UpdateMyPatientProfileCommandValidator : UserValidator<UpdateMyPati
 The handler then contains no authorization logic — it only performs the business action:
 
 ```csharp
-public class UpdateMyPatientProfileCommandHandler
+public class UpdateMyPatientProfileCommandHandler : IRequestHandler<UpdateMyPatientProfileCommand, UpdateMyPatientProfileResponse>
 {
     private readonly IUnitOfWork _uow;
 
-    public async Task Handle(UpdateMyPatientProfileCommand cmd, CancellationToken ct)
+    public async Task<UpdateMyPatientProfileResponse> Handle(UpdateMyPatientProfileCommand cmd, CancellationToken ct)
     {
         // Validator already guaranteed: patient exists AND is owned by current user
         var patient = await _uow.RepositoryFor<Patient>().GetByIdAsync(cmd.PatientId, ct);
         patient!.UpdateContactInfo(cmd.Email, cmd.PhoneNumber);
         await _uow.SaveChangesAsync(ct);
+        return new UpdateMyPatientProfileResponse();
     }
 }
 ```
+
+The in-house mediator has no void form (`IRequestHandler<TRequest, TResponse>` only). Declare the command as `Command<UpdateMyPatientProfileResponse>`, a response type you define, so the handler binds to `IRequestHandler<UpdateMyPatientProfileCommand, UpdateMyPatientProfileResponse>`, as `CreatePatientCommand` does with `CreatePatientCommandResponse`.
 
 ---
 
@@ -920,19 +924,19 @@ Tests for `ActivatePatientCommandValidator` follow the same structure (Doctor OR
 
 ---
 
-## 8. Integration with the Wolverine Pipeline
+## 8. Integration with the Mediator Pipeline
 
-MediatR was removed in issue #37; Wolverine is the mediator now (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). The validation happens automatically in the Wolverine pipeline via `ValidationMiddleware`:
+The validation happens automatically in the mediator pipeline via `ValidationBehavior`:
 
 ```
 HTTP Request
     ↓
-Controller calls IMessageBus.InvokeCommandAsync(command)
+Controller calls IMediator.Send(command)
     ↓
 ┌────────────────────────────────────┐
-│   Wolverine Pipeline               │
+│   Mediator Pipeline                │
 │  ┌──────────────────────────────┐  │
-│  │ ValidationMiddleware         │  │
+│  │ ValidationBehavior<TReq,TRes>│  │
 │  │  - Resolve all validators    │  │
 │  │  - Call ValidateAsync()      │  │
 │  │  - Throw if invalid          │  │
@@ -947,13 +951,14 @@ Controller calls IMessageBus.InvokeCommandAsync(command)
 HTTP Response
 ```
 
-The `ValidationMiddleware` (from BuildingBlocks.Infrastructure.Wolverine) will:
+The `ValidationBehavior` (from BuildingBlocks.Application) will:
 1. Resolve all `IValidator<TRequest>` from DI
 2. Call `ValidateAsync()` on each validator
 3. If any validator fails (including role check), throw `ValidationException`
-4. The exception is caught by the global error handler and returned as 400 Bad Request (or 403 Forbidden if you inspect error codes)
+4. The exception is caught by the global error handler and returned as 400 Bad Request, or as 403 Forbidden automatically when any failure is `ERR_FORBIDDEN` (`ValidationErrorWrapper`)
+5. If a role check fails, only the `ERR_FORBIDDEN` failures are reported (`BuildingBlocks/BuildingBlocks.Application/Behaviors/ValidationBehavior.cs`), so the caller gets 403 and cannot tell whether the entity exists
 
-> **This replaces `[Authorize(Roles = ...)]`**: Instead of scattering role checks across controller attributes, all authorization logic flows through the Wolverine validation pipeline. This makes role requirements explicit in each validator, testable with unit tests, and independent of the HTTP layer.
+> **This replaces `[Authorize(Roles = ...)]`**: Instead of scattering role checks across controller attributes, all authorization logic flows through the mediator validation pipeline. This makes role requirements explicit in each validator, testable with unit tests, and independent of the HTTP layer.
 
 ---
 
@@ -1011,7 +1016,7 @@ This requires `BuildingBlocks.WebApplications` to reference `BuildingBlocks.Enum
 
 ### Why "any error", not "only error"?
 
-With `CascadeMode.Continue` (FluentValidation's default), a forbidden role plus a missing patient produces two errors: `ERR_FORBIDDEN` and `ERR_NOT_FOUND`. Returning 403 in that case is the right call — if the caller isn't authorized, we don't want to confirm or deny the resource's existence. Forbidden trumps.
+With `CascadeMode.Continue` (FluentValidation's default), a forbidden role plus a missing patient produces two errors: `ERR_FORBIDDEN` and `ERR_NOT_FOUND`. Returning 403 in that case is the right call — if the caller isn't authorized, we don't want to confirm or deny the resource's existence. Forbidden trumps. In the pipeline, `ValidationBehavior` goes further: when any `ERR_FORBIDDEN` failure exists, it throws with only those failures, so the client never sees `ERR_NOT_FOUND` (`BuildingBlocks/BuildingBlocks.Application/Behaviors/ValidationBehavior.cs`). The 403 mapping in `ValidationErrorWrapper` then applies to that response.
 
 ### Client Experience
 

@@ -25,14 +25,14 @@ public class GetPatientQueryHandlerTests : SchedulingDbTestBase
             .With(p => p.Status = PatientStatus.Active.Name)
             .Build();
 
-        var createResponse = await InvokeAsync(new CreatePatientCommand(createRequest));
+        var createResponse = await GetMediator().Send(new CreatePatientCommand(createRequest));
         var patientId = createResponse.PatientId;
 
         var query = new GetPatientQuery { Id = patientId };
 
         // Act
         StartStopwatch();
-        var result = await InvokeAsync(query);
+        var result = await GetMediator().Send(query);
         StopStopwatch();
 
         // Assert
@@ -53,7 +53,7 @@ public class GetPatientQueryHandlerTests : SchedulingDbTestBase
         var query = new GetPatientQuery { Id = nonExistentId };
 
         // Act - the validator runs in the pipeline, before the handler
-        var exception = await Should.ThrowAsync<ValidationException>(async () => await InvokeAsync(query));
+        var exception = await Should.ThrowAsync<ValidationException>(async () => await GetMediator().Send(query));
 
         // Assert
         exception.Errors.ShouldContain(e => e.ErrorCode == ErrorCode.NotFound.Value);
@@ -79,13 +79,13 @@ public class GetPatientQueryHandlerTests : SchedulingDbTestBase
             .With(p => p.Status = PatientStatus.Active.Name)
             .Build();
 
-        var response1 = await InvokeAsync(new CreatePatientCommand(patient1Request));
-        var response2 = await InvokeAsync(new CreatePatientCommand(patient2Request));
+        var response1 = await GetMediator().Send(new CreatePatientCommand(patient1Request));
+        var response2 = await GetMediator().Send(new CreatePatientCommand(patient2Request));
 
         var query = new GetPatientQuery { Id = response2.PatientId };
 
         // Act
-        var result = await InvokeAsync(query);
+        var result = await GetMediator().Send(query);
 
         // Assert
         result.ShouldNotBeNull();

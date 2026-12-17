@@ -47,14 +47,14 @@ This project uses **two types of events** for different purposes:
 | Type | Purpose | Transport | Scope |
 |------|---------|-----------|-------|
 | **Domain Events** | Internal decoupling within a bounded context | `IDomainEventDispatcher` (in-process) | Same process |
-| **Integration Events** | Cross-bounded-context communication | Wolverine over the broker (RabbitMQ or Azure Service Bus) | Across services |
+| **Integration Events** | Cross-bounded-context communication | Wolverine (default) or MassTransit, over RabbitMQ | Across services |
 
-### The Full Event Flow (With TransactionMiddleware)
+### The Full Event Flow (With TransactionBehavior)
 
-When using commands wrapped in `TransactionMiddleware` (Wolverine), the flow ensures transactional consistency:
+When using commands wrapped in `TransactionBehavior`, the flow ensures transactional consistency:
 
 ```
-TransactionMiddleware.BeforeAsync()
+TransactionBehavior.Handle()
   |
   +-- BeginTransactionAsync()
   |
@@ -152,7 +152,7 @@ _uow.QueueIntegrationEvent(new PatientActivatedIntegrationEvent
     ActivatedAt = DateTime.UtcNow
 });
 
-// Consumed in another bounded context (MassTransit form, historical: the base class was removed with MassTransit; see the Wolverine handler below)
+// Consumed in another bounded context
 public class PatientSuspendedIntegrationEventHandler
     : IntegrationEventHandler<PatientSuspendedIntegrationEvent>
 {
@@ -244,9 +244,9 @@ EVENT - "Something happened" (publish/subscribe)
 | **Receivers** | Exactly one | Zero to many |
 | **Coupling** | Tighter (sender knows target) | Loose (sender doesn't care) |
 
-**Messaging framework**: The broker (RabbitMQ or Azure Service Bus, chosen by `MessageBroker`) needs a .NET library to talk to it. **Wolverine** is the only framework (MassTransit was removed, see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). It is also the in-process mediator. See [03-rabbitmq-wolverine-setup.md](./03-rabbitmq-wolverine-setup.md) for setup details.
+**Messaging Frameworks**: RabbitMQ is the message broker, but we need a .NET library to talk to it. This project supports two options: **Wolverine** (default, MIT-licensed, convention-based) and **MassTransit** (switchable alternative, explicit registration). See [02-rabbitmq-masstransit-setup.md](./02-rabbitmq-masstransit-setup.md) for setup details.
 
-### In MassTransit (historical)
+### In MassTransit
 
 ```csharp
 // MESSAGE - direct to one queue
@@ -276,7 +276,7 @@ await bus.InvokeAsync(new SendWelcomeEmail
 });
 ```
 
-`PublishAsync` = event (multiple subscribers), `InvokeAsync` = command (single handler, waits for completion). Wolverine also has `SendAsync` for fire-and-forget commands. In this repo, controllers dispatch commands and queries with `InvokeCommandAsync` / `InvokeQueryAsync` (see [06-wolverine-mediator](../phase-3-cqrs/06-wolverine-mediator.md)), and integration events are queued with `IUnitOfWork.QueueIntegrationEvent()`, not published from handler code.
+`PublishAsync` = event (multiple subscribers), `InvokeAsync` = command (single handler, waits for completion). Wolverine also has `SendAsync` for fire-and-forget commands.
 
 ---
 
@@ -315,7 +315,7 @@ public async Task<Guid> CreateAppointment(CreateAppointmentCommand command)
     var appointment = Appointment.Create(...);
     _uow.RepositoryFor<Appointment>().Add(appointment);
 
-    // Queue event - published after save
+    // Queue event - written to the outbox on SaveChangesAsync, delivered after commit
     _uow.QueueIntegrationEvent(new AppointmentCreatedIntegrationEvent
     {
         AppointmentId = appointment.Id,
@@ -341,7 +341,7 @@ public async Task<Guid> CreateAppointment(CreateAppointmentCommand command)
 
 Integration events enable cross-bounded-context communication. They:
 - Live in `Shared/IntegrationEvents/`
-- Are published by Wolverine over RabbitMQ or Azure Service Bus (`MessageBroker`)
+- Are published to RabbitMQ via the configured framework (Wolverine by default, MassTransit opt-in)
 - Have durability, retry, and dead-letter queues
 
 ### Defining an Integration Event
@@ -357,45 +357,33 @@ public record PatientCreatedIntegrationEvent(
 ) : IntegrationEventBase;
 ```
 
-### Publishing Integration Events
+### Who queues the integration event
+
+Command handlers do not queue integration events. The domain-event handler does, when the aggregate raises a domain event. Simplified from `Core/Scheduling/Scheduling.Application/Patients/EventHandlers/PatientCreatedEventHandler.cs`:
 
 ```csharp
-public class CreatePatientCommandHandler
+internal class PatientCreatedEventHandler : IDomainEventHandler<PatientCreatedEvent>
 {
-    private readonly IUnitOfWork _uow;
-
-    public async Task<CreatePatientCommandResponse> Handle(CreatePatientCommand cmd, CancellationToken ct)
+    public Task Handle(PatientCreatedEvent notification, CancellationToken cancellationToken)
     {
-        var request = cmd.Patient;
-        var status = PatientStatus.FromName(request.Status);
-        var patient = Patient.Create(request.FirstName, request.LastName, request.Email,
-            request.DateOfBirth, request.PhoneNumber, status);
-
-        _uow.RepositoryFor<Patient>().Add(patient);
-
-        // No integration event is queued here: Patient.Create raises PatientCreatedEvent, and its
-        // domain-event handler queues PatientCreatedIntegrationEvent during SaveChangesAsync.
-        // The queued event is written to the outbox and sent after the commit.
-        await _uow.SaveChangesAsync(ct);
-
-        return new CreatePatientCommandResponse
-        {
-            Success = true,
-            Message = "Patient successfully created",
-            PatientId = patient.Id
-        };
+        _unitOfWork.QueueIntegrationEvent(new PatientCreatedIntegrationEvent(
+            notification.PatientId, notification.FirstName, notification.LastName,
+            notification.Email, notification.DateOfBirth));
+        return Task.CompletedTask;
     }
 }
 ```
 
+`SaveChangesAsync` then dispatches the domain event, writes the queued integration event to the outbox in the same transaction, and saves. Delivery to the broker happens after the commit.
+
 ### Consuming Integration Events
 
-#### MassTransit Consumer (historical)
+#### MassTransit Consumer
 
 Handlers inherit from `IntegrationEventHandler<T>` which provides automatic logging (start, complete, error):
 
 ```csharp
-// Scheduling.Infrastructure/Consumers/PatientCreatedIntegrationEventHandler.cs
+// Simplified — the real consumer is Billing.Infrastructure/Consumers/MassTransit/PatientCreatedIntegrationEventHandler.cs
 public class PatientCreatedIntegrationEventHandler
     : IntegrationEventHandler<PatientCreatedIntegrationEvent>
 {
@@ -417,20 +405,19 @@ public class PatientCreatedIntegrationEventHandler
 #### Wolverine Handler
 
 ```csharp
-// No interface, no base class — just a plain class with a Handle method
-public class PatientCreatedHandler
+// No interface, no base class — just a plain class with a Handle method (simplified; the real file is
+// Billing.Infrastructure/Consumers/Wolverine/PatientCreatedIntegrationEventHandler.cs, see 04-billing-bounded-context.md)
+public class PatientCreatedIntegrationEventHandler
 {
     public async Task Handle(
         PatientCreatedIntegrationEvent message,
-        IMessageBus bus,
-        ILogger<PatientCreatedHandler> logger,
+        IMediator mediator,
+        ILogger<PatientCreatedIntegrationEventHandler> logger,
         CancellationToken cancellationToken)
     {
-        logger.LogInformation(
-            "Received PatientCreatedIntegrationEvent for {PatientId}",
-            message.PatientId);
+        logger.LogInformation("Creating billing profile for patient {PatientId}", message.PatientId);
 
-        await bus.InvokeCommandAsync(
+        await mediator.Send(
             new CreateBillingProfileCommand(new CreateBillingProfileRequest
             {
                 PatientId = message.PatientId,
@@ -442,9 +429,9 @@ public class PatientCreatedHandler
 }
 ```
 
-Wolverine discovers handlers by convention — any public class with a `Handle(TMessage, ...)` method is automatically registered.
+Wolverine discovers handlers by convention: a public class with a public `Handle`/`HandleAsync` whose first parameter implements `IIntegrationEvent` is registered (`WolverineExtensions.cs`, `CustomizeHandlerDiscovery`).
 
-> **Framework**: Wolverine is the only framework. Handlers are plain classes with convention-based discovery and method injection. MassTransit handlers (`IConsumer<T>`) are historical (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)).
+> **Framework Choice**: MassTransit handlers implement `IConsumer<T>` with constructor injection. Wolverine handlers are plain classes with convention-based discovery and method injection. Both implement the same `IEventBus` abstraction, making the choice transparent to the domain layer.
 
 ---
 
@@ -465,12 +452,13 @@ Wolverine discovers handlers by convention — any public class with a `Handle(T
 |  |         new PatientCreatedIntegrationEvent(...));                    |   |
 |  |                                                                      |   |
 |  |   4. await _uow.SaveChangesAsync();                                  |   |
-|  |      // Publishes queued events to RabbitMQ after save               |   |
+|  |      // Writes queued events to the outbox before the save;          |   |
+|  |      // delivered to RabbitMQ after the commit                       |   |
 |  +----------------------------------------------------------------------+   |
 |                                                                             |
 +-----------------------------------------------------------------------------+
                                       |
-                                      | Wolverine outbox (via IEventBus)
+                                      | Wolverine (default) or MassTransit (via IEventBus)
                                       v
                           +-----------------------+
                           |      RabbitMQ         |
@@ -494,7 +482,7 @@ Wolverine discovers handlers by convention — any public class with a `Handle(T
 
 ## Intra-Domain Messaging: Async Processing Within a Context
 
-While integration events typically cross bounded context boundaries, you can also use messaging for **asynchronous processing within a single context**. The examples in that section use MassTransit `IConsumer<T>` and are historical. With Wolverine, only types that implement `IIntegrationEvent` are routed to the broker (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)), so an internal message needs that interface to get a queue at all.
+While integration events typically cross bounded context boundaries, you can also use messaging for **asynchronous processing within a single context**. The examples in that section use MassTransit `IConsumer<T>`. With Wolverine, only types that implement `IIntegrationEvent` are routed to the broker, so an internal message needs that interface to get a queue at all.
 
 ### The Problem: Not Everything Should Be Synchronous
 
@@ -570,7 +558,7 @@ public class MigratePatientMessageHandler : IConsumer<MigratePatientMessage>
 | **At-least-once** | Message never lost, may be duplicated | Most business events |
 | **Exactly-once** | Message never lost, never duplicated | Financial transactions (hard) |
 
-**RabbitMQ with the Wolverine outbox provides at-least-once** delivery by default. This means:
+**RabbitMQ with either framework provides at-least-once** delivery. This means:
 - Messages are persisted and acknowledged
 - If consumer fails, message is redelivered
 - **Your handlers must be idempotent** (safe to run multiple times)
@@ -614,12 +602,12 @@ Message Published
 
 ## What You'll Build in This Phase
 
-1. **RabbitMQ + Wolverine Setup** - Infrastructure for messaging
+1. **RabbitMQ + MassTransit Setup** - Infrastructure for messaging
 2. **Integration Events** - Define events that cross boundaries
 3. **Handlers** - Handle events from other contexts
 4. **Idempotent Handlers** - Safe message processing
 5. **Error Handling** - Retries and dead letter queues
-6. **Saga Pattern** - Coordinate multi-step processes (optional/advanced; the saga page is historical, built on MassTransit state machines)
+6. **Saga Pattern** - Coordinate multi-step processes (optional/advanced)
 7. **Event Versioning** - Schema evolution strategies
 
 ---
@@ -627,14 +615,14 @@ Message Published
 ## Docs in This Phase
 
 1. **01-event-driven-overview.md** - This file
-2. **02-rabbitmq-masstransit-setup.md** - Docker + MassTransit configuration (historical, see ADR-0004)
-3. **03-rabbitmq-wolverine-setup.md** - RabbitMQ + Wolverine setup (current)
+2. **02-rabbitmq-masstransit-setup.md** - Docker + MassTransit configuration
+3. **03-rabbitmq-wolverine-setup.md** - Wolverine alternative setup
 4. **04-integration-events.md** - Publishing and consuming events
 5. **05-idempotency-error-handling.md** - DLQ, retries, idempotent handlers
 6. **06-sagas-orchestration.md** - Saga pattern for distributed workflows
 7. **07-event-versioning.md** - Schema evolution and backwards compatibility
-8. **08-transactional-outbox.md** - Transactional Outbox Pattern (MassTransit EF Core Outbox, historical; Wolverine outbox, current)
-9. **09-broker-framework-matrix.md** - Wolverine × broker matrix (current), with the historical two-framework matrix
+8. **08-transactional-outbox.md** - Transactional Outbox Pattern (MassTransit EF Core Outbox + Wolverine Alternative)
+9. **09-broker-framework-matrix.md** - Supported messaging-framework × broker combinations (works / fails / not-wired), the deliberately-dead interop cell, and the system-wide alignment constraint
 
 ---
 

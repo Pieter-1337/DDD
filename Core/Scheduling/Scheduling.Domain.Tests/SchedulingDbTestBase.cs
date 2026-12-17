@@ -1,6 +1,5 @@
 using BuildingBlocks.Tests;
 using Microsoft.Extensions.DependencyInjection;
-using System.Reflection;
 using Scheduling.Application;
 using Scheduling.Infrastructure.Persistence;
 
@@ -12,9 +11,4 @@ public class SchedulingDbTestBase : TestBase<SchedulingDbContext>
     {
         services.AddSchedulingApplication();
     }
-
-    protected override Assembly[] HandlerAssemblies =>
-    [
-        typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly
-    ];
 }

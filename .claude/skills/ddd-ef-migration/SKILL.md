@@ -21,8 +21,15 @@ The source of truth is the C# model (entity + `IEntityTypeConfiguration<T>`). Mi
 - Snapshot `<Context>DbContextModelSnapshot.cs` is committed alongside the migration.
 - `dotnet ef` is a **global** tool (there is no `.config/dotnet-tools.json`). Install once: `dotnet tool install --global dotnet-ef`.
 - Connection string: user secrets `ConnectionStrings:DefaultConnection` (LocalDB), shared via `UserSecretsId`.
+- Every `dotnet ef` command (`migrations add` and `database update`) builds the WebApi host, and `AddWolverineEventBus` / `AddMassTransitEventBus` need the messaging settings while it builds. Set them first, in user secrets or the session environment:
+
+  ```powershell
+  $env:ConnectionStrings__messaging = "amqp://guest:guest@localhost:5672"
+  $env:MessageBroker = "RabbitMq"
+  ```
 - The DbContext has no `DbSet<T>` — `dotnet ef` discovers entities through `ApplyConfigurationsFromAssembly`, so a new entity just needs its `IEntityTypeConfiguration`.
 - **Never edit a migration already applied to any environment.** Generate a new one instead.
+- Outbox tables: the MassTransit `<Context>_InboxState`, `<Context>_OutboxMessage` and `<Context>_OutboxState` tables are created by migrations (`SchedulingDbContext.cs:18-20`). The Wolverine envelope tables are mapped with `MapWolverineEnvelopeStorage("wolverine_<context>")` (`SchedulingDbContext.cs:25`) so they share the EF transaction, but they are `ExcludeFromMigrations()`: the `MapWolverineEnvelopeStorage` migration is empty. Wolverine creates them itself in Development. Outside Development, provision them with `dotnet run --project WebApplications/<Context>.WebApi -- resources setup` (the default), or set `Wolverine:AutoBuildMessageStorageOnStartup` to a named `AutoCreate` mode such as `CreateOrUpdate` (needs DDL rights).
 
 ## Step 1 — Clarify scope
 - Which context's schema changed?
@@ -35,15 +42,6 @@ The source of truth is the C# model (entity + `IEntityTypeConfiguration<T>`). Mi
 Change the entity in `Core/<Context>/<Context>.Domain/...` and/or its config in `Core/<Context>/<Context>.Infrastructure/Persistence/Configurations/`. Run `dotnet build DDD.sln` first — `dotnet ef` builds the project, so a compile error blocks generation.
 
 ## Step 3 — Generate (run from repo root)
-
-**Design-time settings.** The Scheduling and Billing hosts resolve the message broker while they are being built, so `dotnet ef` needs a `messaging` connection string even though it never connects (and a `MessageBroker` value, unless you rely on the `RabbitMq` default that both `appsettings.json` files set). Set them in the shell first (exact form from `docs/SETUP.md` §3):
-
-```powershell
-$env:ConnectionStrings__messaging = "amqp://guest:guest@localhost:5672"
-$env:MessageBroker = "RabbitMq"
-```
-
-Without these, `dotnet ef` fails while building the host.
 
 **Scheduling:**
 
@@ -78,7 +76,7 @@ Owned value objects (`OwnsOne`) become extra columns on the same table; SmartEnu
 
 ## Step 5 — Apply locally
 
-In Development, Scheduling and Billing apply pending migrations at WebApi startup (`DatabaseMigrator`, registered in each `Program.cs`). To apply them without starting the WebApi, or outside Development, apply explicitly (stop the WebApi first if it holds the DB):
+In Development the WebApi applies pending migrations at startup (`DatabaseMigrator`, registered in `WebApplications/<Context>.WebApi/Program.cs`). Elsewhere, or to migrate without starting the WebApi, apply explicitly (stop the WebApi first if it holds the DB):
 
 ```powershell
 dotnet ef database update `
@@ -86,7 +84,7 @@ dotnet ef database update `
   --startup-project WebApplications\Scheduling.WebApi
 ```
 
-(Swap the Billing paths for Billing.) If you later add a startup `db.Database.Migrate()`, starting the WebApi will apply pending migrations automatically — mirror the Identity host's `MigrateAsync` pattern (see `ddd-ef-seed`).
+(Swap the Billing paths for Billing.) `DatabaseMigrator` (`WebApplications/<Context>.WebApi/DatabaseMigrator.cs`) returns early outside Development, so staging/production need this step or a migration bundle in the deployment pipeline.
 
 ## Step 6 — Verify
 

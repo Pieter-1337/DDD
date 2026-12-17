@@ -56,19 +56,18 @@ Check if you've already processed this event:
 
 ```csharp
 public class PatientCreatedIntegrationEventHandler
+    : IntegrationEventHandler<PatientCreatedIntegrationEvent>
 {
     private readonly BillingDbContext _context;
-    private readonly ILogger<PatientCreatedIntegrationEventHandler> _logger;
 
     public PatientCreatedIntegrationEventHandler(
         BillingDbContext context,
-        ILogger<PatientCreatedIntegrationEventHandler> logger)
+        ILogger<PatientCreatedIntegrationEventHandler> logger) : base(logger)
     {
         _context = context;
-        _logger = logger;
     }
 
-    public async Task Handle(
+    protected override async Task HandleAsync(
         PatientCreatedIntegrationEvent message,
         CancellationToken cancellationToken)
     {
@@ -79,7 +78,7 @@ public class PatientCreatedIntegrationEventHandler
         if (exists)
         {
             // Business-specific log (idempotency skip is worth logging)
-            _logger.LogInformation(
+            Logger.LogInformation(
                 "Billing profile already exists for patient {PatientId}, skipping",
                 message.PatientId);
             return; // Idempotent - already processed
@@ -105,15 +104,18 @@ Use database upsert capabilities:
 
 ```csharp
 public class PatientCreatedIntegrationEventHandler
+    : IntegrationEventHandler<PatientCreatedIntegrationEvent>
 {
     private readonly BillingDbContext _context;
 
-    public PatientCreatedIntegrationEventHandler(BillingDbContext context)
+    public PatientCreatedIntegrationEventHandler(
+        BillingDbContext context,
+        ILogger<PatientCreatedIntegrationEventHandler> logger) : base(logger)
     {
         _context = context;
     }
 
-    public async Task Handle(
+    protected override async Task HandleAsync(
         PatientCreatedIntegrationEvent message,
         CancellationToken cancellationToken)
     {
@@ -150,19 +152,18 @@ public class ProcessedEvent
 }
 
 public class PatientCreatedIntegrationEventHandler
+    : IntegrationEventHandler<PatientCreatedIntegrationEvent>
 {
     private readonly BillingDbContext _context;
-    private readonly ILogger<PatientCreatedIntegrationEventHandler> _logger;
 
     public PatientCreatedIntegrationEventHandler(
         BillingDbContext context,
-        ILogger<PatientCreatedIntegrationEventHandler> logger)
+        ILogger<PatientCreatedIntegrationEventHandler> logger) : base(logger)
     {
         _context = context;
-        _logger = logger;
     }
 
-    public async Task Handle(
+    protected override async Task HandleAsync(
         PatientCreatedIntegrationEvent message,
         CancellationToken cancellationToken)
     {
@@ -170,7 +171,7 @@ public class PatientCreatedIntegrationEventHandler
         if (await _context.ProcessedEvents.AnyAsync(
             e => e.EventId == message.EventId, cancellationToken))
         {
-            _logger.LogInformation("Event {EventId} already processed, skipping", message.EventId);
+            Logger.LogInformation("Event {EventId} already processed, skipping", message.EventId);
             return;
         }
 
@@ -213,13 +214,13 @@ public class PatientCreatedIntegrationEventHandler
 
 > **Wolverine Note**: The idempotency strategies shown above (event ID tracking, database constraints, idempotent operations) are framework-agnostic and work identically with Wolverine handlers. Only the handler signature differs — the strategy logic inside the handler remains the same.
 >
-> Wolverine's durable inbox deduplicates redelivered messages by envelope ID. This repo enables it with `UseDurableInboxOnAllListeners()` in `BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/WolverineExtensions.cs` (see ADR-0004). It protects against redelivery of the same message, not against the same business event arriving under a new ID, so keep handlers idempotent.
+> Wolverine also provides a built-in durable inbox (`UseDurableInbox()`) that automatically deduplicates messages by envelope ID. This repo does not enable it on purpose: consumers stay idempotent in the handler (see [08b](./08b-transactional-outbox-wolverine.md#durable-senders-and-no-durable-inbox)).
 
 ---
 
 ## Retry Strategies
 
-### MassTransit Retry Configuration (historical)
+### MassTransit Retry Configuration
 
 ```csharp
 x.UsingRabbitMq((context, cfg) =>
@@ -259,19 +260,22 @@ x.UsingRabbitMq((context, cfg) =>
 
 ### Wolverine Retry Configuration
 
-This repo has no global Wolverine retry rule. Wolverine applies retry rules to inline `InvokeAsync` calls as well, so a global rule would re-run a failed command behind an HTTP request. The rules are added per chain, and only for `IIntegrationEvent` messages, in `IntegrationEventErrorPolicy` (`BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/IntegrationEventErrorPolicy.cs`):
+Wolverine uses a policy-based approach to error handling. The global policy is set once in `AddWolverineEventBus` (`BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/WolverineExtensions.cs`) and applies to both brokers:
 
 ```csharp
-chain.OnException<ValidationException>().MoveToErrorQueue();
-chain.OnException<ArgumentException>().MoveToErrorQueue();
-chain.OnAnyException().RetryWithCooldown(
-    TimeSpan.FromSeconds(1),
-    TimeSpan.FromSeconds(5),
-    TimeSpan.FromSeconds(15),
-    TimeSpan.FromSeconds(30));
+builder.UseWolverine(opts =>
+{
+    opts.OnException<ValidationException>().MoveToErrorQueue();
+    opts.OnException<ArgumentException>().MoveToErrorQueue();
+    opts.OnAnyException().RetryWithCooldown(
+        TimeSpan.FromSeconds(1),
+        TimeSpan.FromSeconds(5),
+        TimeSpan.FromSeconds(15),
+        TimeSpan.FromSeconds(30));
+});
 ```
 
-Commands and queries are never retried.
+Validation and argument errors go straight to the error queue. Every other exception is retried with fixed cooldowns (1s, 5s, 15s, 30s), then moved to the error queue. Wolverine's error handling is declarative and exception-type-specific, compared to MassTransit's `UseMessageRetry` pipeline filter approach (which uses the same intervals, ignoring validation and argument errors).
 
 ### Per-Handler Retry
 
@@ -310,6 +314,7 @@ public class PatientCreatedHandler
     [RetryNow(typeof(SqlException), 50, 100, 250)]
     public async Task Handle(
         PatientCreatedIntegrationEvent message,
+        IMediator mediator,
         CancellationToken cancellationToken)
     {
         // handler logic
@@ -324,7 +329,7 @@ builder.UseWolverine(opts =>
 });
 ```
 
-### MassTransit vs Wolverine Retry Comparison (historical)
+### MassTransit vs Wolverine Retry Comparison
 
 | MassTransit | Wolverine |
 |---|---|
@@ -373,7 +378,7 @@ When all retries are exhausted, messages go to the Dead Letter Queue (DLQ).
   and reprocessing
 ```
 
-### DLQ Naming in MassTransit (historical)
+### DLQ Naming in MassTransit
 
 ```
 Original Queue: billing-patient-created
@@ -439,9 +444,9 @@ public class PatientCreatedFaultHandler : IConsumer<Fault<PatientCreatedIntegrat
 
 ### Wolverine Dead Letter Handling
 
-Wolverine calls these "dead letter queues" as well. After all retries are exhausted, messages are moved to the error queue:
+Wolverine calls these "dead letter queues" as well. `ValidationException` and `ArgumentException` are moved to the error queue on first failure. Other exceptions are moved there only after the cooldown retries (see the policy above) are exhausted. The repo sets no discard rules.
 
-In this repo, integration-event chains send `ValidationException` and `ArgumentException` to the error queue at once. Any other exception is retried with cooldowns (1s, 5s, 15s, 30s) and then sent to the error queue. Commands and queries are not retried (see `IntegrationEventErrorPolicy.cs`). Messages can be inspected and replayed from the Wolverine dead letter storage.
+The error queue serves the same purpose as MassTransit's `_error` queues. Messages can be inspected and replayed from the Wolverine dead letter storage.
 
 ---
 
@@ -453,32 +458,35 @@ Simple approach - let exceptions bubble up (base class logs errors automatically
 
 ```csharp
 public class PatientCreatedIntegrationEventHandler
+    : IntegrationEventHandler<PatientCreatedIntegrationEvent>
 {
     private readonly IBillingService _billingService;
 
-    public PatientCreatedIntegrationEventHandler(IBillingService billingService)
+    public PatientCreatedIntegrationEventHandler(
+        IBillingService billingService,
+        ILogger<PatientCreatedIntegrationEventHandler> logger) : base(logger)
     {
         _billingService = billingService;
     }
 
-    public async Task Handle(
+    protected override async Task HandleAsync(
         PatientCreatedIntegrationEvent message,
         CancellationToken cancellationToken)
     {
-        // If this throws, Wolverine logs the failure and applies the chain's retry and error-queue rules
+        // If this throws, base class logs error, MassTransit handles retry + DLQ
         await _billingService.CreateProfile(message, cancellationToken);
     }
 }
 ```
 
-**When to use:** Most cases. Wolverine's retry + error queue is usually enough.
+**When to use:** Most cases. MassTransit's retry + DLQ is usually enough.
 
 ### Pattern 2: Graceful Degradation
 
 Handle expected errors, let unexpected ones fail:
 
 ```csharp
-public async Task Handle(
+protected override async Task HandleAsync(
     PatientCreatedIntegrationEvent message,
     CancellationToken cancellationToken)
 {
@@ -489,10 +497,10 @@ public async Task Handle(
     catch (DuplicateProfileException)
     {
         // Expected - already processed (idempotency)
-        _logger.LogInformation("Profile already exists, skipping");
+        Logger.LogInformation("Profile already exists, skipping");
         return;
     }
-    // Other exceptions bubble up -> retry -> DLQ (Wolverine logs the failure)
+    // Other exceptions bubble up -> retry -> DLQ (logged by base class)
 }
 ```
 
@@ -570,7 +578,7 @@ cfg.UseMessageRetry(r =>
 
 ### Logging
 
-Wolverine logs every failed invocation itself (`Invocation of {Message} failed!`, error level; see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). The start, success and error lines below came from the removed MassTransit `IntegrationEventHandler<T>` base class. Add them in the handler if you need them:
+The `IntegrationEventHandler<T>` base class provides automatic logging:
 - **Start:** "Handling {EventType} with EventId {EventId}"
 - **Success:** "Handled {EventType} with EventId {EventId}"
 - **Error:** "Error handling {EventType} with EventId {EventId}" (with exception details)
@@ -578,12 +586,12 @@ Wolverine logs every failed invocation itself (`Invocation of {Message} failed!`
 For business-specific context, add logging in your handler:
 
 ```csharp
-public async Task Handle(
+protected override async Task HandleAsync(
     PatientCreatedIntegrationEvent message,
     CancellationToken cancellationToken)
 {
     // Add business-specific context to logs
-    _logger.LogInformation(
+    Logger.LogInformation(
         "Creating billing profile for patient {PatientId} - {FullName}",
         message.PatientId,
         $"{message.FirstName} {message.LastName}");
@@ -629,28 +637,27 @@ public class MetricsConsumeObserver : IConsumeObserver
 ## Quick Reference
 
 ```csharp
-// Idempotent handler template (Wolverine: plain class, Handle method)
+// Idempotent handler template: MassTransit only (IntegrationEventHandler<T> is the MassTransit base class; it provides logging)
 public class MyIntegrationEventHandler
+    : IntegrationEventHandler<MyIntegrationEvent>
 {
     private readonly MyDbContext _context;
-    private readonly ILogger<MyIntegrationEventHandler> _logger;
 
     public MyIntegrationEventHandler(
         MyDbContext context,
-        ILogger<MyIntegrationEventHandler> logger)
+        ILogger<MyIntegrationEventHandler> logger) : base(logger)
     {
         _context = context;
-        _logger = logger;
     }
 
-    public async Task Handle(
+    protected override async Task HandleAsync(
         MyIntegrationEvent message,
         CancellationToken cancellationToken)
     {
         // 1. Check idempotency
         if (await AlreadyProcessed(message.EventId, cancellationToken))
         {
-            _logger.LogInformation("Event {EventId} already processed", message.EventId);
+            Logger.LogInformation("Event {EventId} already processed", message.EventId);
             return;
         }
 
@@ -662,6 +669,8 @@ public class MyIntegrationEventHandler
     }
 }
 ```
+
+Wolverine (the default) has no base class and no automatic logging: a public `Handle` method takes its dependencies as parameters. The repo's Wolverine consumer (`PatientCreatedIntegrationEventHandler` in Billing) has no processed-events check: idempotency sits in the command handler (it returns the existing profile) and the unique index on `PatientId`.
 
 ---
 

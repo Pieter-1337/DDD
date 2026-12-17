@@ -1,10 +1,11 @@
 using BuildingBlocks.Application.Interfaces;
+using BuildingBlocks.Application.Mediation;
 using Scheduling.Application.Patients.Dtos;
 using Scheduling.Domain.Patients;
 
 namespace Scheduling.Application.Patients.Queries;
 
-public class GetPatientQueryHandler
+internal class GetPatientQueryHandler : IRequestHandler<GetPatientQuery, PatientDto?>
 {
     private readonly IUnitOfWork _uow;
 

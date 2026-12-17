@@ -31,7 +31,7 @@ public class CreatePatientCommandHandlerTests : SchedulingDbTestBase
 
         // Act
         StartStopwatch();
-        var response = await InvokeAsync(command);
+        var response = await GetMediator().Send(command);
         StopStopwatch();
 
         // Assert
@@ -64,7 +64,7 @@ public class CreatePatientCommandHandlerTests : SchedulingDbTestBase
             .Build();
 
         // Act - command -> PatientCreatedEvent (domain) -> PatientCreatedEventHandler -> outbox
-        var response = await InvokeAsync(new CreatePatientCommand(request));
+        var response = await GetMediator().Send(new CreatePatientCommand(request));
 
         // Assert
         var integrationEvent = PublishedIntegrationEvents.ShouldHaveSingleItem().ShouldBeOfType<PatientCreatedIntegrationEvent>();
@@ -88,7 +88,7 @@ public class CreatePatientCommandHandlerTests : SchedulingDbTestBase
         var command = new CreatePatientCommand(request);
 
         // Act
-        var response = await InvokeAsync(command);
+        var response = await GetMediator().Send(command);
 
         // Assert
         response.ShouldNotBeNull();
@@ -115,7 +115,7 @@ public class CreatePatientCommandHandlerTests : SchedulingDbTestBase
         var command = new CreatePatientCommand(request);
 
         // Act
-        var response = await InvokeAsync(command);
+        var response = await GetMediator().Send(command);
 
         // Assert
         response.PatientId.ShouldNotBe(Guid.Empty);
@@ -140,7 +140,7 @@ public class CreatePatientCommandHandlerTests : SchedulingDbTestBase
 
         // Act
         var exception = await Should.ThrowAsync<ValidationException>(
-            async () => await InvokeAsync(new CreatePatientCommand(request)));
+            async () => await GetMediator().Send(new CreatePatientCommand(request)));
 
         // Assert
         exception.Errors.ShouldContain(e => e.ErrorCode == ErrorCode.Forbidden.Value);
@@ -162,7 +162,7 @@ public class CreatePatientCommandHandlerTests : SchedulingDbTestBase
 
         // Act
         var exception = await Should.ThrowAsync<ValidationException>(
-            async () => await InvokeAsync(new CreatePatientCommand(request)));
+            async () => await GetMediator().Send(new CreatePatientCommand(request)));
 
         // Assert
         exception.Errors.ShouldContain(e => e.ErrorCode == ErrorCode.FirstNameRequired.Value);

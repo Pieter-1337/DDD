@@ -4,7 +4,7 @@
 
 In Phase 1, we built the domain layer with:
 - Patient aggregate with encapsulation
-- `IEntityBase` interface (in shared Repositories project)
+- `IEntityBase` interface (in `BuildingBlocks.Domain`)
 
 Now we'll implement the **Infrastructure layer** with:
 - EF Core DbContext
@@ -16,9 +16,9 @@ Now we'll implement the **Infrastructure layer** with:
 
 ## What You Need To Do
 
-### Step 1: EF Core packages (already in Repositories)
+### Step 1: EF Core packages
 
-The EF Core packages are added via Central Package Management in the `Core/Repositories` project. The `Scheduling.Infrastructure` project references `Repositories` and inherits access to EF Core.
+The EF Core package versions are pinned in `Directory.Packages.props` (Central Package Management, at the solution root). `Scheduling.Infrastructure` references the EF Core packages and `BuildingBlocks.Infrastructure.EfCore`. There is no separate "Repositories" project.
 
 `Directory.Packages.props` (at solution root):
 ```xml
@@ -66,48 +66,36 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Scheduling.Domain.Patients;
 
-namespace Scheduling.Infrastructure.Persistence.Configurations;
-
-public class PatientConfiguration : IEntityTypeConfiguration<Patient>
+namespace Scheduling.Infrastructure.Persistence.Configurations
 {
-    public void Configure(EntityTypeBuilder<Patient> builder)
+    public class PatientConfiguration : IEntityTypeConfiguration<Patient>
     {
-        builder.ToTable("Patients");
-        builder.HasKey(p => p.Id);
+        public void Configure(EntityTypeBuilder<Patient> builder)
+        {
+            builder.ToTable("Patients");
+            builder.HasKey(p => p.Id);
 
-        builder.Property(p => p.FirstName)
-            .IsRequired()
-            .HasMaxLength(100);
+            // Ignore domain events - they are not persisted
+            builder.Ignore(p => p.DomainEvents);
 
-        builder.Property(p => p.LastName)
-            .IsRequired()
-            .HasMaxLength(100);
-
-        builder.Property(p => p.Email)
-            .IsRequired()
-            .HasMaxLength(255);
-
-        builder.HasIndex(p => p.Email)
-            .IsUnique();
-
-        builder.Property(p => p.PhoneNumber)
-            .HasMaxLength(20);
-
-        builder.Property(p => p.DateOfBirth)
-            .IsRequired();
-
-        builder.Property(p => p.Status)
-            .IsRequired()
-            .HasConversion<string>()  // Store enum as string
-            .HasMaxLength(20);
-
+            #region Conversions
+            builder.Property(p => p.Status)
+                .IsRequired()
+                .HasConversion(
+                    status => status.Name,                           // To database: store as string
+                    value => PatientStatus.FromName(value, false))   // From database: parse string
+                .HasMaxLength(20);
+            #endregion Conversions
+        }
     }
 }
 ```
 
+Simplified/current-state note: this is the real `Core/Scheduling/Scheduling.Infrastructure/Persistence/Configurations/PatientConfiguration.cs`. An earlier draft also set max lengths on the name and email columns and a unique index on `Email`. Neither is in the current configuration, and the migration snapshot (`Migrations/SchedulingDbContextModelSnapshot.cs`) has `Email`, `FirstName` and `LastName` as `nvarchar(max)` with no unique index on `Email`. Add those rules only together with a new migration (see [03-database-migrations.md](./03-database-migrations.md)).
+
 **Key points:**
 - **Fluent API over attributes** - Keeps domain clean, no EF dependencies in domain
-- **`HasConversion<string>()`** - Stores enum as readable string, not int
+- **`Status` is a SmartEnum** - stored as its `Name` (for example `"Suspended"`) and parsed back with `PatientStatus.FromName`, so the column is readable and the conversion goes through the smart enum rather than an int
 
 ### Step 4: Handle private setters and constructors
 
@@ -124,7 +112,7 @@ public class Patient : Entity
 
 2. **Inherit from `Entity`** (which implements `IEntityBase`):
 ```csharp
-using Repositories;
+using BuildingBlocks.Domain;
 
 public class Patient : Entity
 {
@@ -141,25 +129,25 @@ Your project structure should look like:
 BuildingBlocks/
 +-- BuildingBlocks.Domain/                 <- Pure domain abstractions
 |   +-- Entity.cs
-|   +-- Interfaces/
-|   |   +-- IEntityBase.cs
-|   +-- BuildingBlocks.Domain.csproj
+|   +-- IEntityBase.cs
+|   +-- Events/
 |
 +-- BuildingBlocks.Application/            <- Application layer contracts
 |   +-- Interfaces/
 |   |   +-- IRepository.cs
 |   |   +-- IUnitOfWork.cs
+|   |   +-- IEntityDto.cs
+|   |   +-- IQueryExecutor.cs
 |   +-- Messaging/
 |   |   +-- IEventBus.cs
 |   |   +-- IIntegrationEvent.cs
 |   |   +-- IntegrationEventBase.cs
-|   +-- IEntityDto.cs
-|   +-- BuildingBlocks.Application.csproj
+|   +-- DomainEvents/
 |
 +-- BuildingBlocks.Infrastructure.EfCore/  <- EF Core implementations
     +-- EfCoreRepository.cs
     +-- EfCoreUnitOfWork.cs
-    +-- BuildingBlocks.Infrastructure.EfCore.csproj
+    +-- EfCoreQueryExecutor.cs
 
 Shared/
 +-- IntegrationEvents/                     <- Integration events (cross-BC contracts)
@@ -171,7 +159,7 @@ Shared/
 Core/Scheduling/
 +-- Scheduling.Domain/
 |   +-- Patients/
-|       +-- Patient.cs                     <- Pure entity (no event collection)
+|       +-- Patient.cs                     <- Entity; raises domain events via Entity.AddDomainEvent
 |       +-- PatientStatus.cs
 +-- Scheduling.Infrastructure/
     +-- Persistence/
@@ -184,7 +172,7 @@ Core/Scheduling/
     +-- Scheduling.Infrastructure.csproj
 ```
 
-**Note:** Integration events are defined in `Shared/IntegrationEvents/` and published through Wolverine's outbox to the broker (RabbitMQ or Azure Service Bus).
+**Note:** Integration events are defined in `Shared/IntegrationEvents/` (the current set also includes `PatientDeletedIntegrationEvent`). They are published through `IEventBus`; the messaging framework (Wolverine or MassTransit, chosen by `MessagingFramework`) and the broker (RabbitMQ or Azure Service Bus) are configured in the WebApi. Billing has the consumers; Scheduling has none.
 
 ### Step 6: Verify it compiles
 

@@ -1,6 +1,5 @@
 ﻿using Microsoft.AspNetCore.Mvc;
-using BuildingBlocks.Infrastructure.Wolverine;
-using Wolverine;
+using BuildingBlocks.Application.Mediation;
 using Scheduling.Application.Patients.Commands;
 using Scheduling.Application.Patients.Dtos;
 using Scheduling.Application.Patients.Queries;
@@ -9,15 +8,14 @@ using Microsoft.AspNetCore.Authorization;
 namespace Scheduling.WebApi.Controllers
 {
     [Route("api/[controller]")]
-    [AllowAnonymous]
-    //[Authorize]
+    [Authorize]
     [ApiController]
     public class PatientsController : ControllerBase
     {
-        private readonly IMessageBus _bus;
-        public PatientsController(IMessageBus bus)
+        private readonly IMediator _mediator;
+        public PatientsController(IMediator mediator)
         {
-            _bus = bus;
+            _mediator = mediator;
         }
 
         [HttpGet("{patientId}")]
@@ -25,7 +23,7 @@ namespace Scheduling.WebApi.Controllers
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
         public async Task<IActionResult> GetPatientAsync(Guid patientId)
         {
-            var response = await _bus.InvokeQueryAsync(new GetPatientQuery { Id = patientId });
+            var response = await _mediator.Send(new GetPatientQuery { Id = patientId });
 
             return Ok(response);
         }
@@ -35,7 +33,7 @@ namespace Scheduling.WebApi.Controllers
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
         public async Task<IActionResult> GetAllPatientsAsync(string? status)
         {
-            var response = await _bus.InvokeQueryAsync(new GetAllPatientsQuery { Status = status });
+            var response = await _mediator.Send(new GetAllPatientsQuery { Status = status });
 
             return Ok(response);
         }
@@ -45,7 +43,7 @@ namespace Scheduling.WebApi.Controllers
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
         public async Task<IActionResult> CreatePatientAsync(CreatePatientRequest request)
         {
-            var response = await _bus.InvokeCommandAsync(new CreatePatientCommand(request));
+            var response = await _mediator.Send(new CreatePatientCommand(request));
             return CreatedAtAction(nameof(GetPatientAsync), new { patientId = response.PatientId }, response);
         }
 
@@ -54,7 +52,7 @@ namespace Scheduling.WebApi.Controllers
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
         public async Task<IActionResult> SuspendPatientAsync(Guid patientId)
         {
-            var response = await _bus.InvokeCommandAsync(new SuspendPatientCommand { Id = patientId });
+            var response = await _mediator.Send(new SuspendPatientCommand { Id = patientId });
             return Ok(response);
         }
 
@@ -63,7 +61,7 @@ namespace Scheduling.WebApi.Controllers
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
         public async Task<IActionResult> ActivatePatientAsync(Guid patientId)
         {
-            var response = await _bus.InvokeCommandAsync(new ActivatePatientCommand { Id = patientId });
+            var response = await _mediator.Send(new ActivatePatientCommand { Id = patientId });
             return Ok(response);
         }
 
@@ -72,7 +70,7 @@ namespace Scheduling.WebApi.Controllers
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
         public async Task<IActionResult> DeletePatientAsync(Guid patientId)
         {
-            var response = await _bus.InvokeCommandAsync(new DeletePatientCommand { Id = patientId });
+            var response = await _mediator.Send(new DeletePatientCommand { Id = patientId });
             return Ok(response);
         }
     }

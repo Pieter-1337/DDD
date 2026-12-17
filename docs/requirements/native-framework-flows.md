@@ -1,8 +1,8 @@
 # Requirement: Native Wolverine→Wolverine flow + framework alignment
 
-> **Historical material.** This page is the requirements record for the two-framework design, in which MassTransit and Wolverine sat behind a `MessagingFramework` switch. MassTransit was removed in issue #37: version 9 is commercially licensed and version 8 reportedly only receives security patches and critical fixes until the end of 2026 (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). Wolverine is now the only messaging framework and the in-process mediator. The reasoning here still applies, but the switch and the MassTransit code no longer exist. For the current decision see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md), and for the current setup [RabbitMQ with Wolverine](../phase-5-event-driven/03-rabbitmq-wolverine-setup.md).
+> **History.** Delivered in PRD #24. The `MassTransit` defaults described below were later flipped to **Wolverine** by [ADR-0005](../adr/0005-in-house-mediator-and-framework-switch.md); the switch and alignment rule still apply.
 
-**Status:** Implemented (native Wolverine→Wolverine over conventional routing), then superseded by [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md), which removed MassTransit and the framework switch. Kept as a record. Supersedes the interop-centric framing of [ADR-0001](../adr/0001-message-broker-selection.md) for the Wolverine path; see "Decision" below.
+**Status:** Implemented (PRD #24–#27). The default was later changed to Wolverine by ADR-0005; the ASB emulator path was not re-run after that change. Supersedes the interop-centric framing of [ADR-0001](../adr/0001-message-broker-selection.md) for the Wolverine path; see "Decision" below.
 **Relates to:** PRD #1 (broker seam), [ADR-0001](../adr/0001-message-broker-selection.md)
 
 ## Context
@@ -44,9 +44,9 @@ The shared `PatientCreatedIntegrationEvent` type in `Shared/IntegrationEvents` g
 
 ## Default & alignment
 
-- **Both services default to `MassTransit`.** Out-of-box flow stays **MT→MT** — works on every broker, including the ASB emulator. This flips `Billing.WebApi`'s current `?? "Wolverine"` default to `?? "MassTransit"`. Without this, the default pairing (Scheduling-MT publish → Billing-Wolverine native listen) would silently drop every message.
-- **W→W is opt-in by setting *both* services to `Wolverine`.**
-- **The AppHost fans out one value per axis.** `Aspire.AppHost` reads a single `messaging-framework` value (default `MassTransit`) and injects it into both services via `WithEnvironment("MessagingFramework", …)`; it now does the same for the broker (`messaging-broker` → each service's `MessageBroker`), so one knob per axis aligns both services and they cannot drift locally. This does **not** violate ADR-0001's "one mechanism" principle: services still read the same config keys they read in prod — the AppHost is merely one config *source* (like user-secrets) supplying an aligned value for local dev, and the injection happens only when the AppHost launches the services (production stays per-service config).
+- **At the time of this requirement, both services were to default to `MassTransit`** (MT→MT, the only out-of-box pairing that works on every broker). **Later changed:** both services now default to **`Wolverine`** (`MessagingFrameworkSelector`, the AppHost and both `appsettings.json`; [ADR-0005](../adr/0005-in-house-mediator-and-framework-switch.md)). The out-of-box flow is therefore W→W, and MassTransit is the opt-in value. The alignment rule is unchanged: both services must run the same framework. Without that, the publisher and listener silently stop talking.
+- **W→W is the default.** Setting *both* services to `MassTransit` gives MT→MT.
+- **The AppHost fans out one value per axis.** `Aspire.AppHost` reads a single `messaging-framework` value (default `Wolverine` today; `MassTransit` when this requirement was written) and injects it into both services via `WithEnvironment("MessagingFramework", …)`; it now does the same for the broker (`messaging-broker` → each service's `MessageBroker`), so one knob per axis aligns both services and they cannot drift locally. This does **not** violate ADR-0001's "one mechanism" principle: services still read the same config keys they read in prod — the AppHost is merely one config *source* (like user-secrets) supplying an aligned value for local dev, and the injection happens only when the AppHost launches the services (production stays per-service config).
 
 ## Acceptance criteria
 

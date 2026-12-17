@@ -41,7 +41,7 @@ var builder = WebApplication.CreateBuilder(args);
 // Add services
 builder.Services.AddOpenApi();
 
-// Add Infrastructure (EF Core, Repositories)
+// Add Infrastructure (EF Core)
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection")
     ?? throw new InvalidOperationException("Connection string 'DefaultConnection' not found.");
 builder.Services.AddSchedulingInfrastructure(connectionString);
@@ -63,7 +63,6 @@ dotnet add reference ../../Core/Scheduling/Scheduling.Infrastructure/Scheduling.
 From the solution root:
 
 ```bash
-cd C:/projects/ddd/DDD
 dotnet ef migrations add InitialCreate --project Core/Scheduling/Scheduling.Infrastructure --startup-project WebApplications/Scheduling.WebApi --output-dir Persistence/Migrations
 ```
 
@@ -76,7 +75,7 @@ dotnet ef migrations add InitialCreate --project Core/Scheduling/Scheduling.Infr
 
 Check `Scheduling.Infrastructure/Persistence/Migrations/` for the generated files.
 
-The `Up()` method should create the Patients table:
+The `Up()` method creates the Patients table. The snippet is abridged from the current `Core/Scheduling/Scheduling.Infrastructure/Persistence/Migrations/20260116222802_InitialCreate.cs`:
 
 ```csharp
 protected override void Up(MigrationBuilder migrationBuilder)
@@ -86,10 +85,10 @@ protected override void Up(MigrationBuilder migrationBuilder)
         columns: table => new
         {
             Id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
-            FirstName = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
-            LastName = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
-            Email = table.Column<string>(type: "nvarchar(255)", maxLength: 255, nullable: false),
-            PhoneNumber = table.Column<string>(type: "nvarchar(20)", maxLength: 20, nullable: true),
+            FirstName = table.Column<string>(type: "nvarchar(max)", nullable: false),
+            LastName = table.Column<string>(type: "nvarchar(max)", nullable: false),
+            Email = table.Column<string>(type: "nvarchar(max)", nullable: false),
+            PhoneNumber = table.Column<string>(type: "nvarchar(max)", nullable: true),
             DateOfBirth = table.Column<DateTime>(type: "datetime2", nullable: false),
             Status = table.Column<string>(type: "nvarchar(20)", maxLength: 20, nullable: false)
         },
@@ -97,14 +96,10 @@ protected override void Up(MigrationBuilder migrationBuilder)
         {
             table.PrimaryKey("PK_Patients", x => x.Id);
         });
-
-    migrationBuilder.CreateIndex(
-        name: "IX_Patients_Email",
-        table: "Patients",
-        column: "Email",
-        unique: true);
 }
 ```
+
+**Note:** An earlier draft of this step showed `nvarchar(100)` columns and a unique `IX_Patients_Email` index. The generated migration does not have them, and the current configuration does not declare them either (see [01-setup-efcore.md](./01-setup-efcore.md)). The migrations have been regenerated since (for example `RemoveMassTransitOutboxTables` and `MapWolverineEnvelopeStorage`), so run `dotnet ef migrations list` to see the current set.
 
 ### Step 7: Apply the migration
 
@@ -243,7 +238,7 @@ Location: `WebApplications/Scheduling.WebApi/Controllers/PatientsController.cs`
 
 ```csharp
 using Microsoft.AspNetCore.Mvc;
-using Repositories.Interfaces;
+using BuildingBlocks.Application.Interfaces;
 using Scheduling.Domain.Patients;
 
 namespace Scheduling.WebApi.Controllers;
@@ -284,7 +279,7 @@ public record CreatePatientRequest(
     string? PhoneNumber);
 ```
 
-**Note:** This is a minimal test controller. In Phase 3, we'll implement proper CQRS with Commands, Queries, and DTOs.
+**Note:** This is a minimal, historical test controller. It is not in the current WebApi: `PatientsController` is now the CQRS controller from Phase 3 (it dispatches through `IMediator`), and `CreatePatientRequest` is the class in `Scheduling.Application`. Do not add this one alongside it.
 
 ### Test via Postman
 
@@ -318,13 +313,13 @@ curl -X POST https://localhost:5001/api/patients \
 
 ## Verification Checklist
 
-- [ ] Connection string in appsettings.json
+- [ ] Connection string in user secrets (not appsettings.json)
 - [ ] Infrastructure registered in Program.cs
 - [ ] Migration created successfully
 - [ ] Database created with Patients table
-- [ ] Email column has unique index
+- [ ] Patients table matches the current configuration (no unique index on `Email` is declared)
 - [ ] (Optional) Test endpoint works
 
 ---
 
-> Next: [04-event-publishing.md](./04-event-publishing.md) - Publishing events on save
+> Next: [04-domain-event-dispatching.md](./04-domain-event-dispatching.md) - Dispatching domain events and publishing integration events on save

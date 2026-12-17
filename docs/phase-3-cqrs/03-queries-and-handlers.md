@@ -1,6 +1,6 @@
 # Queries and Query Handlers
 
-> **Historical material.** This page was written when the repo used MediatR. MediatR was removed in issue #37 because version 13+ is commercially licensed and 12.x is frozen; Wolverine is now the in-process mediator. The concepts here still apply, but the code does not match the repo any more. For the current model see [Wolverine as the Mediator](06-wolverine-mediator.md) and [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md).
+> **Note:** This tutorial was written with MediatR. MediatR was replaced by an in-house mediator with the same interfaces (`BuildingBlocks.Application/Mediation`), so the code below applies with `using BuildingBlocks.Application.Mediation;`. See [ADR-0005](../adr/0005-in-house-mediator-and-framework-switch.md).
 
 ## What Are Queries?
 
@@ -51,10 +51,10 @@ public class GetPatientQueryHandler : IRequestHandler<GetPatientQuery, PatientDt
 
 ### Step 1: Create DtoBase and IEntityDto
 
-Location: `BuildingBlocks.Application/DtoBase.cs`
+Location: `BuildingBlocks/BuildingBlocks.Application/Dtos/DtoBase.cs`
 
 ```csharp
-namespace BuildingBlocks.Application;
+namespace BuildingBlocks.Application.Dtos;
 
 public class DtoBase
 {
@@ -62,12 +62,12 @@ public class DtoBase
 }
 ```
 
-Location: `BuildingBlocks.Application/IEntityDto.cs`
+Location: `BuildingBlocks/BuildingBlocks.Application/Interfaces/IEntityDto.cs`
 
 ```csharp
 using System.Linq.Expressions;
 
-namespace BuildingBlocks.Application;
+namespace BuildingBlocks.Application.Interfaces;
 
 public interface IEntityDto<TEntity, TDto> where TDto : IEntityDto<TEntity, TDto>
 {
@@ -87,7 +87,8 @@ public interface IEntityDto<TEntity, TDto> where TDto : IEntityDto<TEntity, TDto
 Location: `Core/Scheduling/Scheduling.Application/Patients/Dtos/PatientDto.cs`
 
 ```csharp
-using BuildingBlocks.Application;
+using BuildingBlocks.Application.Dtos;
+using BuildingBlocks.Application.Interfaces;
 using Scheduling.Domain.Patients;
 using System.Linq.Expressions;
 
@@ -136,9 +137,9 @@ public class PatientDto : DtoBase, IEntityDto<Patient, PatientDto>
 
 ### Step 3: Update Repository with Query Methods
 
-Location: `BuildingBlocks/BuildingBlocks.Infrastructure/Repository.cs`
+Location: `BuildingBlocks/BuildingBlocks.Infrastructure.EfCore/EfCoreRepository.cs` (the interface `IRepository<TEntity>` is in `BuildingBlocks/BuildingBlocks.Application/Interfaces/IRepository.cs`)
 
-Add these methods to enable generic querying and DTO projection:
+Add these methods to enable generic querying and DTO projection. The methods below are the ones in `EfCoreRepository.cs`, shown abridged:
 
 ```csharp
 // Get all entities as list
@@ -217,26 +218,26 @@ public async Task<TResult?> FirstOrDefaultWithProjectionAsync<TResult>(
 Location: `Core/Scheduling/Scheduling.Application/Patients/Queries/GetPatientQuery.cs`
 
 ```csharp
-using MediatR;
+using BuildingBlocks.Application.Cqrs;
 using Scheduling.Application.Patients.Dtos;
 
 namespace Scheduling.Application.Patients.Queries;
 
-public class GetPatientQuery : IRequest<PatientDto?>
+public record GetPatientQuery : Query<PatientDto?>
 {
-    public Guid Id { get; set; }
+    public Guid Id { get; init; }
 }
 ```
 
-**Note:** Using a class with settable properties allows easy initialization: `new GetPatientQuery { Id = patientId }`.
+**Note:** The `init` property still allows object initialization: `new GetPatientQuery { Id = patientId }`. Queries derive from the `Query<TResponse>` base record (`BuildingBlocks.Application/Cqrs/Query.cs`), which implements `IRequest<TResponse>`.
 
 ### Step 5: Create GetPatientQueryHandler
 
 Location: `Core/Scheduling/Scheduling.Application/Patients/Queries/GetPatientQueryHandler.cs`
 
 ```csharp
-using BuildingBlocks.Application;
-using MediatR;
+using BuildingBlocks.Application.Interfaces;
+using BuildingBlocks.Application.Mediation;
 using Scheduling.Application.Patients.Dtos;
 using Scheduling.Domain.Patients;
 
@@ -262,7 +263,7 @@ internal class GetPatientQueryHandler : IRequestHandler<GetPatientQuery, Patient
 **Key points:**
 - Uses `IUnitOfWork` for repository access (consistent with commands)
 - `FirstOrDefaultAsDtoAsync<PatientDto>` automatically uses `PatientDto.Project` for projection
-- Handler is `internal` - only MediatR needs to access it
+- Handler is `internal` - only the mediator needs to access it
 - No manual mapping - the DTO's expression handles efficient SQL projection
 
 ### Step 6: Create GetAllPatientsQuery
@@ -270,27 +271,30 @@ internal class GetPatientQueryHandler : IRequestHandler<GetPatientQuery, Patient
 Location: `Core/Scheduling/Scheduling.Application/Patients/Queries/GetAllPatientsQuery.cs`
 
 ```csharp
-using MediatR;
+using BuildingBlocks.Application.Cqrs;
+using BuildingBlocks.Enumerations;
+using FluentValidation;
 using Scheduling.Application.Patients.Dtos;
 using Scheduling.Domain.Patients;
 
 namespace Scheduling.Application.Patients.Queries;
 
-public class GetAllPatientsQuery : IRequest<IEnumerable<PatientDto>>
+public record GetAllPatientsQuery : Query<IEnumerable<PatientDto>>
 {
-    public PatientStatus Status { get; set; }
+    public string Status { get; init; }   // optional PatientStatus name; blank means "all patients"
 }
 ```
 
-**Note:** Filter by `PatientStatus` to get only patients with a specific status.
+**Note:** `Status` is a string, not a `PatientStatus`, because it comes from the query string. The validator (`GetAllPatientsQueryValidator`, same file) checks it with `PatientStatus.IsInEnum` only when it is not blank.
 
 ### Step 7: Create GetAllPatientsQueryHandler
 
 Location: `Core/Scheduling/Scheduling.Application/Patients/Queries/GetAllPatientsQueryHandler.cs`
 
 ```csharp
-using BuildingBlocks.Application;
-using MediatR;
+using BuildingBlocks.Application.Interfaces;
+using BuildingBlocks.Application.Mediation;
+using BuildingBlocks.Domain.Specifications;
 using Scheduling.Application.Patients.Dtos;
 using Scheduling.Domain.Patients;
 
@@ -307,8 +311,19 @@ internal class GetAllPatientsQueryHandler : IRequestHandler<GetAllPatientsQuery,
 
     public async Task<IEnumerable<PatientDto>> Handle(GetAllPatientsQuery query, CancellationToken cancellationToken)
     {
+        // Start with a base that matches everything
+        var predicate = PredicateBuilder.BaseAnd<Patient>();
+
+        // Conditionally add filters
+        if (!string.IsNullOrWhiteSpace(query.Status))
+        {
+            var status = PatientStatus.FromName(query.Status);
+            predicate = predicate.And(p => p.Status == status);
+        }
+
+        // If no filters were added, predicate is still valid (matches all)
         return await _uow.RepositoryFor<Patient>()
-            .GetAllAsDtosAsync<PatientDto>(p => p.Status == query.Status, cancellationToken);
+            .GetAllAsDtosAsync<PatientDto>(predicate, cancellationToken);
     }
 }
 ```
@@ -316,10 +331,12 @@ internal class GetAllPatientsQueryHandler : IRequestHandler<GetAllPatientsQuery,
 **Key points:**
 - Uses `IUnitOfWork` for repository access (consistent pattern)
 - `GetAllAsDtosAsync<PatientDto>` uses the DTO's `Project` expression
-- Filter passed directly to repository method
-- Handler is `internal` - only MediatR accesses it
+- The status filter is built with `PredicateBuilder` (see the section below), so a blank status does not filter on `null`
+- Handler is `internal` - only the mediator accesses it
 
-### Step 8: Create Paginated Query (Optional but common)
+### Step 8: Create Paginated Query (Optional — illustrative, not in the codebase)
+
+Not implemented in Scheduling. The sketch below reads `SchedulingDbContext` directly, which the Application project cannot reference (see the note in Step 9). If you add paging, build it on `IUnitOfWork` / `IQueryExecutor` instead.
 
 Location: `Core/Scheduling/Scheduling.Application/Common/PagedResult.cs`
 
@@ -341,7 +358,7 @@ public class PagedResult<T>
 Location: `Core/Scheduling/Scheduling.Application/Patients/Queries/GetPatientsPaged/GetPatientsPagedQuery.cs`
 
 ```csharp
-using MediatR;
+using BuildingBlocks.Application.Mediation;
 using Scheduling.Application.Common;
 using Scheduling.Application.Patients.Queries.Dtos;
 
@@ -357,7 +374,7 @@ public record GetPatientsPagedQuery(
 Location: `Core/Scheduling/Scheduling.Application/Patients/Queries/GetPatientsPaged/GetPatientsPagedQueryHandler.cs`
 
 ```csharp
-using MediatR;
+using BuildingBlocks.Application.Mediation;
 using Microsoft.EntityFrameworkCore;
 using Scheduling.Application.Common;
 using Scheduling.Application.Patients.Queries.Dtos;
@@ -418,47 +435,21 @@ public class GetPatientsPagedQueryHandler
 }
 ```
 
-### Step 9: Update Application project reference
+### Step 9: Keep Application free of Infrastructure
 
-The query handlers need access to `SchedulingDbContext`. Add reference to Infrastructure:
-
-Location: `Core/Scheduling/Scheduling.Application/Scheduling.Application.csproj`
-
-```xml
-<Project Sdk="Microsoft.NET.Sdk">
-
-    <PropertyGroup>
-        <TargetFramework>net9.0</TargetFramework>
-        <Nullable>enable</Nullable>
-        <ImplicitUsings>enable</ImplicitUsings>
-        <RootNamespace>Scheduling.Application</RootNamespace>
-    </PropertyGroup>
-
-    <ItemGroup>
-        <PackageReference Include="MediatR" />
-        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
-        <PackageReference Include="Microsoft.EntityFrameworkCore" />
-    </ItemGroup>
-
-    <ItemGroup>
-        <ProjectReference Include="..\Scheduling.Domain\Scheduling.Domain.csproj" />
-        <ProjectReference Include="..\Scheduling.Infrastructure\Scheduling.Infrastructure.csproj" />
-    </ItemGroup>
-
-</Project>
-```
-
-**Note:** This creates a reference from Application → Infrastructure, which some architects avoid. Alternative approaches are discussed below.
+Do not add a reference from `Scheduling.Application` to `Scheduling.Infrastructure`. An earlier draft of this tutorial did, so the query handlers could use `SchedulingDbContext` directly. The codebase does not do this: `Scheduling.Application.csproj` references `BuildingBlocks.Application`, `Shared/Auth`, `Shared/IntegrationEvents` and `Scheduling.Domain` only. Handlers query through `IUnitOfWork.RepositoryFor<T>()` and, for composed queries, `IQueryExecutor` (see the section below).
 
 ### Step 10: Update the Controller
 
 Location: `WebApplications/Scheduling.WebApi/Controllers/PatientsController.cs`
 
+Simplified/early version. The current controller adds `GetAllPatientsAsync` and the suspend, activate and delete endpoints, and it stores only `IMediator`.
+
 ```csharp
 using Microsoft.AspNetCore.Mvc;
-using BuildingBlocks.Application;
+using BuildingBlocks.Application.Interfaces;
 using Scheduling.Domain.Patients;
-using MediatR;
+using BuildingBlocks.Application.Mediation;
 using Scheduling.Application.Patients.Commands;
 using Scheduling.Application.Patients.Dtos;
 using Scheduling.Application.Patients.Queries;
@@ -469,12 +460,10 @@ namespace Scheduling.WebApi.Controllers;
 [ApiController]
 public class PatientsController : ControllerBase
 {
-    private readonly IUnitOfWork _uow;
     private readonly IMediator _mediator;
 
     public PatientsController(IUnitOfWork uow, IMediator mediator)
     {
-        _uow = uow;
         _mediator = mediator;
     }
 
@@ -498,7 +487,7 @@ public class PatientsController : ControllerBase
 ```
 
 **Key points:**
-- Controller injects both `IUnitOfWork` and `IMediator`
+- The constructor takes both `IUnitOfWork` and `IMediator`, but the controller stores only `IMediator`
 - `GetPatientQuery` uses object initializer syntax: `new GetPatientQuery { Id = patientId }`
 - `CreatePatientAsync` returns `CreatedAtAction` with location header for REST semantics
 - Response includes the full `CreatePatientCommandResponse` with success info and entity ID
@@ -572,7 +561,7 @@ return await _uow.RepositoryFor<Patient>()
 |--------|---------|---------|
 | `BaseAnd<T>()` | Start an AND chain (`p => true`) | `var predicate = PredicateBuilder.BaseAnd<Patient>();` |
 | `BaseOr<T>()` | Start an OR chain (`p => false`) | `var predicate = PredicateBuilder.BaseOr<Patient>();` |
-| `Create<T>(expr)` | Wrap an expression | `var predicate = PredicateBuilder.Create<Patient>(p => p.IsActive);` |
+| `Create<T>(expr)` | Wrap an expression | `var predicate = PredicateBuilder.Create<Patient>(p => p.Status == PatientStatus.Active);` |
 | `.And(expr)` | Combine with AND | `predicate = predicate.And(p => p.Status == status);` |
 | `.Or(expr)` | Combine with OR | `predicate = predicate.Or(p => p.Status == other);` |
 | `.Not()` | Negate the predicate | `predicate = predicate.Not();` |
@@ -616,7 +605,7 @@ public async Task<IEnumerable<PatientDto>> Handle(GetAllPatientsQuery query, Can
 
 ### More Complex Example: Multiple Optional Filters
 
-Search form with many optional fields:
+Search form with many optional fields (illustrative — `SearchPatientsQuery` is not in the codebase, and `Patient` has no `CreatedAt` property):
 
 ```csharp
 public class SearchPatientsQuery : IRequest<IEnumerable<PatientDto>>
@@ -677,6 +666,7 @@ Only the filters with values are included in the WHERE clause.
 ### OR Example: Match Any of Multiple Criteria
 
 ```csharp
+// Illustrative: Patient has no Appointments navigation in the codebase
 // Find patients who are either Active OR have a recent appointment
 var predicate = PredicateBuilder.BaseOr<Patient>();
 predicate = predicate.Or(p => p.Status == PatientStatus.Active);
@@ -767,6 +757,23 @@ Both expressions now share the same parameter, so they can be combined into a si
 
 This technique is from [Joseph Albahari's article on LINQ expressions](http://www.albahari.com/expressions).
 
+## Composed Queries Across Aggregates (`IQueryExecutor`)
+
+`IQueryExecutor` is in `BuildingBlocks/BuildingBlocks.Application/Interfaces/IQueryExecutor.cs`; its EF Core implementation is `BuildingBlocks/BuildingBlocks.Infrastructure.EfCore/EfCoreQueryExecutor.cs`. The snippet below is illustrative: `Appointment` and `AppointmentLineDto` are not in the codebase yet.
+
+The repository projection helpers (`GetAllAsDtosAsync`, `FirstOrDefaultAsDtoAsync`) cover queries rooted in one entity type. When a query needs several aggregates (for example appointments joined with patients), compose the `IQueryable`s from `_uow.RepositoryFor<T>().GetAll()` and execute the result through `IQueryExecutor`. Application may not reference EF Core, so `ToListAsync` and the other EF operators are not available to the handler; `IQueryExecutor` (`ToListAsync`, `FirstOrDefaultAsync`, `CountAsync`, `AnyAsync`) is the abstraction for that. Its EF implementation uses the async operators, and falls back to synchronous LINQ for in-memory queryables, so handlers stay unit-testable.
+
+```csharp
+var lines =
+    from appointment in _uow.RepositoryFor<Appointment>().GetAll(a => a.PatientId == query.PatientId)
+    join patient in _uow.RepositoryFor<Patient>().GetAll() on appointment.PatientId equals patient.Id
+    select new AppointmentLineDto(appointment.StartsAt, patient.LastName, appointment.Reason);
+
+return await _query.ToListAsync(lines, ct);
+```
+
+All repositories in a composed query must belong to the same DbContext, because the join becomes one SQL query. Each WebApi hosts a single context, so a join across bounded contexts cannot happen; use integration events to share data across contexts. The full handler example is in the `ddd-backend-slice` skill.
+
 ---
 
 ## Query Design Guidelines
@@ -847,9 +854,9 @@ public class GetPatientQuery : IRequest<Patient?> { ... }
 
 ## Alternative: Avoiding Application → Infrastructure Reference
 
-If you want to keep Application independent of Infrastructure:
+The codebase already avoids the reference (see Step 9). The options below are not implemented; they are the alternatives you would consider if repository and `IQueryExecutor` access were not enough.
 
-### Option 1: Read-only DbContext interface
+### Option 1 (illustrative): Read-only DbContext interface
 
 ```csharp
 // In Application layer
@@ -868,7 +875,7 @@ public class SchedulingDbContext : DbContext, ISchedulingReadContext
 }
 ```
 
-### Option 2: Dedicated read repository
+### Option 2 (illustrative): Dedicated read repository
 
 ```csharp
 // In Application layer
@@ -882,7 +889,7 @@ public interface IPatientReadRepository
 public class PatientReadRepository : IPatientReadRepository { ... }
 ```
 
-For this learning project, we'll use the direct DbContext approach for simplicity.
+This learning project uses neither option: queries go through `IUnitOfWork.RepositoryFor<T>()` and `IQueryExecutor`, and Application stays free of EF Core.
 
 ---
 
@@ -896,7 +903,7 @@ For this learning project, we'll use the direct DbContext approach for simplicit
 - [ ] `GetPatientQuery` and `GetPatientQueryHandler` created
 - [ ] `GetAllPatientsQuery` and `GetAllPatientsQueryHandler` created with Status filter
 - [ ] Query handlers use `IUnitOfWork` with repository methods
-- [ ] Controller injects both `IUnitOfWork` and `IMediator`
+- [ ] Controller constructor takes `IUnitOfWork` and `IMediator` (stores `IMediator` only)
 
 ---
 
@@ -905,11 +912,16 @@ For this learning project, we'll use the direct DbContext approach for simplicit
 ```
 BuildingBlocks/
 └── BuildingBlocks.Application/
-    ├── DtoBase.cs                    ← Base class for DTOs with Id
-    ├── IEntityDto.cs                 ← Interface with Project/ToDto
-    ├── IRepository.cs                ← Repository interface with query methods
-    ├── IUnitOfWork.cs
-    └── SuccessOrFailureDto.cs
+    ├── Dtos/
+    │   ├── DtoBase.cs                ← Base class for DTOs with Id
+    │   └── SuccessOrFailureDto.cs
+    ├── Cqrs/
+    │   └── Query.cs                  ← Query<TResponse> base record
+    └── Interfaces/
+        ├── IEntityDto.cs             ← Interface with Project/ToDto
+        ├── IQueryExecutor.cs
+        ├── IRepository.cs            ← Repository interface with query methods
+        └── IUnitOfWork.cs
 
 Core/Scheduling/
 └── Scheduling.Application/

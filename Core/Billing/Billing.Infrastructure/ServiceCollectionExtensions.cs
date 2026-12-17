@@ -3,6 +3,7 @@ using BuildingBlocks.Application.Interfaces;
 using BuildingBlocks.Infrastructure.EfCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Billing.Infrastructure
 {
@@ -12,6 +13,7 @@ namespace Billing.Infrastructure
         {
             services.AddDbContext<BillingDbContext>(options => options.UseSqlServer(connectionString));
             services.AddScoped<IUnitOfWork, EfCoreUnitOfWork<BillingDbContext>>();
+            services.TryAddSingleton<IQueryExecutor, EfCoreQueryExecutor>();
 
             return services;
         }

@@ -6,8 +6,7 @@ namespace BuildingBlocks.Application.DomainEvents;
 
 /// <summary>
 /// Scoped dispatcher: handlers come from the same scope as the unit of work, so they share its
-/// DbContext and queue integration events on it. Deliberately not routed through the message bus,
-/// which runs every message in a scope of its own (ADR-0004).
+/// DbContext and queue integration events on it, in the same transaction (ADR-0005).
 /// </summary>
 internal sealed class DomainEventDispatcher : IDomainEventDispatcher
 {

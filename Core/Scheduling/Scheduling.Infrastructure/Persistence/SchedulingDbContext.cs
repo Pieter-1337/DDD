@@ -1,3 +1,4 @@
+using MassTransit;
 using Microsoft.EntityFrameworkCore;
 using Wolverine.EntityFrameworkCore;
 
@@ -7,7 +8,7 @@ namespace Scheduling.Infrastructure.Persistence
     {
         /// <summary>
         /// Schema of Wolverine's envelope storage. Shared by the EF mapping below and by
-        /// <c>AddWolverineMessaging</c> in Scheduling.WebApi, so the two cannot drift apart.
+        /// <c>AddWolverineEventBus</c> in Scheduling.WebApi/Program.cs, so the two cannot drift apart.
         /// </summary>
         public const string WolverineSchema = "wolverine_scheduling";
 
@@ -19,11 +20,14 @@ namespace Scheduling.Infrastructure.Persistence
         {
             modelBuilder.ApplyConfigurationsFromAssembly(typeof(SchedulingDbContext).Assembly);
 
-            // Wolverine Transactional Outbox — maps envelope storage so outgoing envelopes are saved
-            // with the same SaveChanges as the aggregates. ExcludeFromMigrations is applied internally, so
-            // no EF migration creates these tables. By default Wolverine builds them (Weasel) only in
-            // Development; elsewhere provision them at deploy time (`resources setup`, see docs/SETUP.md)
-            // or set Wolverine:AutoBuildMessageStorageOnStartup explicitly.
+            // MassTransit Transactional Outbox tables
+            modelBuilder.AddInboxStateEntity(o => o.ToTable("Scheduling_InboxState"));
+            modelBuilder.AddOutboxMessageEntity(o => o.ToTable("Scheduling_OutboxMessage"));
+            modelBuilder.AddOutboxStateEntity(o => o.ToTable("Scheduling_OutboxState"));
+
+            // Wolverine Transactional Outbox — maps envelope storage so the durable outbox writes its
+            // outgoing envelopes in the same SaveChanges. ExcludeFromMigrations is applied internally:
+            // Wolverine creates these tables itself (Development) or via `resources setup`.
             modelBuilder.MapWolverineEnvelopeStorage(WolverineSchema);
         }
     }

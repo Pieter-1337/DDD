@@ -23,33 +23,35 @@ The generic repository interfaces and implementations are split across projects:
 BuildingBlocks/
 +-- BuildingBlocks.Domain/                 <- Pure domain abstractions
 |   +-- Entity.cs
-|   +-- Interfaces/
-|   |   +-- IEntityBase.cs                 <- Only marker interface
-|   +-- BuildingBlocks.Domain.csproj
+|   +-- IEntityBase.cs                     <- Only marker interface (namespace BuildingBlocks.Domain)
+|   +-- Events/                            <- IDomainEvent, IHasDomainEvents
 |
 +-- BuildingBlocks.Application/            <- Application layer contracts
 |   +-- Interfaces/
 |   |   +-- IRepository.cs
 |   |   +-- IUnitOfWork.cs
+|   |   +-- IEntityDto.cs
+|   |   +-- IQueryExecutor.cs
 |   +-- Messaging/
 |   |   +-- IEventBus.cs
 |   |   +-- IIntegrationEvent.cs
 |   |   +-- IntegrationEventBase.cs
-|   +-- IEntityDto.cs
-|   +-- BuildingBlocks.Application.csproj
+|   +-- DomainEvents/                      <- IDomainEventDispatcher, IDomainEventHandler<T>
 |
 +-- BuildingBlocks.Infrastructure.EfCore/  <- EF Core infrastructure
     +-- EfCoreRepository.cs
     +-- EfCoreUnitOfWork.cs
-    +-- BuildingBlocks.Infrastructure.EfCore.csproj
+    +-- EfCoreQueryExecutor.cs
 ```
+
+Phase 2 builds this structure step by step; the files above are the current layout.
 
 ### Step 2: IEntityBase Interface
 
-Location: `BuildingBlocks/BuildingBlocks.Domain/Interfaces/IEntityBase.cs`
+Location: `BuildingBlocks/BuildingBlocks.Domain/IEntityBase.cs`
 
 ```csharp
-namespace BuildingBlocks.Domain.Interfaces;
+namespace BuildingBlocks.Domain;
 
 public interface IEntityBase
 {
@@ -57,37 +59,40 @@ public interface IEntityBase
 }
 ```
 
-All domain entities inherit from `Entity` which implements this interface.
+All domain entities inherit from `Entity` (`BuildingBlocks/BuildingBlocks.Domain/Entity.cs`), which implements this interface.
 
 ### Step 3: IEntityDto Interface
 
-Location: `BuildingBlocks.Application/IEntityDto.cs`
+Location: `BuildingBlocks/BuildingBlocks.Application/Interfaces/IEntityDto.cs`
 
 ```csharp
 using System.Linq.Expressions;
 
-namespace BuildingBlocks.Application;
+namespace BuildingBlocks.Application.Interfaces;
 
 public interface IEntityDto<TEntity, TDto> where TDto : IEntityDto<TEntity, TDto>
 {
-    static abstract Expression<Func<TEntity, TDto>> Projection { get; }
-    static abstract TDto FromEntity(TEntity entity);
+    static abstract Expression<Func<TEntity, TDto>> Project { get; }
+    static abstract TDto ToDto(TEntity entity);
 }
 ```
 
 **Key points:**
-- `Projection` - Expression tree for EF Core SQL translation (efficient)
-- `FromEntity` - For in-memory mapping when entity already loaded
+- `Project` - Expression tree for EF Core SQL translation (efficient)
+- `ToDto` - For in-memory mapping when entity already loaded
+- Early draft named these `Projection` and `FromEntity`; the codebase uses `Project` and `ToDto`
 
 ### Step 4: IRepository Interface
 
 Location: `BuildingBlocks.Application/Interfaces/IRepository.cs`
 
+Simplified: the current interface also has `GetAllAsListAsync`, `GetAllAsDtosAsync<TDto>`, a navigation overload of `FirstOrDefaultAsDtoAsync` and `FirstOrDefaultWithProjectionAsync` (see [Phase 3 – Queries](../phase-3-cqrs/03-queries-and-handlers.md)).
+
 ```csharp
 using System.Linq.Expressions;
-using BuildingBlocks.Domain.Interfaces;
+using BuildingBlocks.Domain;
 
-namespace BuildingBlocks.Application;
+namespace BuildingBlocks.Application.Interfaces;
 
 public interface IRepository<TEntity> where TEntity : class, IEntityBase
 {
@@ -112,15 +117,18 @@ public interface IRepository<TEntity> where TEntity : class, IEntityBase
 - `FirstOrDefaultAsync()` is a convenience method that uses `GetAll()` internally
 - `FirstOrDefaultAsDtoAsync()` - Projects directly to DTO for efficient queries
 - No `Update()` method - EF Core change tracking handles updates automatically
+- `IQueryable` is exposed only from the repository's own `GetAll`. Application cannot call EF's `ToListAsync` (no EF reference), so list reads use `GetAllAsListAsync` or `IQueryExecutor` (see Common Operations below)
 
 ### Step 5: Generic Repository Implementation
 
 Location: `BuildingBlocks/BuildingBlocks.Infrastructure.EfCore/EfCoreRepository.cs`
 
+Simplified/early version. The current file (`BuildingBlocks/BuildingBlocks.Infrastructure.EfCore/EfCoreRepository.cs`) implements the full `IRepository<TEntity>` shown in Step 4, and `GetByIdAsync` checks the change tracker's local cache before querying.
+
 ```csharp
 using System.Linq.Expressions;
-using BuildingBlocks.Application;
-using BuildingBlocks.Domain.Interfaces;
+using BuildingBlocks.Application.Interfaces;
+using BuildingBlocks.Domain;
 using Microsoft.EntityFrameworkCore;
 
 namespace BuildingBlocks.Infrastructure.EfCore;
@@ -159,7 +167,7 @@ public class EfCoreRepository<TContext, TEntity> : IRepository<TEntity>
         where TDto : class, IEntityDto<TEntity, TDto>
     {
         return await GetAll(filter)
-            .Select(TDto.Projection)
+            .Select(TDto.Project)
             .FirstOrDefaultAsync(ct);
     }
 
@@ -191,7 +199,7 @@ public class EfCoreRepository<TContext, TEntity> : IRepository<TEntity>
 ```
 
 **Key points:**
-- `FirstOrDefaultAsDtoAsync` uses `TDto.Projection` (static abstract member)
+- `FirstOrDefaultAsDtoAsync` uses `TDto.Project` (static abstract member)
 - EF Core translates the projection expression to efficient SQL
 - Only the columns needed for the DTO are selected
 
@@ -201,35 +209,43 @@ Location: `BuildingBlocks.Application/Interfaces/IUnitOfWork.cs`
 
 ```csharp
 using BuildingBlocks.Application.Messaging;
-using BuildingBlocks.Domain.Interfaces;
+using BuildingBlocks.Domain;
 
-namespace BuildingBlocks.Application;
+namespace BuildingBlocks.Application.Interfaces;
 
 public interface IUnitOfWork
 {
     IRepository<T> RepositoryFor<T>() where T : class, IEntityBase;
+    Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Queues an integration event to be published after a successful save.
     /// </summary>
     void QueueIntegrationEvent(IIntegrationEvent integrationEvent);
 
-    Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
+    /// <summary>Begins a database transaction</summary>
+    Task BeginTransactionAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Commits the transaction if no exception, otherwise rolls back</summary>
+    Task CloseTransactionAsync(Exception? exception = null, CancellationToken cancellationToken = default);
 }
 ```
 
 **Key features:**
 - `RepositoryFor<T>()` provides a repository for any entity type on demand
-- `QueueIntegrationEvent()` queues events to be published after save
+- `QueueIntegrationEvent()` queues events. They are written to the outbox during `SaveChangesAsync()` and delivered after the transaction commits (see Phase 2, [04-domain-event-dispatching.md](./04-domain-event-dispatching.md))
+- `BeginTransactionAsync()` / `CloseTransactionAsync()` are used by the `TransactionBehavior` (Phase 3)
 
 ### Step 7: Generic UnitOfWork Implementation
 
 Location: `BuildingBlocks/BuildingBlocks.Infrastructure.EfCore/EfCoreUnitOfWork.cs`
 
+> **Early version.** This version saves first and then publishes. The current implementation dispatches domain events *before* the save, writes integration events to the outbox *during* `SaveChangesAsync()`, and sends them to the broker only after the transaction commits. It also takes `(context, eventBus, commitStrategy, domainEventDispatcher, logger)` and implements the transaction methods. See [04-domain-event-dispatching.md](./04-domain-event-dispatching.md).
+
 ```csharp
-using BuildingBlocks.Application;
+using BuildingBlocks.Application.Interfaces;
 using BuildingBlocks.Application.Messaging;
-using BuildingBlocks.Domain.Interfaces;
+using BuildingBlocks.Domain;
 using Microsoft.EntityFrameworkCore;
 
 namespace BuildingBlocks.Infrastructure.EfCore;
@@ -281,21 +297,21 @@ public class EfCoreUnitOfWork<TContext> : IUnitOfWork where TContext : DbContext
 }
 ```
 
-**Key points:**
+**Key points (early version):**
 - `QueueIntegrationEvent()` adds events to an internal list
-- Events are published after `SaveChangesAsync()` succeeds
-- `IEventBus` is optional (null in tests without RabbitMQ)
-- Events only publish if save succeeds (transactional safety)
+- This draft publishes after the save; the current code publishes to the outbox inside the save and sends after commit
+- `IEventBus` is optional (null in tests without a broker)
 
 ### Step 8: Register Services
 
 Location: `Core/Scheduling/Scheduling.Infrastructure/ServiceCollectionExtensions.cs`
 
 ```csharp
-using BuildingBlocks.Application;
+using BuildingBlocks.Application.Interfaces;
 using BuildingBlocks.Infrastructure.EfCore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Scheduling.Infrastructure.Persistence;
 
 namespace Scheduling.Infrastructure;
@@ -310,13 +326,14 @@ public static class ServiceCollectionExtensions
             options.UseSqlServer(connectionString));
 
         services.AddScoped<IUnitOfWork, EfCoreUnitOfWork<SchedulingDbContext>>();
+        services.TryAddSingleton<IQueryExecutor, EfCoreQueryExecutor>();
 
         return services;
     }
 }
 ```
 
-**Note:** No repository registrations needed - `EfCoreUnitOfWork.RepositoryFor<T>()` creates them.
+**Note:** No repository registrations needed - `EfCoreUnitOfWork.RepositoryFor<T>()` creates them. `IQueryExecutor` is registered because composed queries in the Application layer need it (Phase 3, [03-queries-and-handlers.md](../phase-3-cqrs/03-queries-and-handlers.md)).
 
 ---
 
@@ -326,10 +343,12 @@ In your Application layer handlers:
 
 ### Command Handler (Create with Integration Event)
 
+Illustrative: this sketch queues the integration event from the handler. The codebase does not do that. `CreatePatientCommandHandler` saves, and `PatientCreatedEventHandler` (a domain-event handler) queues `PatientCreatedIntegrationEvent`. See [04-domain-event-dispatching.md](./04-domain-event-dispatching.md).
+
 ```csharp
-using BuildingBlocks.Application;
+using BuildingBlocks.Application.Interfaces;
+using IntegrationEvents.Scheduling;
 using Scheduling.Domain.Patients;
-using Shared.IntegrationEvents.Scheduling;
 
 public class CreatePatientHandler
 {
@@ -369,7 +388,7 @@ public class CreatePatientHandler
 ### Query Handler (with DTO projection)
 
 ```csharp
-using BuildingBlocks.Application;
+using BuildingBlocks.Application.Interfaces;
 using Scheduling.Application.Patients.Dtos;
 using Scheduling.Domain.Patients;
 
@@ -394,9 +413,12 @@ public class GetPatientQueryHandler
 
 **Query with filter:**
 ```csharp
+// In the Application layer (no EF Core reference): use GetAllAsListAsync
 var activePatients = await _unitOfWork.RepositoryFor<Patient>()
-    .GetAll(p => p.Status == PatientStatus.Active)
-    .ToListAsync(ct);
+    .GetAllAsListAsync(p => p.Status == PatientStatus.Active, ct);
+
+// ToListAsync on GetAll(...) needs EF Core; use it only where EF Core is referenced,
+// or go through IQueryExecutor for composed queries.
 ```
 
 **Update (via change tracking):**

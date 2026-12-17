@@ -7,26 +7,32 @@ The Transactional Outbox Pattern solves the dual-write problem: ensuring databas
 This document covers:
 - The crash gap problem with naive publish-after-commit
 - How the outbox pattern provides atomicity
-- MassTransit's EF Core outbox (3 tables, Bus vs Consumer outbox), historical: removed in issue #37
-- Wolverine outbox, the current implementation (separate schema approach)
+- MassTransit's EF Core outbox (3 tables, Bus vs Consumer outbox)
+- Wolverine outbox alternative (separate schema approach)
 - Comparison and key takeaways
 
 For step-by-step implementation guides, see:
-- [08a — MassTransit Outbox Implementation](./08a-transactional-outbox-masstransit.md) (historical)
+- [08a — MassTransit Outbox Implementation](./08a-transactional-outbox-masstransit.md)
 - [08b — Wolverine Outbox Implementation](./08b-transactional-outbox-wolverine.md)
 
 **Key Pattern:** Integration events are written to an outbox TABLE in the same database transaction as domain data. A background service reads from the outbox and delivers to the message broker. If the process crashes after commit, events remain in the outbox and are delivered on restart.
+
+> **Current code (read first).** Wolverine is the default framework (ADR-0005); MassTransit is the opt-in alternative. In this repo:
+> - MassTransit is configured with the **bus outbox only** (`UseBusOutbox()` in `BuildingBlocks/BuildingBlocks.Infrastructure.MassTransit/MassTransitExtensions.cs`). Consumer-side inbox deduplication (`InboxState`) is **not** wired on the receive endpoints, so the `InboxState` statements below describe what MassTransit's inbox would do, not what runs today.
+> - Wolverine has **no durable inbox** either. The `incoming_envelopes` table is not used as an inbox here.
+> - Idempotency for `PatientCreatedIntegrationEvent` comes from an idempotent handler (a redelivery is a no-op) plus a unique index on `BillingProfiles.PatientId`.
+> - Wolverine flushes the committed outbox right after the commit. Only the MassTransit path polls (5 s).
 
 ---
 
 ## The Problem: The Crash Gap
 
-### Current Flow (Vulnerable to Data Loss)
+### Before the outbox (historical, vulnerable to data loss)
 
-The current implementation saves changes to SQL Server, then publishes integration events to RabbitMQ:
+The earlier implementation committed to SQL Server first and only then published integration events to RabbitMQ. Simplified; this method no longer exists. Current flow: [08b Atomicity Flow](./08b-transactional-outbox-wolverine.md).
 
 ```csharp
-// EfCoreUnitOfWork.CloseTransactionAsync()
+// EfCoreUnitOfWork.CloseTransactionAsync() — historical, simplified
 await _transaction.CommitAsync(cancellationToken);              // 1. SQL Server COMMIT
 await PublishAndClearIntegrationEventsAsync(cancellationToken); // 2. RabbitMQ PUBLISH
 ```
@@ -133,9 +139,7 @@ SaveChangesAsync()
 
 ---
 
-## MassTransit's EF Core Outbox (historical)
-
-> MassTransit was removed (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). This section explains the removed design, because the Bus and Consumer outbox trade-offs still apply to any outbox. The code samples are MassTransit forms.
+## MassTransit's EF Core Outbox
 
 MassTransit provides a built-in outbox implementation for Entity Framework Core. It uses three tables to manage the publish and consume lifecycle.
 
@@ -177,7 +181,7 @@ public class InboxState
 
 **OutboxState** tracks the delivery checkpoint. The background service uses `LastSequenceNumber` to know where to resume after a restart.
 
-**InboxState** provides consumer-side deduplication. When a consumer processes a message, MassTransit records the MessageId. If the same message is redelivered, MassTransit checks InboxState and skips it.
+**InboxState** provides consumer-side deduplication. When a consumer processes a message, MassTransit records the MessageId. If the same message is redelivered, MassTransit checks InboxState and skips it. (Not active in this repo: receive endpoints have no EF Core outbox configured. See the note at the top.)
 
 ### Bus Outbox vs Consumer Outbox
 
@@ -206,7 +210,7 @@ CreatePatientCommand
     → Patient.Create() (adds PatientCreatedEvent)
       → UnitOfWork.SaveChangesAsync()
         → Dispatches PatientCreatedEvent (domain event)
-          → PatientCreatedEventHandler (domain event handler, IDomainEventHandler<T>)
+          → PatientCreatedEventHandler (domain event handler)
             → IEventBus.PublishAsync() (integration event)
               → IPublishEndpoint.Publish() ← NO ConsumeContext here!
 ```
@@ -235,13 +239,13 @@ This means:
 
 ```csharp
 // Application code: Domain event handler publishing to another BC
-public class PatientCreatedEventHandler : INotificationHandler<PatientCreatedEvent>
+public class PatientCreatedEventHandler : IDomainEventHandler<PatientCreatedEvent>
 {
     private readonly IUnitOfWork _unitOfWork;
 
     public Task Handle(PatientCreatedEvent notification, CancellationToken ct)
     {
-        // Publishing from MediatR handler (no ConsumeContext)
+        // Publishing from a domain event handler (no ConsumeContext)
         // → Bus Outbox intercepts this and writes to Scheduling_OutboxMessage
         _unitOfWork.QueueIntegrationEvent(new PatientCreatedIntegrationEvent
         {
@@ -296,7 +300,7 @@ The first publish uses **Bus Outbox** (application code). The second publish use
 
 ---
 
-## Wolverine Outbox (current implementation)
+## Wolverine Outbox Alternative
 
 Wolverine provides EF Core integration for its transactional outbox via the `WolverineFx.EntityFrameworkCore` package. Like MassTransit, it can persist outbox messages atomically within your DbContext's transaction — but the mechanism differs.
 
@@ -312,7 +316,7 @@ Wolverine also manages its own infrastructure tables in a **per-BC SQL schema**:
 
 | Table | Purpose |
 |-------|---------|
-| `wolverine_billing.incoming_envelopes` | Inbox for incoming messages (idempotency) |
+| `wolverine_billing.incoming_envelopes` | Wolverine's incoming-envelope table. Not used as an inbox in this repo (no durable inbox, ADR-0005) |
 | `wolverine_billing.outgoing_envelopes` | Outbox for outgoing messages |
 | `wolverine_billing.dead_letters` | Failed messages after all retries |
 
@@ -320,19 +324,20 @@ These tables are auto-provisioned on startup **in Development only** — no EF C
 
 ### Configuration
 
+Illustrative (simplified — current files: `Core/Billing/Billing.Infrastructure/Persistence/BillingDbContext.cs`, `WebApplications/Billing.WebApi/Program.cs`):
+
 ```csharp
 // In YourDbContext.OnModelCreating:
 modelBuilder.MapWolverineEnvelopeStorage("wolverine_<bc_name>");
 
 // In Program.cs:
-builder.AddWolverineMessaging<YourDbContext>(connectionString, "wolverine_<bc_name>",
-[
-    typeof(YourBoundedContext.Application.ServiceCollectionExtensions).Assembly,
-    typeof(YourBoundedContext.Infrastructure.ServiceCollectionExtensions).Assembly
-]);
+builder.AddWolverineEventBus<YourDbContext>(connectionString, "wolverine_<bc_name>", opts =>
+{
+    // BC-specific Wolverine options (e.g. ListenToMassTransitQueue) go here
+});
 ```
 
-The `AddWolverineMessaging<TDbContext>()` extension method:
+The `AddWolverineEventBus<TDbContext>()` extension method:
 - Registers `IDbContextOutbox<TDbContext>` for outbox message staging
 - Registers `ICommitStrategy` as `WolverineCommitStrategy<TDbContext>` — calls `FlushOutgoingMessagesAsync()` after the commit
 - Configures `PersistMessagesWithSqlServer(connectionString, schemaName)` with a per-BC schema
@@ -356,9 +361,9 @@ When using Wolverine with EF Core outbox integration:
 - **No EF Core migration** — Wolverine creates envelope tables via Weasel on startup in Development (the default). Elsewhere the default is `None`: set `Wolverine:AutoBuildMessageStorageOnStartup` or run `resources setup` at deploy time (see [08b](./08b-transactional-outbox-wolverine.md#message-storage-outside-development))
 - **No outbox filter registration** — No `cfg.AddEntityFrameworkOutbox<TDbContext>()` equivalent
 
-### MassTransit Tables Are Gone
+### Both Can Coexist
 
-The migration `RemoveMassTransitOutboxTables` drops the MassTransit inbox and outbox tables (`<Context>_InboxState`, `<Context>_OutboxMessage`, `<Context>_OutboxState`) in Scheduling and Billing. The Wolverine tables in `wolverine_<context>` are the only outbox tables now. Wolverine manages them, not EF migrations.
+If you have MassTransit outbox tables already in your database, the Wolverine tables live in a separate schema (`wolverine_billing.*`) and do not conflict. This means you can run both frameworks side-by-side during a migration period. The `BillingDbContext.OnModelCreating` contains mappings for both — only the active framework's tables are used at runtime.
 
 > **Implementation:** See [08b — Wolverine Outbox Implementation](./08b-transactional-outbox-wolverine.md) for the step-by-step walkthrough.
 
@@ -366,16 +371,14 @@ The migration `RemoveMassTransitOutboxTables` drops the MassTransit inbox and ou
 
 ## Comparison: Before vs After
 
-The MassTransit column describes the removed setup (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)).
-
 | Aspect | Before (No Outbox) | After (MassTransit Outbox) | After (Wolverine Outbox) |
 |--------|-------------------|----------------------------|--------------------------|
 | **Reliability** | Events lost on crash | Events guaranteed delivery | Events guaranteed delivery |
 | **Atomicity** | Database + broker = 2 operations | Database only (outbox table) | Database only (outbox table) |
-| **Latency** | ~10-50ms | ~5-10 seconds | ~5-10 seconds |
-| **Failure Mode** | Silent data loss | Retry until success | Retry until success |
+| **Latency** | ~10-50ms | ~5 s polling fallback (delivery is attempted right after commit) | Immediate flush after commit; no polling. If the flush keeps failing, envelopes can stay unsent until the node restarts |
+| **Failure Mode** | Silent data loss | Retry until success | Envelopes stay durable; a persistently failing flush can leave them unsent until restart |
 | **RabbitMQ Unavailable** | Events lost | Events queued in outbox | Events queued in outbox |
-| **Consumer Idempotency** | Manual (if implemented) | Automatic via InboxState | Automatic via incoming envelopes |
+| **Consumer Idempotency** | Manual (if implemented) | Idempotent handler + unique index (InboxState not active in this repo) | Idempotent handler + unique index (no durable inbox) |
 | **DbContext Changes** | None | Required (3 entity additions) | Required (`MapWolverineEnvelopeStorage()`) |
 | **Migration Needed** | No | Yes (EF Core migration) | No (Development auto-provisions; elsewhere configure or run `resources setup`) |
 | **Schema Location** | N/A | Per-BC prefixed tables (e.g., `Scheduling_OutboxMessage`) | Per-BC schema (e.g., `wolverine_billing.*`) |
@@ -386,21 +389,19 @@ The MassTransit column describes the removed setup (see [ADR-0004](../adr/0004-w
 
 ## Key Takeaways
 
-Items 2, 3, 4 and 8 describe the removed MassTransit outbox (see [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md)). The others apply to the Wolverine outbox too.
-
 1. **The outbox pattern eliminates the crash gap** between database commit and message publish. Events are persisted with domain data in a single transaction.
 
 2. **MassTransit's EF Core outbox handles all complexity** - serialization, delivery, retries, cleanup, and consumer-side idempotency.
 
 3. **Bus Outbox is required when publishing from application code** (domain event handlers, command handlers). Consumer Outbox is for sagas and event choreography.
 
-4. **InboxState provides consumer-side deduplication for free** - handlers don't need to implement "already processed" checks (though you can add business-specific checks).
+4. **InboxState would provide consumer-side deduplication** - in this repo it is not wired, so the consumer must be idempotent itself (see the note at the top).
 
-5. **Each bounded context keeps its own outbox storage**, so contexts sharing a SQL Server instance do not conflict: MassTransit prefixes its tables per context, Wolverine uses a schema per context (`wolverine_<context>`).
+5. **Table prefixing prevents conflicts** when multiple bounded contexts share the same SQL Server instance.
 
 6. **The UnitOfWork simplifies dramatically** - no more in-memory queues, no post-commit publish logic, no crash gap error handling.
 
-7. **Trade-off: latency for reliability** - outbox adds ~5-10 seconds of latency (tunable), but guarantees delivery.
+7. **Trade-off: latency for reliability** - the MassTransit outbox polls every 5 s as a fallback (tunable), and the Wolverine outbox flushes right after commit. Both deliver at least once once the data is committed. On Wolverine, a persistently failing flush can leave envelopes unsent until the node restarts (see 08b).
 
 8. **Background delivery service is automatic** - MassTransit registers `BusOutboxDeliveryService` as a hosted service when you configure the outbox.
 
@@ -421,4 +422,4 @@ Items 2, 3, 4 and 8 describe the removed MassTransit outbox (see [ADR-0004](../a
 
 > **Next:** Phase 6 - Integration (combining all patterns into a cohesive system with Aspire orchestration and observability)
 
-> **Related:** [05-idempotency-error-handling.md](./05-idempotency-error-handling.md) - Consumer-side idempotency strategies (InboxState complements these patterns)
+> **Related:** [05-idempotency-error-handling.md](./05-idempotency-error-handling.md) - Consumer-side idempotency strategies (the idempotent-handler approach this repo uses)

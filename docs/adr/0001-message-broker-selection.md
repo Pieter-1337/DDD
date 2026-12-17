@@ -2,7 +2,7 @@
 
 > **Note:** the Wolverine-path/interop framing below is superseded by [ADR-0003](0003-native-wolverine-flow-and-framework-alignment.md) — the supported Wolverine topology is now native Wolverine→Wolverine, and the MT→W interop bridge is demoted to reference. The broker-seam, two-plane emulator wiring, and broker-alignment decisions in this ADR still stand.
 
-> **Superseded in part by [ADR-0004](0004-wolverine-only-messaging-and-mediator.md).** MassTransit and the two-framework switch are gone; Wolverine is the only messaging framework and the mediator. The broker seam (`MessageBroker`: RabbitMQ or Azure Service Bus), the two-plane emulator wiring and the broker fan-out from the AppHost still stand.
+> **Partly superseded by [ADR-0005](0005-in-house-mediator-and-framework-switch.md).** The default framework is now Wolverine (`MessagingFrameworkSelector`, AppHost and both `appsettings.json`); MassTransit is the opt-in alternative. MediatR is replaced by an in-house mediator. Where this ADR says MassTransit is the default or describes the `IMediator` service-location warning, read it as history: that warning is suppressed by `AlwaysUseServiceLocationFor<IMediator>()`. The broker decisions above are unchanged.
 
 The system supports two message brokers (RabbitMQ, Azure Service Bus) underneath the two messaging frameworks (MassTransit, Wolverine). The broker is selected by a per-service `MessageBroker` config value (default `RabbitMq`) read inside the framework extensions — **not** enforced centrally by the Aspire AppHost — and the Wolverine↔MassTransit interop bridge (`ListenToMassTransitQueue` / `PublishToMassTransitExchange`) is RabbitMQ-only and fails fast at startup when the broker is Azure Service Bus.
 

@@ -92,7 +92,7 @@ internal static class AppHostHelper
     /// the Azure Service Bus emulator when <c>Parameters:messaging-broker</c> /
     /// <c>ASPIRE_MESSAGING_BROKER</c> = "AzureServiceBus". On the ASB emulator path only,
     /// <paramref name="adminConnectionString"/> is set to the management-plane endpoint
-    /// (topology creation needs it; the AMQP data-plane string can't carry
+    /// (MassTransit topology creation needs it; the AMQP data-plane string can't carry
     /// it too). Both transports expose a connection string, so callers reference
     /// 'messaging' uniformly via <see cref="IResourceWithConnectionString"/>.
     /// <paramref name="brokerChoice"/> returns the resolved broker name so the host can
@@ -113,7 +113,7 @@ internal static class AppHostHelper
         if (string.Equals(brokerChoice, BrokerNames.AzureServiceBus, StringComparison.OrdinalIgnoreCase))
         {
             // Emulator (no Azure subscription/cost for clone-and-run). Pinned to 2.0.0:
-            // earlier images lack the management plane topology provisioning needs (ADR-0001).
+            // earlier images lack the management plane MassTransit needs (ADR-0001).
             var serviceBus = builder.AddAzureServiceBus("messaging")
                 .RunAsEmulator(emulator => emulator
                     .WithImageTag("2.0.0")

@@ -184,14 +184,14 @@ builder.Services.AddControllers()
 
 ### Step 3: Create PatientStatus
 
-Location: `Scheduling.Domain/Patients/PatientStatus.cs`
+Location: `Core/Scheduling/Scheduling.Domain/Patients/PatientStatus.cs`
 
 ```csharp
-using Ardalis.SmartEnum;
+using BuildingBlocks.Enumerations;
 
 namespace Scheduling.Domain.Patients;
 
-public sealed class PatientStatus : SmartEnum<PatientStatus>
+public sealed class PatientStatus : SmartEnumBase<PatientStatus>
 {
     public static readonly PatientStatus Active = new(nameof(Active), 1);
     public static readonly PatientStatus Suspended = new(nameof(Suspended), 2);
@@ -210,6 +210,8 @@ public sealed class PatientStatus : SmartEnum<PatientStatus>
 ### Step 4: Create the Patient entity
 
 Location: `Scheduling.Domain/Patients/Patient.cs`
+
+> Early version. The current file is `Core/Scheduling/Scheduling.Domain/Patients/Patient.cs`. It derives from `Entity` (which holds `AddDomainEvent`), `Create` also takes an optional status, and `Suspend` takes a reason. See [04-domain-events.md](./04-domain-events.md).
 
 ```csharp
 namespace Scheduling.Domain.Patients;
@@ -318,7 +320,9 @@ EF Core needs a parameterless constructor to materialize objects from the databa
 
 ## Step 6: Write a Test
 
-Location: `tests/Scheduling.Domain.Tests/Patients/PatientTests.cs`
+Location: `Core/Scheduling/Scheduling.Domain.Tests/DomainTests/Patients/PatientTests.cs`
+
+> Early version. This step was written with xUnit and FluentAssertions. The Scheduling tests now use MSTest and Shouldly (see [Phase 4 – Domain tests](../phase-4-testing/05-domain-tests.md)), and the real file is `Scheduling.Tests.DomainTests.Patients.PatientTests`.
 
 Create the folder `Patients/` first, then:
 
@@ -469,6 +473,8 @@ public class PatientTests
 
 ### Step 7: Add FluentAssertions to test project
 
+> Historical. The Scheduling test project no longer uses FluentAssertions: it uses MSTest, Shouldly, Moq and NBuilder. `FluentAssertions` is still pinned in `Directory.Packages.props`, but the steps below are kept for the CPM explanation.
+
 #### Understanding Central Package Management (CPM)
 
 This project uses **Central Package Management (CPM)**, a feature introduced in NuGet 6.2 that centralizes package version management across your solution.
@@ -602,4 +608,4 @@ This separation keeps the domain focused on **behavior**, not gatekeeping.
 
 **Business preconditions** (e.g., "patient must exist", "patient can't already be suspended") are checked in validators before calling domain methods.
 
-> Next: [05-repository-pattern.md](./05-repository-pattern.md) - Repository pattern
+> Next: [04-domain-events.md](./04-domain-events.md) - Domain events, then [05-repository-pattern.md](./05-repository-pattern.md) - Repository pattern

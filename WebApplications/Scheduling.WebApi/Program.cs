@@ -1,10 +1,13 @@
 using JasperFx;
 using BuildingBlocks.Application;
+using BuildingBlocks.Application.Messaging;
 using BuildingBlocks.Infrastructure.Auth;
+using BuildingBlocks.Infrastructure.MassTransit.Configuration;
 using BuildingBlocks.Infrastructure.Wolverine;
 using BuildingBlocks.WebApplications.Filters;
 using BuildingBlocks.WebApplications.Json;
 using BuildingBlocks.WebApplications.OpenApi;
+using MassTransit;
 using Scheduling.Application;
 using Scheduling.Infrastructure;
 using Scheduling.Infrastructure.Persistence;
@@ -37,18 +40,30 @@ builder.Services.AddHealthChecks()
 // Add infrastructure
 builder.Services.AddSchedulingInfrastructure(connectionString);
 builder.Services.AddSchedulingApplication();
+builder.Services.AddDefaultPipelineBehaviors();
 
 // Dev-only: create + migrate the Scheduling database on startup so booting a new
 // worktree slot requires no manual 'dotnet ef database update' step.
 builder.Services.AddHostedService<DatabaseMigrator>();
 
-// Wolverine is the in-process mediator (commands/queries) and the messaging framework
-// (integration events; the broker comes from 'MessageBroker').
-builder.AddWolverineMessaging<SchedulingDbContext>(connectionString, SchedulingDbContext.WolverineSchema,
-[
-    typeof(Scheduling.Application.ServiceCollectionExtensions).Assembly,
-    typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly
-]);
+// Add event-driven messaging (configurable: Wolverine or MassTransit)
+var messagingFramework = MessagingFrameworkSelector.Resolve(builder.Configuration);
+
+if (messagingFramework == MessagingFrameworkNames.Wolverine)
+{
+    builder.AddWolverineEventBus<SchedulingDbContext>(connectionString, SchedulingDbContext.WolverineSchema, opts =>
+    {
+        opts.Discovery.IncludeAssembly(typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly);
+    });
+}
+else
+{
+    builder.Services.AddMassTransitEventBus<SchedulingDbContext>(builder.Configuration, configure =>
+    {
+        // Register consumers from bounded context assemblies
+        configure.AddConsumers(typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly);
+    });
+}
 
 // Add cookie auth
 builder.Services.AddOidcCookieAuth(builder.Configuration);

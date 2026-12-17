@@ -1,6 +1,6 @@
 # Command Validation with FluentValidation
 
-> **Historical material.** This page was written when the repo used MediatR and its pipeline behaviours. MediatR was removed in issue #37 because version 13+ is commercially licensed and 12.x is frozen; Wolverine is now the in-process mediator. The concepts here still apply, but the code does not match the repo any more. For the current model see [Wolverine as the Mediator](06-wolverine-mediator.md) and [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md).
+> **Note:** This tutorial was written with MediatR. MediatR was replaced by an in-house mediator with the same interfaces (`BuildingBlocks.Application/Mediation`), so the code below applies with `using BuildingBlocks.Application.Mediation;`. See [ADR-0005](../adr/0005-in-house-mediator-and-framework-switch.md).
 
 ## Why Validate Commands?
 
@@ -81,24 +81,43 @@ Add to `Scheduling.Application.csproj`:
 
 ### Step 2: Create UserValidator Base Class
 
-Location: `BuildingBlocks/BuildingBlocks.Application/UserValidator.cs`
+Location: `BuildingBlocks/BuildingBlocks.Application/Validators/UserValidator.cs`
 
 ```csharp
+using BuildingBlocks.Application.Auth;
+using BuildingBlocks.Enumerations;
 using FluentValidation;
 
-namespace BuildingBlocks.Application;
+namespace BuildingBlocks.Application.Validators;
 
 public abstract class UserValidator<T> : AbstractValidator<T>
 {
-    // Base class for all validators
-    // Can be extended for user context validation (roles, permissions)
+    protected readonly ICurrentUser CurrentUser;
+    private readonly IEnumerable<IEnumerable<string>> _allowedRoleGroups;
+
+    protected UserValidator(ICurrentUser currentUser, params IEnumerable<string>[] allowedRoleGroups)
+    {
+        CurrentUser = currentUser;
+        _allowedRoleGroups = allowedRoleGroups;   // empty/blank groups are filtered out in the real file
+
+        RuleFor(r => r)
+            .Must(_ => HaveAValidRole())
+            .WithMessage(ErrorCode.Forbidden.Message)
+            .WithErrorCode(ErrorCode.Forbidden.Value);
+    }
+
+    private bool HaveAValidRole() =>
+        _allowedRoleGroups.Any(group => group.All(role => CurrentUser.HasRole(role)));
 }
 ```
 
+Simplified version: the real file (`UserValidator.cs`) also filters null and blank role names and throws `ArgumentNullException` for a null `currentUser`.
+
 **Key points:**
-- Base class extending `AbstractValidator<T>`
-- Can be extended later for role-based validation
-- All command/query validators inherit from this
+- Base class extending `AbstractValidator<T>`. Subclasses pass their role groups to the constructor; the base registers the role rule automatically, so a derived validator cannot forget it
+- Role groups are AND/OR: the outer collection is OR, each inner collection is AND. `new[] { AppRoles.Doctor }, new[] { AppRoles.Admin }` means "Doctor or Admin"
+- A failed role check produces `ERR_FORBIDDEN` (HTTP 403, see Step 11)
+- Example: `CreatePatientCommandValidator` passes three groups (Nurse, Doctor, Admin), `DeletePatientCommandValidator` passes one (Admin). See `Core/Scheduling/Scheduling.Application/Patients/Commands/`
 
 ### Step 3: Create ErrorCode Enumeration
 
@@ -178,6 +197,7 @@ public sealed class ErrorCode : ErrorCodeBase<ErrorCode>
 - `ErrorCode` contains common codes shared across all contexts
 - Each code has a machine-readable `Value` (e.g., `"ERR_NOT_FOUND"`) and human-readable `Message`
 - The `ValidationErrorWrapper` filters by prefix to only show custom codes in API responses
+- The snippet above is abridged. The real `BuildingBlocks/BuildingBlocks.Enumerations/ErrorCode.cs` also has the generic `Required` (`REQUIRED`) and `Invalid` (`INVALID`) codes, which use the `{PropertyName}` placeholder
 
 ### Step 4: Create Validators Inline with Commands
 
@@ -186,13 +206,15 @@ Validators are defined in the same file as their command, using `#region` to org
 Location: `Core/Scheduling/Scheduling.Application/Patients/Commands/CreatePatientCommand.cs`
 
 ```csharp
-using BuildingBlocks.Application.Dtos;
+using BuildingBlocks.Application.Auth;
 using BuildingBlocks.Application.Cqrs;
+using BuildingBlocks.Application.Dtos;
+using BuildingBlocks.Application.Interfaces;
 using BuildingBlocks.Application.Validators;
 using BuildingBlocks.Enumerations;
 using FluentValidation;
 using FluentValidation.Validators;
-using Scheduling.Application.Patients.Dtos;
+using Auth;
 using Scheduling.Domain.Patients;
 
 namespace Scheduling.Application.Patients.Commands;
@@ -206,18 +228,19 @@ public class CreatePatientRequest
     public string Email { get; set; }
     public DateTime DateOfBirth { get; set; }
     public string? PhoneNumber { get; set; }
-    public PatientStatus Status { get; set; }
+    public string Status { get; set; }   // string, not PatientStatus: see Step 7
 }
 
 public class CreatePatientCommandResponse : SuccessOrFailureDto
 {
-    public PatientDto PatientDto { get; set; }
+    public Guid PatientId { get; set; }
 }
 
 #region Validators
 internal class CreatePatientCommandValidator : UserValidator<CreatePatientCommand>
 {
-    public CreatePatientCommandValidator(IValidator<CreatePatientRequest> createPatientRequestValidator)
+    public CreatePatientCommandValidator(ICurrentUser currentUser, IValidator<CreatePatientRequest> createPatientRequestValidator)
+        : base(currentUser, new[] { AppRoles.Nurse }, new[] { AppRoles.Doctor }, new[] { AppRoles.Admin })
     {
         RuleFor(c => c.Patient).Cascade(CascadeMode.Stop)
             .NotNull()
@@ -251,6 +274,11 @@ internal class CreatePatientRequestValidator : AbstractValidator<CreatePatientRe
             .NotEmpty()
             .WithErrorCode(ErrorCode.DateOfBirthRequired.Value)
             .WithMessage(ErrorCode.DateOfBirthRequired.Message);
+
+        RuleFor(p => p.Status)
+            .Must(PatientStatus.IsInEnum)
+            .WithErrorCode(ErrorCode.InvalidStatus.Value)
+            .WithMessage(ErrorCode.InvalidStatus.Message);
     }
 }
 #endregion Validators
@@ -262,6 +290,9 @@ internal class CreatePatientRequestValidator : AbstractValidator<CreatePatientRe
 - Use `.WithErrorCode(ErrorCode.X.Value).WithMessage(ErrorCode.X.Message)` for consistent error codes
 - Use `EmailAddress(EmailValidationMode.AspNetCoreCompatible)` for email validation (not the obsolete regex mode)
 - Nested DTOs get their own validator, composed with `SetValidator()`
+- `ValidationBehavior` runs every validator and collects all failures (Step 9), so the role rule and the field rules are evaluated together
+
+> Abridged: the current file is `Core/Scheduling/Scheduling.Application/Patients/Commands/CreatePatientCommand.cs`.
 
 ### Step 5: Entity Existence Validation with ExistsAsync
 
@@ -270,6 +301,8 @@ For commands that operate on existing entities, validate existence using the rep
 Location: `Core/Scheduling/Scheduling.Application/Patients/Commands/SuspendPatientCommand.cs`
 
 ```csharp
+using Auth;
+using BuildingBlocks.Application.Auth;
 using BuildingBlocks.Application.Dtos;
 using BuildingBlocks.Application.Interfaces;
 using BuildingBlocks.Application.Cqrs;
@@ -292,7 +325,8 @@ internal class SuspendPatientCommandValidator : UserValidator<SuspendPatientComm
 {
     private readonly IUnitOfWork _uow;
 
-    public SuspendPatientCommandValidator(IUnitOfWork uow)
+    public SuspendPatientCommandValidator(ICurrentUser currentUser, IUnitOfWork uow)
+        : base(currentUser, new[] { AppRoles.Doctor }, new[] { AppRoles.Admin })
     {
         _uow = uow;
 
@@ -322,6 +356,8 @@ internal class SuspendPatientCommandValidator : UserValidator<SuspendPatientComm
 Location: `Core/Scheduling/Scheduling.Application/Patients/Commands/ActivatePatientCommand.cs`
 
 ```csharp
+using Auth;
+using BuildingBlocks.Application.Auth;
 using BuildingBlocks.Application.Dtos;
 using BuildingBlocks.Application.Interfaces;
 using BuildingBlocks.Application.Cqrs;
@@ -344,7 +380,8 @@ internal class ActivatePatientCommandValidator : UserValidator<ActivatePatientCo
 {
     private readonly IUnitOfWork _uow;
 
-    public ActivatePatientCommandValidator(IUnitOfWork uow)
+    public ActivatePatientCommandValidator(ICurrentUser currentUser, IUnitOfWork uow)
+        : base(currentUser, new[] { AppRoles.Doctor }, new[] { AppRoles.Admin })
     {
         _uow = uow;
 
@@ -372,6 +409,8 @@ internal class ActivatePatientCommandValidator : UserValidator<ActivatePatientCo
 Location: `Core/Scheduling/Scheduling.Application/Patients/Commands/DeletePatientCommand.cs`
 
 ```csharp
+using Auth;
+using BuildingBlocks.Application.Auth;
 using BuildingBlocks.Application.Dtos;
 using BuildingBlocks.Application.Interfaces;
 using BuildingBlocks.Application.Cqrs;
@@ -394,7 +433,8 @@ internal class DeletePatientCommandValidator : UserValidator<DeletePatientComman
 {
     private readonly IUnitOfWork _uow;
 
-    public DeletePatientCommandValidator(IUnitOfWork uow)
+    public DeletePatientCommandValidator(ICurrentUser currentUser, IUnitOfWork uow)
+        : base(currentUser, new[] { AppRoles.Admin })
     {
         _uow = uow;
 
@@ -419,14 +459,13 @@ internal class DeletePatientCommandValidator : UserValidator<DeletePatientComman
 
 ### Step 6: Query Validation
 
-Queries can also have validators for input validation:
+Queries can also have validators for input validation. Queries have no role rule, so their validators derive from `AbstractValidator<T>`, not `UserValidator<T>`:
 
 Location: `Core/Scheduling/Scheduling.Application/Patients/Queries/GetPatientQuery.cs`
 
 ```csharp
 using BuildingBlocks.Application.Interfaces;
 using BuildingBlocks.Application.Cqrs;
-using BuildingBlocks.Application.Validators;
 using BuildingBlocks.Enumerations;
 using FluentValidation;
 using Scheduling.Application.Patients.Dtos;
@@ -440,7 +479,7 @@ public record GetPatientQuery : Query<PatientDto?>
 }
 
 #region Validators
-internal class GetPatientQueryValidator : UserValidator<GetPatientQuery>
+internal class GetPatientQueryValidator : AbstractValidator<GetPatientQuery>
 {
     private readonly IUnitOfWork _uow;
 
@@ -470,7 +509,6 @@ Location: `Core/Scheduling/Scheduling.Application/Patients/Queries/GetAllPatient
 
 ```csharp
 using BuildingBlocks.Application.Cqrs;
-using BuildingBlocks.Application.Validators;
 using BuildingBlocks.Enumerations;
 using FluentValidation;
 using Scheduling.Application.Patients.Dtos;
@@ -484,20 +522,24 @@ public record GetAllPatientsQuery : Query<IEnumerable<PatientDto>>
 }
 
 #region Validators
-internal class GetAllPatientsQueryValidator : UserValidator<GetAllPatientsQuery>
+internal class GetAllPatientsQueryValidator : AbstractValidator<GetAllPatientsQuery>
 {
     public GetAllPatientsQueryValidator()
     {
-        RuleFor(q => q.Status)
-            .Must(PatientStatus.IsInEnum)
-            .WithErrorCode(ErrorCode.InvalidStatus.Value)
-            .WithMessage(ErrorCode.InvalidStatus.Message);
+        // An absent status means "all patients", so the rule only runs when a value is given
+        When(q => !string.IsNullOrWhiteSpace(q.Status), () =>
+        {
+            RuleFor(q => q.Status)
+                .Must(PatientStatus.IsInEnum)
+                .WithErrorCode(ErrorCode.InvalidStatus.Value)
+                .WithMessage(ErrorCode.InvalidStatus.Message);
+        });
     }
 }
 #endregion Validators
 ```
 
-**In the handler**, convert the string to SmartEnum:
+**In the handler**, convert the string to SmartEnum. The real handler (`GetAllPatientsQueryHandler.cs`) builds the filter with `PredicateBuilder` and only adds the status condition when the value is not blank:
 
 ```csharp
 public async Task<IEnumerable<PatientDto>> Handle(GetAllPatientsQuery query, CancellationToken ct)
@@ -506,6 +548,8 @@ public async Task<IEnumerable<PatientDto>> Handle(GetAllPatientsQuery query, Can
     return await _uow.RepositoryFor<Patient>().GetAllAsDtosAsync<PatientDto>(p => p.Status == status);
 }
 ```
+
+This is the simplified version of the handler from this step. It does not handle the blank-status case; see [03-queries-and-handlers.md](./03-queries-and-handlers.md).
 
 **Why string in DTOs instead of SmartEnum directly?**
 - Invalid SmartEnum values throw `SmartEnumNotFoundException` during JSON deserialization
@@ -525,9 +569,13 @@ The `AddBoundedContext` extension method in `BuildingBlocks.Application` handles
 Location: `BuildingBlocks/BuildingBlocks.Application/BuildingBlocksServiceCollectionExtensions.cs`
 
 ```csharp
-using System.Reflection;
+using BuildingBlocks.Application.Behaviors;
+using BuildingBlocks.Application.DomainEvents;
+using BuildingBlocks.Application.Mediation;
 using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using System.Reflection;
 
 namespace BuildingBlocks.Application;
 
@@ -536,7 +584,7 @@ public static class BuildingBlocksServiceCollectionExtensions
     private static bool _fluentValidationDefaultsConfigured;
 
     /// <summary>
-    /// Registers a bounded context's MediatR handlers and FluentValidation validators.
+    /// Registers a bounded context's request handlers, domain-event handlers and FluentValidation validators.
     /// Add additional shared config for context services here.
     /// Also configures shared BuildingBlocks defaults (once).
     /// </summary>
@@ -544,7 +592,9 @@ public static class BuildingBlocksServiceCollectionExtensions
     {
         SetFluentValidationDefaults();
 
-        services.AddMediatR(cfg => cfg.RegisterServicesFromAssembly(boundedContextAssembly));
+        services.TryAddTransient<IMediator, Mediator>();
+        services.TryAddScoped<IDomainEventDispatcher, DomainEventDispatcher>();
+        services.AddHandlersFromAssembly(boundedContextAssembly); // private helper: request handlers and IDomainEventHandler<> by reflection
         services.AddValidatorsFromAssembly(boundedContextAssembly, includeInternalTypes: true);
 
         return services;
@@ -566,6 +616,7 @@ public static class BuildingBlocksServiceCollectionExtensions
 - **`includeInternalTypes: true`** - Registers internal validators (our validators are internal)
 - **`SetFluentValidationDefaults()`** - Configures FluentValidation once across all bounded contexts
 - **`DisplayNameResolver`** - Keeps property names as-is (e.g., `FirstName` instead of `"First Name"`) for cleaner test assertions with `nameof()`
+- **`AddBoundedContext` does more than validators**: it also registers `IMediator`, `IDomainEventDispatcher` and the request and domain-event handlers. Validators are run by the pipeline, not by the mediator directly. `AddDefaultPipelineBehaviors()` (a separate call, always made by the WebApi) registers `ValidationBehavior` among the others
 
 Each bounded context calls this shared method:
 
@@ -695,17 +746,18 @@ Integration tests validate the full pipeline including validators:
 
 ```csharp
 [TestClass]
-public class CreatePatientCommandHandlerTests : SchedulingTestBase
+public class CreatePatientCommandHandlerTests : SchedulingDbTestBase
 {
     [TestMethod]
     public async Task Handle_Should_CreatePatient_ForValidRequest()
     {
-        // Arrange
+        // Arrange - the caller is authorized for everything unless a test narrows it with SetupUserRoles(...)
         var request = Builder<CreatePatientRequest>.CreateNew()
             .With(p => p.FirstName = "John")
             .With(p => p.LastName = "Doe")
             .With(p => p.Email = "john.doe@example.com")
             .With(p => p.DateOfBirth = new DateTime(1990, 1, 15))
+            .With(p => p.Status = PatientStatus.Active.Name)
             .Build();
 
         var command = new CreatePatientCommand(request);
@@ -720,16 +772,18 @@ public class CreatePatientCommandHandlerTests : SchedulingTestBase
 }
 ```
 
-For unit testing validators directly:
+For unit testing validators directly, derive from `SchedulingValidatorTestBase` (it provides `ValidatorFor<T>()`, a mocked `ICurrentUser` and `SetupUserRoles`). Without a role the role rule fails, so set one:
 
 ```csharp
 [TestMethod]
 public async Task Validate_InvalidEmail_ReturnsError()
 {
     // Arrange
+    SetupUserRoles(AppRoles.Admin);
     var validator = ValidatorFor<CreatePatientCommand>();
     var request = Builder<CreatePatientRequest>.CreateNew()
         .With(p => p.Email = "not-an-email")
+        .With(p => p.Status = PatientStatus.Active.Name)
         .Build();
     var command = new CreatePatientCommand(request);
 
@@ -742,24 +796,27 @@ public async Task Validate_InvalidEmail_ReturnsError()
 }
 ```
 
+Both examples are abridged. See `Core/Scheduling/Scheduling.Domain.Tests/ApplicationTests/ValidatorTests/CreatePatientCommandValidatorTests.cs` for the real suite.
+
 ---
 
-## Optional: Validation Pipeline Integration
+## Validation Pipeline Integration
 
-The validators above are registered but not automatically invoked by MediatR. To automatically validate all requests before they reach handlers, implement a pipeline behavior that runs validation.
+The validators above are not called by the handlers or the controller. `AddDefaultPipelineBehaviors()` always registers `ValidationBehavior`, which runs every `IValidator<TRequest>` before the handler. Nothing needs to be enabled per command. This step shows how that behavior is built.
 
-### Step 9: Create ValidationBehavior (Optional)
+### Step 9: Create ValidationBehavior
 
-This behavior runs before each MediatR request handler, executing all registered validators.
+This behavior runs before each request handler, executing all registered validators.
 
 **Note:** This is covered in detail in [05-pipeline-behaviors.md](./05-pipeline-behaviors.md). The behavior lives in `BuildingBlocks.Application/Behaviors/` alongside other cross-cutting behaviors.
 
 Location: `BuildingBlocks/BuildingBlocks.Application/Behaviors/ValidationBehavior.cs`
 
 ```csharp
+using BuildingBlocks.Enumerations;
 using FluentValidation;
 using FluentValidation.Results;
-using MediatR;
+using BuildingBlocks.Application.Mediation;
 
 namespace BuildingBlocks.Application.Behaviors;
 
@@ -799,7 +856,10 @@ public class ValidationBehavior<TRequest, TResponse> : IPipelineBehavior<TReques
 
         if (failures.Count > 0)
         {
-            OnValidationFailure(request, failures);
+            // A caller who is not allowed to run the request learns only that: the other
+            // failures would tell them, for example, whether an entity exists.
+            var forbidden = failures.Where(f => f.ErrorCode == ErrorCode.Forbidden.Value).ToList();
+            OnValidationFailure(request, forbidden.Count > 0 ? forbidden : failures);
         }
     }
 
@@ -812,6 +872,7 @@ public class ValidationBehavior<TRequest, TResponse> : IPipelineBehavior<TReques
 - Uses `IPipelineBehavior<TRequest, TResponse>` (consistent with other behaviors)
 - Uses FluentValidation's built-in `ValidationException` (no custom exception needed)
 - Collects failures from all validators before throwing
+- If any failure is `ERR_FORBIDDEN`, only the forbidden failures are thrown. An unauthorized caller therefore gets no information about, for example, whether a patient exists
 - `virtual` methods allow web apps to override behavior (see 05-pipeline-behaviors.md)
 
 ### Step 10: Create ExceptionToJsonFilter (Optional)
@@ -821,15 +882,17 @@ This MVC filter catches exceptions and transforms them into structured JSON resp
 - **IExceptionFilter**: Catches exceptions and formats error responses
 - **IActionFilter**: Captures request arguments before execution for logging when errors occur
 
-Location: `BuildingBlocks/BuildingBlocks.WebApplications/ExceptionToJsonFilter.cs`
+Location: `BuildingBlocks/BuildingBlocks.WebApplications/Filters/ExceptionToJsonFilter.cs`
 
 ```csharp
 using FluentValidation;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Extensions.Logging;
 
-namespace BuildingBlocks.WebApplications;
+namespace BuildingBlocks.WebApplications.Filters;
 
 public class ExceptionToJsonFilter : IExceptionFilter, IActionFilter
 {
@@ -908,13 +971,15 @@ public class ExceptionToJsonFilter : IExceptionFilter, IActionFilter
 
 This class transforms FluentValidation failures into a structured API response with separate errors and warnings.
 
-Location: `BuildingBlocks/BuildingBlocks.WebApplications/ValidationErrorWrapper.cs`
+Location: `BuildingBlocks/BuildingBlocks.WebApplications/Filters/ValidationErrorWrapper.cs`
 
 ```csharp
+using BuildingBlocks.Enumerations;
 using FluentValidation;
+using Microsoft.AspNetCore.Http;
 using System.Text.Json.Serialization;
 
-namespace BuildingBlocks.WebApplications;
+namespace BuildingBlocks.WebApplications.Filters;
 
 public class ValidationErrorWrapper
 {
@@ -975,6 +1040,14 @@ public class ValidationErrorWrapper
 
     private void TrySetCustomHttpStatusCode(ValidationException exception)
     {
+        // Forbidden takes precedence: if any error is the role-gate failure from
+        // UserValidator<T>, return 403 regardless of what else failed.
+        if (exception.Errors.Any(e => e.ErrorCode == ErrorCode.Forbidden.Value))
+        {
+            HttpStatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
         // If single error with numeric code between 100-599, use as HTTP status
         if (exception.Errors.Count() != 1)
             return;
@@ -1000,7 +1073,8 @@ public class ValidationErrorWrapper
 - Separates errors and warnings by `Severity`
 - Custom error codes use `ERR_` prefix (e.g., `ERR_DUPLICATE_EMAIL`)
 - Custom warning codes use `WRN_` prefix (e.g., `WRN_FIELD_DEPRECATED`)
-- Supports custom HTTP status code via error code (e.g., `"403"` for Forbidden)
+- Any `ERR_FORBIDDEN` failure (from `UserValidator<T>`) returns 403, whatever else failed. The body keeps the same shape as a 400
+- Otherwise, a single failure whose error code is a number between 100 and 599 sets the status (e.g., `"403"`)
 - Default status is 400 Bad Request
 
 ### Step 12: Register Filter and Behaviors
@@ -1039,16 +1113,17 @@ builder.Services.AddDefaultPipelineBehaviors();
 
 ### Step 13: Using Custom Error Codes and Severity
 
-Example validator with custom codes and warnings:
+Example validator with custom codes and warnings. This is illustrative — `ERR_DUPLICATE_EMAIL` and `WRN_PHONE_FORMAT` are not in the codebase. Note that the repository offers `ExistsAsync(filter)`, not `AnyAsync`:
 
 ```csharp
 internal class CreatePatientCommandValidator : UserValidator<CreatePatientCommand>
 {
-    public CreatePatientCommandValidator(IUnitOfWork uow)
+    public CreatePatientCommandValidator(ICurrentUser currentUser, IUnitOfWork uow)
+        : base(currentUser, new[] { AppRoles.Admin })
     {
         RuleFor(c => c.Patient.Email)
             .MustAsync(async (email, ct) => !await uow.RepositoryFor<Patient>()
-                .AnyAsync(p => p.Email == email, ct))
+                .ExistsAsync(p => p.Email == email, ct))
             .WithMessage("Email address is already registered")
             .WithErrorCode("ERR_DUPLICATE_EMAIL");
 
@@ -1082,7 +1157,7 @@ internal class CreatePatientCommandValidator : UserValidator<CreatePatientComman
 }
 ```
 
-**Custom status code (403 Forbidden):**
+**Custom status code (403 Forbidden)** — illustrative (`userContext` is not in the codebase). For role checks the codebase uses `UserValidator<T>`, which emits `ERR_FORBIDDEN` (see Step 2):
 ```csharp
 RuleFor(c => c)
     .Must(_ => userContext.HasPermission("patients.create"))
@@ -1102,12 +1177,12 @@ RuleFor(c => c)
 - [x] `ActivatePatientCommandValidator` uses `.WithErrorCode(ErrorCode.NotFound.Value)`
 - [x] `DeletePatientCommandValidator` uses `.WithErrorCode(ErrorCode.NotFound.Value)`
 - [x] `GetPatientQueryValidator` uses `.WithErrorCode(ErrorCode.NotFound.Value)`
-- [x] `GetAllPatientsQueryValidator` uses `.NotNull()` for SmartEnum validation
+- [x] `GetAllPatientsQueryValidator` uses `When(...).Must(PatientStatus.IsInEnum)` for SmartEnum validation (only when the status is not blank)
 - [x] Validators registered in DI with `AddValidatorsFromAssembly`
 - [x] Email validation uses `EmailValidationMode.AspNetCoreCompatible`
-- [ ] `ValidationBehavior` in BuildingBlocks.Application/Behaviors (see 05-pipeline-behaviors.md)
-- [ ] `ExceptionToJsonFilter` registered in Scheduling.WebApi (required for proper validation error responses)
-- [ ] `ValidationErrorWrapper` in BuildingBlocks.WebApplications (used by ExceptionToJsonFilter)
+- [x] `ValidationBehavior` in BuildingBlocks.Application/Behaviors (see 05-pipeline-behaviors.md)
+- [x] `ExceptionToJsonFilter` registered in Scheduling.WebApi (required for proper validation error responses)
+- [x] `ValidationErrorWrapper` in BuildingBlocks.WebApplications/Filters (used by ExceptionToJsonFilter)
 
 ---
 
@@ -1141,22 +1216,24 @@ BuildingBlocks/
 |   +-- ErrorCode.cs                                  <- ErrorCodeBase<T> + common ErrorCode
 +-- BuildingBlocks.Application/
 |   +-- Behaviors/                                    <- See 05-pipeline-behaviors.md
+|   |   +-- TransactionBehavior.cs
 |   |   +-- LoggingBehavior.cs
 |   |   +-- PerformanceBehavior.cs
 |   |   +-- UnhandledExceptionBehavior.cs
 |   |   +-- ValidationBehavior.cs                     <- Runs validators before handler
 |   +-- Validators/
-|   |   +-- UserValidator.cs                          <- Base validator class
+|   |   +-- UserValidator.cs                          <- Base validator class (role rule)
 |   +-- Interfaces/
 |   |   +-- IUnitOfWork.cs
 |   |   +-- IRepository.cs
+|   |   +-- IQueryExecutor.cs
 |   +-- Dtos/
 |   |   +-- SuccessOrFailureDto.cs
 |   +-- BuildingBlocksServiceCollectionExtensions.cs  <- AddBoundedContext + AddDefaultPipelineBehaviors
 +-- BuildingBlocks.WebApplications/
     +-- Filters/
-    |   +-- ExceptionToJsonFilter.cs                  <- Optional
-    |   +-- ValidationErrorWrapper.cs                 <- Optional
+    |   +-- ExceptionToJsonFilter.cs
+    |   +-- ValidationErrorWrapper.cs
     +-- Json/
         +-- SmartEnumJsonConverterFactory.cs          <- Generic SmartEnum JSON serialization
 ```

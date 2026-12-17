@@ -1,9 +1,10 @@
 using BuildingBlocks.Application.Interfaces;
+using BuildingBlocks.Application.Mediation;
 using Scheduling.Domain.Patients;
 
 namespace Scheduling.Application.Patients.Commands;
 
-public class ActivatePatientCommandHandler
+internal class ActivatePatientCommandHandler : IRequestHandler<ActivatePatientCommand, ActivatePatientCommandResponse>
 {
     private readonly IUnitOfWork _uow;
 

@@ -1,6 +1,6 @@
 # Commands and Command Handlers
 
-> **Historical material.** This page was written when the repo used MediatR. MediatR was removed in issue #37 because version 13+ is commercially licensed and 12.x is frozen; Wolverine is now the in-process mediator. The concepts here still apply, but the code does not match the repo any more. For the current model see [Wolverine as the Mediator](06-wolverine-mediator.md) and [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md).
+> **Note:** This tutorial was written with MediatR. MediatR was replaced by an in-house mediator with the same interfaces (`BuildingBlocks.Application/Mediation`), so the code below applies with `using BuildingBlocks.Application.Mediation;`. See [ADR-0005](../adr/0005-in-house-mediator-and-framework-switch.md).
 
 ## What Are Commands?
 
@@ -20,10 +20,10 @@ UpdateContactInfoCommand  // Intent: Update patient's contact information
 
 ### Step 1: Create SuccessOrFailureDto Base Class
 
-Location: `BuildingBlocks.Application/SuccessOrFailureDto.cs`
+Location: `BuildingBlocks/BuildingBlocks.Application/Dtos/SuccessOrFailureDto.cs`
 
 ```csharp
-namespace BuildingBlocks.Application;
+namespace BuildingBlocks.Application.Dtos;
 
 public class SuccessOrFailureDto
 {
@@ -57,35 +57,33 @@ Location: `Core/Scheduling/Scheduling.Application/Patients/Commands/`
 ```
 Scheduling.Application/
 └── Patients/
-    └── Commands/
-        ├── CreatePatient/
-        │   ├── CreatePatientCommand.cs
-        │   └── CreatePatientCommandHandler.cs
-        ├── SuspendPatient/
-        │   ├── SuspendPatientCommand.cs
-        │   └── SuspendPatientCommandHandler.cs
-        ├── ActivatePatient/
-        │   ├── ActivatePatientCommand.cs
-        │   └── ActivatePatientCommandHandler.cs
-        └── UpdateContactInfo/
-            ├── UpdateContactInfoCommand.cs
-            └── UpdateContactInfoCommandHandler.cs
+    ├── Commands/
+    │   ├── CreatePatientCommand.cs        # command, request, response and validators
+    │   ├── CreatePatientCommandHandler.cs
+    │   ├── SuspendPatientCommand.cs
+    │   ├── SuspendPatientCommandHandler.cs
+    │   ├── ActivatePatientCommand.cs
+    │   ├── ActivatePatientCommandHandler.cs
+    │   ├── DeletePatientCommand.cs
+    │   └── DeletePatientCommandHandler.cs
+    ├── Dtos/
+    └── Queries/
 ```
 
-**Note:** Each command gets its own folder with command + handler together.
+**Note:** The commands folder is flat: one command file (with its request, response and validators) and one handler file per operation. There is no per-command subfolder.
 
 ### Step 3: Create Request DTO, Command, and Response
 
 Location: `Core/Scheduling/Scheduling.Application/Patients/Commands/CreatePatientCommand.cs`
 
 ```csharp
-using BuildingBlocks.Application;
-using MediatR;
+using BuildingBlocks.Application.Cqrs;
+using BuildingBlocks.Application.Dtos;
 
 namespace Scheduling.Application.Patients.Commands;
 
 // Command - immutable record wrapping the request
-public record CreatePatientCommand(CreatePatientRequest Patient) : IRequest<CreatePatientCommandResponse>;
+public record CreatePatientCommand(CreatePatientRequest Patient) : Command<CreatePatientCommandResponse>;
 
 // Request DTO - input from API
 public class CreatePatientRequest
@@ -95,6 +93,7 @@ public class CreatePatientRequest
     public string Email { get; set; }
     public DateTime DateOfBirth { get; set; }
     public string? PhoneNumber { get; set; }
+    public string Status { get; set; }   // PatientStatus name, e.g. "Active"; validated, then parsed in the handler
 }
 
 // Response DTO - inherits from SuccessOrFailureDto
@@ -103,6 +102,8 @@ public class CreatePatientCommandResponse : SuccessOrFailureDto
     public Guid PatientId { get; set; }
 }
 ```
+
+Simplified version: the current file also contains the validators (`CreatePatientCommandValidator`, `CreatePatientRequestValidator`), see Phase 3, [04-validation.md](./04-validation.md).
 
 **Key points:**
 - `CreatePatientRequest` - input DTO from API
@@ -115,8 +116,8 @@ public class CreatePatientCommandResponse : SuccessOrFailureDto
 Location: `Core/Scheduling/Scheduling.Application/Patients/Commands/CreatePatientCommandHandler.cs`
 
 ```csharp
-using BuildingBlocks.Application;
-using MediatR;
+using BuildingBlocks.Application.Interfaces;
+using BuildingBlocks.Application.Mediation;
 using Scheduling.Domain.Patients;
 
 namespace Scheduling.Application.Patients.Commands;
@@ -132,27 +133,18 @@ internal class CreatePatientCommandHandler : IRequestHandler<CreatePatientComman
 
     public async Task<CreatePatientCommandResponse> Handle(CreatePatientCommand cmd, CancellationToken cancellationToken)
     {
-        var dto = cmd.Patient;
-
-        // Patient.Create() adds PatientCreatedEvent internally
-        var patient = Patient.Create(
-            dto.FirstName,
-            dto.LastName,
-            dto.Email,
-            dto.DateOfBirth,
-            dto.PhoneNumber);
-
-        // Add to repository
+        var request = cmd.Patient;
+        var status = PatientStatus.FromName(request.Status);
+        var patient = Patient.Create(request.FirstName, request.LastName, request.Email, request.DateOfBirth, request.PhoneNumber, status);
         _uow.RepositoryFor<Patient>().Add(patient);
 
-        // Save changes - events auto-dispatched after save
+        // Domain event handler (PatientCreatedEventHandler) queues the integration event
         await _uow.SaveChangesAsync(cancellationToken);
 
-        // Return response with success info and created entity ID
         return new CreatePatientCommandResponse
         {
             Success = true,
-            Message = "Patient successfully saved",
+            Message = "Patient successfully created",
             PatientId = patient.Id
         };
     }
@@ -160,89 +152,81 @@ internal class CreatePatientCommandHandler : IRequestHandler<CreatePatientComman
 ```
 
 **Key points:**
-- Implements `IRequestHandler<TRequest, TResponse>`
-- Injects `IUnitOfWork` only (no IMediator needed)
+- Implements `IRequestHandler<TRequest, TResponse>` (in-house mediator, `BuildingBlocks.Application.Mediation`)
+- Injects `IUnitOfWork` only (no `IMediator` needed)
 - Returns `CreatePatientCommandResponse` inheriting from `SuccessOrFailureDto`
 - Response includes success status, message, and the created entity's ID (Guid)
-- Entity adds events internally, auto-dispatched after save
+- `Patient.Create` adds `PatientCreatedEvent` to the entity. `SaveChangesAsync` dispatches it to `PatientCreatedEventHandler` **before** the database save, and that handler queues the integration event (see [Phase 2 – Domain event dispatching](../phase-2-ef-core/04-domain-event-dispatching.md))
 
 ### Step 5: Create SuspendPatientCommand
 
-Location: `Core/Scheduling/Scheduling.Application/Patients/Commands/SuspendPatient/SuspendPatientCommand.cs`
+Location: `Core/Scheduling/Scheduling.Application/Patients/Commands/SuspendPatientCommand.cs`
 
 ```csharp
-using MediatR;
+using BuildingBlocks.Application.Cqrs;
+using BuildingBlocks.Application.Dtos;
 
-namespace Scheduling.Application.Patients.Commands.SuspendPatient;
+namespace Scheduling.Application.Patients.Commands;
 
-public record SuspendPatientCommand(Guid PatientId) : IRequest;
+public record SuspendPatientCommand : Command<SuspendPatientCommandResponse>
+{
+    public Guid Id { get; init; }
+}
+
+public class SuspendPatientCommandResponse : SuccessOrFailureDto { }
 ```
 
-**Note:** `IRequest` without generic = returns `Unit` (void).
+The command carries the patient id as an `init` property, not a positional parameter. The existence check (`ErrorCode.NotFound`) and the role check live in the validator (`SuspendPatientCommandValidator`), so the handler does not need a not-found branch.
 
 ### Step 6: Create SuspendPatientCommandHandler
 
-Location: `Core/Scheduling/Scheduling.Application/Patients/Commands/SuspendPatient/SuspendPatientCommandHandler.cs`
+Location: `Core/Scheduling/Scheduling.Application/Patients/Commands/SuspendPatientCommandHandler.cs`
 
 ```csharp
-using BuildingBlocks.Application;
-using MediatR;
-using Scheduling.Application.Exceptions;
+using BuildingBlocks.Application.Interfaces;
+using BuildingBlocks.Application.Mediation;
 using Scheduling.Domain.Patients;
 
-namespace Scheduling.Application.Patients.Commands.SuspendPatient;
+namespace Scheduling.Application.Patients.Commands;
 
-public class SuspendPatientCommandHandler : IRequestHandler<SuspendPatientCommand>
+internal class SuspendPatientCommandHandler : IRequestHandler<SuspendPatientCommand, SuspendPatientCommandResponse>
 {
-    private readonly IUnitOfWork _unitOfWork;
+    private readonly IUnitOfWork _uow;
 
     public SuspendPatientCommandHandler(IUnitOfWork unitOfWork)
     {
-        _unitOfWork = unitOfWork;
+        _uow = unitOfWork;
     }
 
-    public async Task Handle(SuspendPatientCommand command, CancellationToken cancellationToken)
+    public async Task<SuspendPatientCommandResponse> Handle(SuspendPatientCommand cmd, CancellationToken cancellationToken)
     {
-        var patient = await _unitOfWork.RepositoryFor<Patient>()
-            .GetByIdAsync(command.PatientId, cancellationToken);
+        var patient = await _uow.RepositoryFor<Patient>().GetByIdAsync(cmd.Id, cancellationToken);
 
-        if (patient is null)
-            throw new PatientNotFoundException(command.PatientId);
+        patient!.Suspend();   // the validator has already confirmed the patient exists
 
-        // Call domain method - adds PatientSuspendedEvent internally
-        patient.Suspend();
+        // Domain event handler (PatientSuspendedEventHandler) queues the integration event
+        await _uow.SaveChangesAsync(cancellationToken);
 
-        // Save changes - events auto-dispatched after save
-        await _unitOfWork.SaveChangesAsync(cancellationToken);
+        return new SuspendPatientCommandResponse
+        {
+            Success = true,
+            Message = "Patient successfully suspended"
+        };
     }
 }
 ```
 
-### Step 9: Create Application Exception
+Simplified/early version of the real file `Core/Scheduling/Scheduling.Application/Patients/Commands/SuspendPatientCommandHandler.cs`; the handler is `internal`.
 
-Location: `Core/Scheduling/Scheduling.Application/Exceptions/PatientNotFoundException.cs`
+> **Not in the codebase (illustrative):** an earlier draft of this tutorial threw a `PatientNotFoundException` from the handler. The project does not use that pattern: a missing patient is reported as a validation failure (`ErrorCode.NotFound`) before the handler runs.
 
-```csharp
-namespace Scheduling.Application.Exceptions;
+### Step 7: UpdateContactInfoCommand (illustrative — not in the codebase)
 
-public class PatientNotFoundException : Exception
-{
-    public PatientNotFoundException(Guid patientId)
-        : base($"Patient with ID {patientId} was not found.")
-    {
-        PatientId = patientId;
-    }
-
-    public Guid PatientId { get; }
-}
-```
-
-### Step 8: Create UpdateContactInfoCommand
-
-Location: `Core/Scheduling/Scheduling.Application/Patients/Commands/UpdateContactInfo/UpdateContactInfoCommand.cs`
+The following is an illustrative sketch of a contact-update command. It is not part of the Scheduling context as built.
 
 ```csharp
-using MediatR;
+using BuildingBlocks.Application.Cqrs;
+using BuildingBlocks.Application.Dtos;
 
 namespace Scheduling.Application.Patients.Commands.UpdateContactInfo;
 
@@ -250,22 +234,21 @@ public record UpdateContactInfoCommand(
     Guid PatientId,
     string? NewEmail,
     string? NewPhoneNumber
-) : IRequest;
+) : Command<UpdateContactInfoCommandResponse>;
+
+public class UpdateContactInfoCommandResponse : SuccessOrFailureDto { }
 ```
 
-### Step 9: Create UpdateContactInfoCommandHandler
-
-Location: `Core/Scheduling/Scheduling.Application/Patients/Commands/UpdateContactInfo/UpdateContactInfoCommandHandler.cs`
+### Step 8: UpdateContactInfoCommandHandler (illustrative — not in the codebase)
 
 ```csharp
-using BuildingBlocks.Application;
-using MediatR;
-using Scheduling.Application.Exceptions;
+using BuildingBlocks.Application.Interfaces;
+using BuildingBlocks.Application.Mediation;
 using Scheduling.Domain.Patients;
 
 namespace Scheduling.Application.Patients.Commands.UpdateContactInfo;
 
-public class UpdateContactInfoCommandHandler : IRequestHandler<UpdateContactInfoCommand>
+public class UpdateContactInfoCommandHandler : IRequestHandler<UpdateContactInfoCommand, UpdateContactInfoCommandResponse>
 {
     private readonly IUnitOfWork _unitOfWork;
 
@@ -274,27 +257,26 @@ public class UpdateContactInfoCommandHandler : IRequestHandler<UpdateContactInfo
         _unitOfWork = unitOfWork;
     }
 
-    public async Task Handle(UpdateContactInfoCommand command, CancellationToken cancellationToken)
+    public async Task<UpdateContactInfoCommandResponse> Handle(UpdateContactInfoCommand command, CancellationToken cancellationToken)
     {
         var patient = await _unitOfWork.RepositoryFor<Patient>()
             .GetByIdAsync(command.PatientId, cancellationToken);
 
-        if (patient is null)
-            throw new PatientNotFoundException(command.PatientId);
-
-        // Call domain method
-        patient.UpdateContactInfo(command.NewEmail, command.NewPhoneNumber);
+        patient!.UpdateContactInfo(command.NewEmail!, command.NewPhoneNumber);
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        return new UpdateContactInfoCommandResponse { Success = true, Message = "Contact info updated" };
     }
 }
 ```
 
-### Step 10: Ensure MediatR is registered
+### Step 9: Register the mediator and handlers
 
 Location: `Core/Scheduling/Scheduling.Application/ServiceCollectionExtensions.cs`
 
 ```csharp
+using BuildingBlocks.Application;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Scheduling.Application;
@@ -303,15 +285,16 @@ public static class ServiceCollectionExtensions
 {
     public static IServiceCollection AddSchedulingApplication(this IServiceCollection services)
     {
-        services.AddMediatR(cfg =>
-            cfg.RegisterServicesFromAssembly(typeof(ServiceCollectionExtensions).Assembly));
+        services.AddBoundedContext(typeof(ServiceCollectionExtensions).Assembly);
 
         return services;
     }
 }
 ```
 
-### Step 11: Configure ASP.NET Core
+`AddBoundedContext` (`BuildingBlocks/BuildingBlocks.Application/BuildingBlocksServiceCollectionExtensions.cs`) registers the mediator (`IMediator`), the domain-event dispatcher, every `IRequestHandler<,>` and `IDomainEventHandler<>` in the assembly, and every FluentValidation validator (internal ones included). It does not register pipeline behaviors: the host calls `AddDefaultPipelineBehaviors()` separately (see [05-pipeline-behaviors.md](./05-pipeline-behaviors.md)).
+
+### Step 10: Configure ASP.NET Core
 
 By default, ASP.NET Core strips the "Async" suffix from action method names. To use `nameof(GetPatientAsync)` in `CreatedAtAction`, disable this:
 
@@ -328,15 +311,16 @@ builder.Services.AddControllers(options =>
 });
 ```
 
-### Step 12: Update the Controller
+### Step 11: Update the Controller
 
 Location: `WebApplications/Scheduling.WebApi/Controllers/PatientsController.cs`
 
+Simplified/early version. The current controller also has `GetAllPatientsAsync`, suspend/activate/delete endpoints and a controller-level `[Authorize]`.
+
 ```csharp
 using Microsoft.AspNetCore.Mvc;
-using BuildingBlocks.Application;
-using Scheduling.Domain.Patients;
-using MediatR;
+using BuildingBlocks.Application.Interfaces;
+using BuildingBlocks.Application.Mediation;
 using Scheduling.Application.Patients.Commands;
 using Scheduling.Application.Patients.Dtos;
 using Scheduling.Application.Patients.Queries;
@@ -374,11 +358,11 @@ public class PatientsController : ControllerBase
 ```
 
 **Key points:**
-- Controller injects `IMediator` (IUnitOfWork injected but not used directly)
-- Controller receives request DTO, wraps in command, dispatches to MediatR
+- Controller constructor takes `IUnitOfWork` and `IMediator`, but stores only `IMediator`
+- Controller receives request DTO, wraps in command, dispatches to the mediator
 - Returns `CreatePatientCommandResponse` with `Success`, `Message`, and `PatientId` (Guid)
 - Uses `CreatedAtAction` with `nameof()` for type-safe action references
-- Query endpoints use `GetPatientQuery` dispatched through MediatR
+- Query endpoints use `GetPatientQuery` dispatched through the mediator
 - `SuppressAsyncSuffixInActionNames = false` allows `nameof(GetPatientAsync)` to work
 
 ---
@@ -439,7 +423,7 @@ public async Task<BatchOperationResponse> Handle(BatchOperationCommand cmd, Canc
 ```json
 {
     "success": true,
-    "message": "Patient successfully saved",
+    "message": "Patient successfully created",
     "patientId": "5affa374-ca0c-43c2-8266-078c20ae50ce"
 }
 ```
@@ -447,6 +431,8 @@ public async Task<BatchOperationResponse> Handle(BatchOperationCommand cmd, Canc
 ---
 
 ## Command Design Guidelines
+
+The snippets in this section are generic illustrations (`CreateAppointmentCommand`, `BatchOperationCommand`, and so on are illustrative — not in the codebase).
 
 ### 1. Commands Are Immutable
 
@@ -550,9 +536,11 @@ public void Activate()
 
 Integration tests with MSTest, Shouldly, and NBuilder:
 
+Abridged from `Core/Scheduling/Scheduling.Domain.Tests/ApplicationTests/HandlerTests/CreatePatientCommandHandlerTests.cs`:
+
 ```csharp
 [TestClass]
-public class CreatePatientCommandHandlerTests : SchedulingTestBase
+public class CreatePatientCommandHandlerTests : SchedulingDbTestBase
 {
     [TestMethod]
     public async Task Handle_Should_CreatePatient_ForValidRequest()
@@ -564,64 +552,31 @@ public class CreatePatientCommandHandlerTests : SchedulingTestBase
             .With(p => p.Email = "john.doe@example.com")
             .With(p => p.DateOfBirth = new DateTime(1990, 1, 15))
             .With(p => p.PhoneNumber = "+1234567890")
+            .With(p => p.Status = PatientStatus.Active.Name)
             .Build();
 
-        var command = new CreatePatientCommand(request);
-
         // Act
-        StartStopwatch();
-        var response = await GetMediator().Send(command);
-        StopStopwatch();
+        var response = await GetMediator().Send(new CreatePatientCommand(request));
 
         // Assert
-        response.ShouldNotBeNull();
         response.Success.ShouldBeTrue();
-        response.Message.ShouldNotBeNullOrEmpty();
-        response.PatientId.ShouldNotBe(default);
+        response.PatientId.ShouldNotBe(Guid.Empty);
 
         // Verify persisted to database
         var reloadedPatient = await Uow.RepositoryFor<Patient>().GetByIdAsync(response.PatientId);
-        reloadedPatient.ShouldNotBeNull();
         reloadedPatient!.FirstName.ShouldBe("John");
-
-        ElapsedSeconds().ShouldBeLessThan(1M);
-    }
-
-    [TestMethod]
-    public async Task Handle_Should_CreatePatient_WithoutPhoneNumber()
-    {
-        // Arrange
-        var request = Builder<CreatePatientRequest>.CreateNew()
-            .With(p => p.FirstName = "Jane")
-            .With(p => p.LastName = "Smith")
-            .With(p => p.Email = "jane.smith@example.com")
-            .With(p => p.DateOfBirth = new DateTime(1985, 6, 20))
-            .With(p => p.PhoneNumber = null)
-            .Build();
-
-        var command = new CreatePatientCommand(request);
-
-        // Act
-        var response = await GetMediator().Send(command);
-
-        // Assert
-        response.ShouldNotBeNull();
-        response.Success.ShouldBeTrue();
-
-        // Verify phone number is null
-        var reloaded = await Uow.RepositoryFor<Patient>().GetByIdAsync(response.PatientId);
-        reloaded.ShouldNotBeNull();
-        reloaded!.PhoneNumber.ShouldBeNull();
+        reloadedPatient.Status.ShouldBe(PatientStatus.Active);
     }
 }
 ```
 
 **Key points:**
-- Extends `SchedulingTestBase` (which extends generic `TestBase<SchedulingDbContext>`)
+- Extends `SchedulingDbTestBase` (which extends generic `TestBase<SchedulingDbContext>`)
 - Uses NBuilder for test data construction
 - Uses Shouldly for fluent assertions
-- Tests run in transactions (rolled back after each test)
-- Full integration tests through MediatR pipeline
+- `Status` must be set: the request validator requires a valid `PatientStatus` name
+- Each test gets a fresh SQLite in-memory database and no outer transaction. Each command runs in its own transaction (`TransactionBehavior`) that really commits or rolls back
+- Full integration tests through the mediator pipeline, including the validation and role checks
 
 ---
 
@@ -638,10 +593,10 @@ public class CreatePatientCommandHandlerTests : SchedulingTestBase
 - [x] `ActivatePatientCommandHandler` implements `IRequestHandler`
 - [x] `DeletePatientCommand` class created
 - [x] `DeletePatientCommandHandler` implements `IRequestHandler`
-- [x] MediatR registered in DI
+- [x] Mediator registered in DI
 - [x] `SuppressAsyncSuffixInActionNames = false` configured
 - [x] Controller receives request DTO, wraps in command
-- [x] Handlers inject `IUnitOfWork` and queue integration events
+- [x] Handlers inject `IUnitOfWork`; integration events are queued by domain-event handlers, not by command handlers
 - [x] FluentValidation validates (not domain)
 
 ---
@@ -682,7 +637,7 @@ Shared/
 
 **Note:** All related types (Command, Request DTO, Response DTO, Validators) are in the same file, organized with `#region Validators`. This keeps related code together and makes it easier to understand the full contract.
 
-**Integration events** are queued in command handlers via `_uow.QueueIntegrationEvent()` and published to RabbitMQ after `SaveChangesAsync()` succeeds.
+**Integration events** are queued by domain-event handlers (for example `PatientCreatedEventHandler`) via `_unitOfWork.QueueIntegrationEvent()`. They are written to the outbox during `SaveChangesAsync()` and delivered to the broker after the transaction commits.
 
 ---
 

@@ -1,7 +1,5 @@
 # Sagas & Orchestration
 
-> **Historical material.** This page was written when the repo could run MassTransit next to Wolverine. MassTransit was removed in issue #37: version 9 is commercially licensed and version 8 only receives critical fixes until the end of 2026. Wolverine is now the only messaging framework. The concepts here still apply, but the code and configuration do not match the repo any more. For the current setup see [RabbitMQ with Wolverine](03-rabbitmq-wolverine-setup.md), [Transactional Outbox with Wolverine](08b-transactional-outbox-wolverine.md) and [ADR-0004](../adr/0004-wolverine-only-messaging-and-mediator.md).
-
 ## Overview
 
 When a business process spans multiple services, you need a way to coordinate. This document covers:
