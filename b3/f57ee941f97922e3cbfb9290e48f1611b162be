@@ -1,0 +1,162 @@
+Core/Billing/Billing.Infrastructure/Persistence/Migrations/BillingDbContextModelSnapshot.cs
+  s_7882ffd209e027::t_260c061853429e 57-226,353-364
+BuildingBlocks/BuildingBlocks.Tests/MediatorTests.cs
+  s_7882ffd209e027::t_12c2e94c029abd 1-145
+Core/Scheduling/Scheduling.Application/Patients/Queries/GetAllPatientsQueryHandler.cs
+  s_7882ffd209e027::t_552260f2c4657f 3,9
+WebApplications/Scheduling.WebApi/Scheduling.WebApi.csproj
+  s_7882ffd209e027::t_b2a85bdd0c76c0 22
+Core/Scheduling/Scheduling.Application/Patients/Commands/ActivatePatientCommandHandler.cs
+  s_7882ffd209e027::t_552260f2c4657f 2,7
+BuildingBlocks/BuildingBlocks.Tests/WolverineMassTransitInteropGuardTests.cs
+  s_7882ffd209e027::t_b2a85bdd0c76c0 1-45
+BuildingBlocks/BuildingBlocks.Application/Cqrs/OrchestrationCommand.cs
+  s_7882ffd209e027::t_552260f2c4657f 9,18
+Core/Scheduling/Scheduling.Domain.Tests/ApplicationTests/HandlerTests/GetPatientQueryHandlerTests.cs
+  s_7882ffd209e027::t_2c45c292165e8d 28,35,56,82-83,88
+Aspire.AppHost/AppHost.cs
+  s_7882ffd209e027::t_337dd7555501f5 13,15,20
+  s_7882ffd209e027::t_b2a85bdd0c76c0 14,16-19,21,23,37,45,50
+BuildingBlocks/BuildingBlocks.Application/BuildingBlocksServiceCollectionExtensions.cs
+  s_7882ffd209e027::t_b365e8d787546b 1,3,19,22,25,30-33,36-51,56-57,59,61,63-72
+Core/Billing/Billing.Infrastructure/Billing.Infrastructure.csproj
+  s_7882ffd209e027::t_b2a85bdd0c76c0 10-11,16
+BuildingBlocks/BuildingBlocks.Tests/TestBase.cs
+  s_7882ffd209e027::t_a93c9946076e85 13,74-76,124-125,158,162
+  s_7882ffd209e027::t_de08d80a2e4056 70
+  s_7882ffd209e027::t_e3e34bf5b618f8 36,78
+  s_7882ffd209e027::t_ae0ac0573766b0 11,50,72,81-82
+  s_7882ffd209e027::t_552260f2c4657f 8,12,19-21,26,49,59,61-62,64-69,79,84-94,103-105,114,116
+  s_7882ffd209e027::t_d4817c379aaa27 71,73,77,80,83
+Core/Scheduling/Scheduling.Infrastructure/Persistence/Migrations/20261217073549_RestoreMassTransitOutboxTables.cs
+  s_7882ffd209e027::t_260c061853429e 1-143
+Core/Billing/Billing.Tests/ApplicationTests/HandlerTests/CreateBillingProfileCommandHandlerTests.cs
+  s_7882ffd209e027::t_7802b14bc45ea6 26,55,65
+BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/WolverineExtensions.cs
+  s_7882ffd209e027::t_978ce54f7216b4 3
+  s_7882ffd209e027::t_aaab532875186a 147-149
+  s_7882ffd209e027::t_009b526722f66b 5,15,25-30,36-37,70,106,120,125-129,134-140,152,155-176,183-184,186-193,195-206,208-223,228-251,253-260
+  s_7882ffd209e027::t_b39eafc676b3d3 130-133
+BuildingBlocks/BuildingBlocks.Infrastructure.MassTransit/MassTransitEventBus.cs
+  s_7882ffd209e027::t_b2a85bdd0c76c0 1-20
+BuildingBlocks/BuildingBlocks.Application/Cqrs/Query.cs
+  s_7882ffd209e027::t_552260f2c4657f 1-2,10
+Core/Scheduling/Scheduling.Application/Patients/Commands/SuspendPatientCommandHandler.cs
+  s_7882ffd209e027::t_552260f2c4657f 2,7
+BuildingBlocks/BuildingBlocks.Tests/TransactionBehaviorTests.cs
+  s_7882ffd209e027::t_5be8430a0b2d27 1-319
+DDD.sln
+  s_7882ffd209e027::t_b2a85bdd0c76c0 4,114-115,356-367,606
+WebApplications/Billing.WebApi/Program.cs
+  s_7882ffd209e027::t_b2a85bdd0c76c0 6,8,13,43,49-68
+Core/Scheduling/Scheduling.Application/Patients/Queries/GetPatientQueryHandler.cs
+  s_7882ffd209e027::t_552260f2c4657f 2,8
+Core/Billing/Billing.Application/BillingProfiles/Commands/CreateBillingProfileCommandHandler.cs
+  s_7882ffd209e027::t_552260f2c4657f 3,7
+BuildingBlocks/BuildingBlocks.Application/Mediation/Abstractions.cs
+  s_7882ffd209e027::t_55d9628bb04d84 1-35
+Directory.Packages.props
+  s_7882ffd209e027::t_9f4b736042507d 20-74
+  s_7882ffd209e027::t_8248d19a0ca1e6 1-19
+Aspire.AppHost/AppHostHelper.cs
+  s_7882ffd209e027::t_b2a85bdd0c76c0 95,116
+BuildingBlocks/BuildingBlocks.Infrastructure.MassTransit/BuildingBlocks.Infrastructure.MassTransit.csproj
+  s_7882ffd209e027::t_b2a85bdd0c76c0 1-26
+BuildingBlocks/BuildingBlocks.Application/Mediation/Mediator.cs
+  s_7882ffd209e027::t_8f6e4e651bfd48 1-60
+BuildingBlocks/BuildingBlocks.Application/Cqrs/Command.cs
+  s_7882ffd209e027::t_552260f2c4657f 1,10
+WebApplications/Scheduling.WebApi/Controllers/PatientsController.cs
+  s_7882ffd209e027::t_552260f2c4657f 2,6,17-18
+  s_7882ffd209e027::t_afa10f1023e32d 20,28,38,48,57,66,75
+BuildingBlocks/BuildingBlocks.Infrastructure.MassTransit/IntegrationEventHandler.cs
+  s_7882ffd209e027::t_b2a85bdd0c76c0 1-57
+Core/Scheduling/Scheduling.Infrastructure/Persistence/Migrations/20261217073549_RestoreMassTransitOutboxTables.Designer.cs
+  s_7882ffd209e027::t_260c061853429e 1-339
+BuildingBlocks/BuildingBlocks.Application/Messaging/MessagingFrameworkSelector.cs
+  s_7882ffd209e027::t_337dd7555501f5 52,55
+  s_7882ffd209e027::t_c6ab0c4bea72fa 14-15
+  s_7882ffd209e027::t_b2a85bdd0c76c0 1-13,16-51,53-54,56-74
+Core/Scheduling/Scheduling.Domain.Tests/ApplicationTests/HandlerTests/GetAllPatientsQueryHandlerTests.cs
+  s_7882ffd209e027::t_b2a85bdd0c76c0 33-34,40,63,66,71,92,98,125-126,129,135
+WebApplications/Billing.WebApi/Billing.WebApi.csproj
+  s_7882ffd209e027::t_b2a85bdd0c76c0 23
+BuildingBlocks/BuildingBlocks.Application/Behaviors/TransactionBehavior.cs
+  s_7882ffd209e027::t_552260f2c4657f 1-70
+WebApplications/Billing.WebApi/appsettings.json
+  s_7882ffd209e027::t_337dd7555501f5 3
+BuildingBlocks/BuildingBlocks.Tests/ValidatorTestBase.cs
+  s_7882ffd209e027::t_f842a7c9b2c257 70
+BuildingBlocks/BuildingBlocks.Application/Messaging/MessagingFrameworkNames.cs
+  s_7882ffd209e027::t_ad714f016f9fa3 1-16
+BuildingBlocks/BuildingBlocks.Application/Behaviors/PerformanceBehavior.cs
+  s_7882ffd209e027::t_552260f2c4657f 1-41
+Core/Billing/Billing.Infrastructure/Persistence/BillingDbContext.cs
+  s_7882ffd209e027::t_b2a85bdd0c76c0 1,17-21,23-24
+BuildingBlocks/BuildingBlocks.Tests/MessagingFrameworkSelectorTests.cs
+  s_7882ffd209e027::t_b2a85bdd0c76c0 1-31,33-40,42-44,46-53,55-117
+  s_7882ffd209e027::t_337dd7555501f5 32,41,45,54
+Core/Billing/Billing.Infrastructure/Consumers/Wolverine/PatientCreatedIntegrationEventHandler.cs
+  s_7882ffd209e027::t_552260f2c4657f 1-31
+BuildingBlocks/BuildingBlocks.Application/Behaviors/UnhandledExceptionBehavior.cs
+  s_7882ffd209e027::t_552260f2c4657f 1-41
+Core/Scheduling/Scheduling.Infrastructure/Scheduling.Infrastructure.csproj
+  s_7882ffd209e027::t_b2a85bdd0c76c0 12,20
+  s_7882ffd209e027::t_e1ad80f3b66a9c 13
+Core/Scheduling/Scheduling.Infrastructure/Persistence/SchedulingDbContext.cs
+  s_7882ffd209e027::t_b2a85bdd0c76c0 1,17-20
+  s_7882ffd209e027::t_e1ad80f3b66a9c 21-25
+Core/Billing/Billing.Infrastructure/Persistence/Migrations/20261217073553_RestoreMassTransitOutboxTables.cs
+  s_7882ffd209e027::t_260c061853429e 1-143
+BuildingBlocks/BuildingBlocks.Tests/EfCoreUnitOfWorkFailurePathTests.cs
+  s_7882ffd209e027::t_19bc30050beaf5 98,101,106,302,307,315,327,333,341,431,434,439,447-448,454,460-461,466,473-474,481,505,508,512,515,520
+BuildingBlocks/BuildingBlocks.Application/Behaviors/ValidationBehavior.cs
+  s_7882ffd209e027::t_552260f2c4657f 2-39,44-50
+  s_7882ffd209e027::t_8ac260e505b85b 1,40-43
+Core/Billing/Billing.Infrastructure/Consumers/MassTransit/PatientCreatedIntegrationEventHandler.cs
+  s_7882ffd209e027::t_552260f2c4657f 1-25
+Core/Scheduling/Scheduling.Domain.Tests/ApplicationTests/HandlerTests/CreatePatientCommandHandlerTests.cs
+  s_7882ffd209e027::t_2c45c292165e8d 34,67,91,118,143,165
+Core/Scheduling/Scheduling.Infrastructure/Persistence/Migrations/SchedulingDbContextModelSnapshot.cs
+  s_7882ffd209e027::t_260c061853429e 26-195,321-332
+Core/Scheduling/Scheduling.Application/Patients/Commands/CreatePatientCommandHandler.cs
+  s_7882ffd209e027::t_552260f2c4657f 2,7
+WebApplications/Scheduling.WebApi/Program.cs
+  s_7882ffd209e027::t_b2a85bdd0c76c0 3,5,10,43,49-66
+ServiceDefaults/Extensions.cs
+  s_7882ffd209e027::t_b2a85bdd0c76c0 59-60,76-78
+Core/Billing/Billing.Tests/InfrastructureTests/ConsumerTests/PatientCreatedIntegrationEventHandlerTests.cs
+  s_7882ffd209e027::t_a93c9946076e85 2,4,11-12,25,42-43,49-52
+BuildingBlocks/BuildingBlocks.Infrastructure.MassTransit/MassTransitExtensions.cs
+  s_7882ffd209e027::t_9f4b736042507d 180
+  s_7882ffd209e027::t_b2a85bdd0c76c0 1-179
+BuildingBlocks/BuildingBlocks.Application/DomainEvents/DomainEventDispatcher.cs
+  s_7882ffd209e027::t_bb12018c582267 9
+Core/Billing/Billing.Infrastructure/Persistence/Migrations/20261217073553_RestoreMassTransitOutboxTables.Designer.cs
+  s_7882ffd209e027::t_260c061853429e 1-371
+Core/Scheduling/Scheduling.Application/Patients/Commands/DeletePatientCommandHandler.cs
+  s_7882ffd209e027::t_552260f2c4657f 2,7
+BuildingBlocks/BuildingBlocks.Tests/WolverineOutboxDurabilityTests.cs
+  s_7882ffd209e027::t_e18a4231d51156 1-63,65-215
+  s_7882ffd209e027::t_9323c50e256f4f 64
+BuildingBlocks/BuildingBlocks.Application/Behaviors/LoggingBehavior.cs
+  s_7882ffd209e027::t_552260f2c4657f 1-48
+WebApplications/Scheduling.WebApi/appsettings.json
+  s_7882ffd209e027::t_337dd7555501f5 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b3f57ee941f97922e3cbfb9290e48f1611b162be",
+  "prompts": {},
+  "sessions": {
+    "s_7882ffd209e027": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "214b2f61-247b-4222-aab3-8072cec31e31",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pieter Bracke <pieter.bracke@euri.com>"
+    }
+  }
+}
