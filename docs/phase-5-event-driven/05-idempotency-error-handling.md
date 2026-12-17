@@ -263,13 +263,16 @@ x.UsingRabbitMq((context, cfg) =>
 Wolverine uses a policy-based approach to error handling. The global policy is set once in `AddWolverineEventBus` (`BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/WolverineExtensions.cs`) and applies to both brokers:
 
 ```csharp
-opts.OnException<ValidationException>().MoveToErrorQueue();
-opts.OnException<ArgumentException>().MoveToErrorQueue();
-opts.OnAnyException().RetryWithCooldown(
-    TimeSpan.FromSeconds(1),
-    TimeSpan.FromSeconds(5),
-    TimeSpan.FromSeconds(15),
-    TimeSpan.FromSeconds(30));
+builder.UseWolverine(opts =>
+{
+    opts.OnException<ValidationException>().MoveToErrorQueue();
+    opts.OnException<ArgumentException>().MoveToErrorQueue();
+    opts.OnAnyException().RetryWithCooldown(
+        TimeSpan.FromSeconds(1),
+        TimeSpan.FromSeconds(5),
+        TimeSpan.FromSeconds(15),
+        TimeSpan.FromSeconds(30));
+});
 ```
 
 Validation and argument errors go straight to the error queue. Every other exception is retried with fixed cooldowns (1s, 5s, 15s, 30s), then moved to the error queue. Wolverine's error handling is declarative and exception-type-specific, compared to MassTransit's `UseMessageRetry` pipeline filter approach (which uses the same intervals, ignoring validation and argument errors).
@@ -667,7 +670,7 @@ public class MyIntegrationEventHandler
 }
 ```
 
-Wolverine (the default) uses the same three steps in a plain class with a public `Handle` method and no base class, so there is no automatic logging. Take dependencies as method parameters.
+Wolverine (the default) has no base class and no automatic logging: a public `Handle` method takes its dependencies as parameters. The repo's Wolverine consumer (`PatientCreatedIntegrationEventHandler` in Billing) has no processed-events check: idempotency sits in the command handler (it returns the existing profile) and the unique index on `PatientId`.
 
 ---
 

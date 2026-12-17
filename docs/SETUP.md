@@ -55,7 +55,7 @@ sqllocaldb start MSSQLLocalDB
 
 Each DbContext gets its own `__EFMigrationsHistory` table — safe to share one database (the `DDD` case) or use one per context (the `IdentityDb` case).
 
-`dotnet ef` builds the WebApi host, and the host's messaging setup (`AddWolverineEventBus` / `AddMassTransitEventBus`) requires `ConnectionStrings:messaging` and `MessageBroker` while it builds. Set them for the session first (or in user secrets):
+For the Scheduling and Billing commands, `dotnet ef` builds the WebApi host, and the host's messaging setup (`AddWolverineEventBus` / `AddMassTransitEventBus`) requires `ConnectionStrings:messaging` and `MessageBroker` while it builds (Identity.WebApi has no messaging and needs neither). Set them for the session first (or in user secrets):
 
 ```powershell
 $env:ConnectionStrings__messaging = "amqp://guest:guest@localhost:5672"

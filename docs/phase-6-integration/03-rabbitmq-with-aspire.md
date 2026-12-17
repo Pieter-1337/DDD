@@ -171,7 +171,9 @@ public static IServiceCollection AddMassTransitEventBus(
 
 **After:**
 ```csharp
-// Snippet after the Aspire change: ConnectionStrings:messaging only, no RabbitMQ: section fallback. Current code (uses BrokerSelector): BuildingBlocks/BuildingBlocks.Infrastructure.MassTransit/MassTransitExtensions.cs
+// Historical snippet (the Aspire change itself): ConnectionStrings:messaging only, no RabbitMQ: section fallback.
+// It predates the generic AddMassTransitEventBus<TDbContext>, the EF outbox and BrokerSelector; the current
+// code is BuildingBlocks/BuildingBlocks.Infrastructure.MassTransit/MassTransitExtensions.cs (see 02-rabbitmq-masstransit-setup.md).
 public static IServiceCollection AddMassTransitEventBus(
     this IServiceCollection services,
     IConfiguration configuration,

@@ -23,7 +23,7 @@ This document covers:
 
 Domain Events (Internal)                Integration Events (External)
 +-----------------------------------+   +-----------------------------------+
-| - Raised by entities               |   | - Published to RabbitMQ           |
+| - Raised by entities               |   | - Published to the message broker |
 | - Dispatched in-process            |   | - Cross bounded context           |
 | - IDomainEventHandler<T>          |   | - Queued by domain event handlers |
 | - Internal side effects            |-->| - Written to outbox in SaveChanges, sent after commit |
@@ -32,7 +32,7 @@ Domain Events (Internal)                Integration Events (External)
 +-----------------------------------+   +-----------------------------------+
 
 Flow:
-  Entity -> Domain Event -> Domain Event Handler -> Queue Integration Event -> RabbitMQ
+  Entity -> Domain Event -> Domain Event Handler -> Queue Integration Event -> message broker
 ```
 
 ### Project Location
@@ -135,7 +135,7 @@ SaveChangesAsync()
     |
     +-- 3. _context.SaveChangesAsync() (DB save)
     |
-    +-- 4. [commit, then outbox flush] -> RabbitMQ
+    +-- 4. [commit, then outbox flush] -> message broker
             |
             +-- Billing context receives event
             +-- Notifications context receives event
@@ -274,7 +274,7 @@ Domain-event handlers queue integration events. Command handlers do not. The que
          |
          v
          +---------------------------+
-         |       RabbitMQ            |
+         |     Message broker        |
          | PatientCreatedIntegration |
          |         Event             |
          +---------------------------+
@@ -285,7 +285,7 @@ Domain-event handlers queue integration events. Command handlers do not. The que
         Consumer  Consumer  Consumer
 ```
 
-**Note:** If the transaction rolls back (due to any exception, including `ValidationException`), queued integration events are discarded and nothing is published to RabbitMQ. A publish that fails inside `SaveChangesAsync()` is not swallowed: the exception propagates and the command rolls back. Only a failure of the post-commit flush is logged and not rethrown. The committed messages stay in the outbox and are sent later. On Wolverine, a persistent flush failure can leave them unsent until the node restarts (see [08b](./08b-transactional-outbox-wolverine.md#atomicity-flow)).
+**Note:** If the transaction rolls back (due to any exception, including `ValidationException`), queued integration events are discarded and nothing is published to the broker. A publish that fails inside `SaveChangesAsync()` is not swallowed: the exception propagates and the command rolls back. Only a failure of the post-commit flush is logged and not rethrown. The committed messages stay in the outbox and are sent later. On Wolverine, a persistent flush failure can leave them unsent until the node restarts (see [08b](./08b-transactional-outbox-wolverine.md#atomicity-flow)).
 
 ### Automatic Logging
 

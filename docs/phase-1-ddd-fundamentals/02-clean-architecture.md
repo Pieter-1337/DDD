@@ -344,6 +344,7 @@ Create `Directory.Packages.props` at solution root to manage package versions ce
     <PackageVersion Include="Moq" Version="4.20.72" />
     <PackageVersion Include="Shouldly" Version="4.2.1" />
     <PackageVersion Include="NBuilder" Version="6.1.0" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="9.0.11" />
   </ItemGroup>
 </Project>
 ```

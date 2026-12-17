@@ -343,7 +343,8 @@ builder.Services.AddSchedulingInfrastructure(connectionString);
 builder.Services.AddSchedulingApplication();
 builder.Services.AddDefaultPipelineBehaviors();
 
-// Add MassTransit for event-driven messaging
+// Add MassTransit for event-driven messaging. (Current Program.cs: MessagingFrameworkSelector picks the bus,
+// Wolverine by default via AddWolverineEventBus<SchedulingDbContext>; this MassTransit branch runs when MessagingFramework=MassTransit.)
 builder.Services.AddMassTransitEventBus<SchedulingDbContext>(builder.Configuration, configure =>
 {
     // Register consumers from bounded context assemblies

@@ -479,12 +479,16 @@ public static class MassTransitExtensions
             // Allow host to register consumers from specific assemblies
             configureConsumers?.Invoke(x);
 
+            // Needs the outbox entities mapped on TDbContext (AddInboxStateEntity / AddOutboxMessageEntity /
+            // AddOutboxStateEntity in OnModelCreating) plus a migration: see 08a-transactional-outbox-masstransit.md.
             x.AddEntityFrameworkOutbox<TDbContext>(o =>
             {
                 o.UseSqlServer();
                 o.UseBusOutbox();
             });
 
+            // RabbitMQ path only. The real extension branches on selection.Broker and uses UsingAzureServiceBus
+            // when MessageBroker=AzureServiceBus (BuildingBlocks.Infrastructure.MassTransit/MassTransitExtensions.cs).
             x.UsingRabbitMq((context, cfg) =>
             {
                 // ConnectionStrings:messaging is required; the old RabbitMQ: section fallback is gone (docs/SETUP.md).

@@ -79,6 +79,19 @@ public class MediatorTests
         log.ShouldBe(["first:before"]);
     }
 
+    [TestMethod]
+    public void AddDefaultPipelineBehaviors_CalledTwice_Should_RegisterEachBehaviorOnce()
+    {
+        var services = new ServiceCollection();
+
+        services.AddDefaultPipelineBehaviors();
+        services.AddDefaultPipelineBehaviors();
+
+        var behaviors = services.Where(d => d.ServiceType == typeof(IPipelineBehavior<,>)).ToList();
+        behaviors.Count.ShouldBe(5);
+        behaviors.Select(d => d.ImplementationType).Distinct().Count().ShouldBe(5);
+    }
+
     private static ServiceProvider BuildProvider(Action<IServiceCollection>? configure = null)
     {
         var services = new ServiceCollection();
