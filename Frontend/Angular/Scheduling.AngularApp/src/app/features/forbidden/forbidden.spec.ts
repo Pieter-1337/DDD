@@ -1,6 +1,6 @@
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { provideRouter } from '@angular/router';
+import { Router, provideRouter } from '@angular/router';
 import { Forbidden } from './forbidden';
 
 describe('Forbidden', () => {
@@ -10,6 +10,8 @@ describe('Forbidden', () => {
     await fixture.whenStable();
     const el = fixture.nativeElement as HTMLElement;
     expect(el.textContent).toContain('Access denied');
-    expect(el.textContent).toContain('Back to patients');
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    el.querySelector<HTMLButtonElement>('p-button button')!.click();
+    expect(String(navigate.mock.calls[0][0])).toBe('/patients');
   });
 });

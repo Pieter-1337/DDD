@@ -62,8 +62,8 @@ export class My implements OnInit, OnDestroy {
 
 The pages in this project do not all load the same way:
 
-- `PatientList` loads in its constructor. It needs no input.
-- `PatientDetail` reads its `id` input in an `effect()`. A required input is not set yet in the constructor (reading it there throws), and the effect runs again when the id changes.
+- `PatientList` turns its `status` signal into a stream with `toObservable()` and loads again on every change. It needs no input.
+- `PatientDetail` turns its `id` input into a stream with `toObservable()`. A required input cannot be read in the constructor, but `toObservable()` reads it safely; the stream emits again when the id changes.
 - The forms load in the `ngOnInit()` of the `FormComponent` base (doc 04). A subclass with its own `ngOnInit` calls `super.ngOnInit()`.
 
 ### Component Communication
@@ -164,7 +164,7 @@ export const routes: Routes = [
 ];
 ```
 
-- The `''` route lazy-loads `AppLayout` and has the pages as `children`. The shell (navbar, `<p-toast>`, `<p-confirmdialog>`) is in the lazy chunk, so PrimeNG stays out of the initial bundle. The production build budget is 500 kB (warning) and 1 MB (error) for the initial bundle.
+- The `''` route lazy-loads `AppLayout` and has the pages as `children`. The shell (navbar, `<p-toast>`, `<p-confirmdialog>`) and the PrimeNG components it uses are in that lazy chunk. `app.config.ts` still imports `providePrimeNG` and `SchedulingPreset` eagerly, so the theme config is in the initial bundle. The production build budget is 500 kB (warning) and 1 MB (error) for the initial bundle.
 - `canActivate: [authGuard]` protects the patient pages. `/forbidden` is public.
 - `canDeactivate: [unsavedChangesGuard]` is on the create page only. It asks before leaving unsaved input (doc 04).
 - `title` sets the browser tab title per route.
@@ -253,17 +253,19 @@ This scaffolds each component's `.ts` and `.html` files in the correct folder (a
 
 ### Patient List Component
 
-The main landing page. It fetches patients from the Scheduling API, shows them in a PrimeNG table, and provides a status select that filters on the server. Changing the select calls the API again with a `status` parameter. A "Create patient" button navigates to the create form.
+The main landing page. It fetches patients from the Scheduling API, shows them in a PrimeNG table, and provides a status select that filters on the server. Changing the select sets the `status` signal. The list turns that signal into a stream and calls the API again with a `status` parameter. `switchMap` cancels the request still in flight, so a slow response to an older filter cannot overwrite the newer one. A "Create patient" button navigates to the create form.
 
 **`src/app/features/patients/patient-list/patient-list.ts`**:
 ```typescript
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { ButtonModule } from 'primeng/button';
 import { SelectModule } from 'primeng/select';
 import { TableModule } from 'primeng/table';
 import { TagModule } from 'primeng/tag';
+import { EMPTY, catchError, switchMap, tap } from 'rxjs';
 import { PATIENT_STATUSES, patientStatusSeverity } from '@core/constants/patient-status';
 import { Patient } from '@core/models/patient.model';
 import { apiErrorMessages } from '@core/services/api-error';
@@ -287,27 +289,33 @@ export class PatientList {
   protected readonly severity = patientStatusSeverity;
 
   constructor() {
-    this.load();
+    // switchMap: a new filter cancels the previous request, so a slow older response cannot win.
+    toObservable(this.status)
+      .pipe(
+        tap(() => {
+          this.loading.set(true);
+          this.errors.set([]);
+        }),
+        switchMap((status) =>
+          this.api.getAll({ status: status || undefined }).pipe(
+            catchError((error: unknown) => {
+              this.patients.set([]);
+              this.errors.set(apiErrorMessages(error));
+              this.loading.set(false);
+              return EMPTY;
+            }),
+          ),
+        ),
+        takeUntilDestroyed(),
+      )
+      .subscribe((patients) => {
+        this.patients.set(patients);
+        this.loading.set(false);
+      });
   }
 
   protected filter(status: string): void {
     this.status.set(status);
-    this.load();
-  }
-
-  private load(): void {
-    this.loading.set(true);
-    this.errors.set([]);
-    this.api.getAll({ status: this.status() || undefined }).subscribe({
-      next: (patients) => {
-        this.patients.set(patients);
-        this.loading.set(false);
-      },
-      error: (error: unknown) => {
-        this.loading.set(false);
-        this.errors.set(apiErrorMessages(error));
-      },
-    });
   }
 }
 ```
@@ -335,31 +343,31 @@ export class PatientList {
 
   <app-form-errors [messages]="errors()" />
 
-  <div class="overflow-hidden rounded-xl border border-line bg-card shadow-soft">
-    <p-table [value]="patients()" [loading]="loading()" dataKey="id" [tableStyle]="{ 'min-width': '40rem' }">
+  <div class="overflow-x-auto rounded-xl border border-line bg-card shadow-soft">
+    <p-table [value]="patients()" [loading]="loading()" dataKey="id">
       <ng-template #header>
         <tr>
           <th>First name</th>
           <th>Last name</th>
-          <th>Email</th>
+          <th class="hidden md:table-cell">Email</th>
           <th>Status</th>
-          <th class="w-24"></th>
+          <th class="hidden w-24 md:table-cell"><span class="sr-only">Actions</span></th>
         </tr>
       </ng-template>
       <ng-template #body let-patient>
         <tr>
-          <td>{{ patient.firstName }}</td>
-          <td>{{ patient.lastName }}</td>
-          <td>{{ patient.email }}</td>
+          <td><a [routerLink]="['/patients', patient.id]" class="font-medium text-primary-700 hover:underline">{{ patient.firstName }}</a></td>
+          <td><a [routerLink]="['/patients', patient.id]" class="text-ink hover:underline">{{ patient.lastName }}</a></td>
+          <td class="hidden md:table-cell">{{ patient.email }}</td>
           <td><p-tag [value]="patient.status" [severity]="severity(patient.status)" /></td>
-          <td class="text-right">
+          <td class="hidden text-right md:table-cell">
             <p-button label="View" [text]="true" [routerLink]="['/patients', patient.id]" />
           </td>
         </tr>
       </ng-template>
       <ng-template #emptymessage>
         <tr>
-          <td colspan="5" class="p-6 text-center text-ink-muted">No patients found.</td>
+          <td colspan="5" class="p-6 text-center text-ink-muted">{{ errors().length > 0 ? 'Patients could not be loaded.' : 'No patients found.' }}</td>
         </tr>
       </ng-template>
     </p-table>
@@ -369,23 +377,27 @@ export class PatientList {
 
 Points to note:
 - `p-table` takes `[value]` and `[loading]` directly. The `#header`, `#body` and `#emptymessage` templates define the columns and the empty state.
+- The first and last name are `routerLink`s to the detail page. The View button is a second route to the same page.
+- Below the `md` breakpoint the Email column and the View column are hidden (`hidden md:table-cell`); the names stay as the way in. The wrapper is `overflow-x-auto`, and the table has no `min-width`, so a narrow screen scrolls instead of being forced wide. The View header is `sr-only` ("Actions") so screen readers still get a label.
+- On an error the rows are cleared and the empty message reads "Patients could not be loaded." instead of "No patients found.".
 - The status badge is a `p-tag`. `patientStatusSeverity()` (`core/constants/patient-status.ts`) maps `Active`, `Suspended` and `Deleted` to a severity, so the list and the detail page show the same colour.
 - `PATIENT_STATUSES` is the one list of statuses. The "All" option is added in the component.
 
 ### Patient Detail Component
 
-A detail page for one patient. The id comes from the route as an input (`input.required<string>()`), filled by `withComponentInputBinding()`. The `effect()` reloads the patient when the id changes. Suspend and Activate are one toggle button: `isSuspended()` picks the action. Delete asks for confirmation first. Who may see each button depends on the role claims (`canSuspend`, `canDelete`); the server still enforces the same rules.
+A detail page for one patient. The id comes from the route as an input (`input.required<string>()`), filled by `withComponentInputBinding()`. The `id` goes through `toObservable()` and is merged with a `reloads` subject (used after a command). Each emission clears the patient and runs `switchMap`, so a slower response for an older id cannot show the wrong patient. Suspend and Activate are one toggle button: `isSuspended()` picks the action. Delete asks for confirmation first. The `busy` signal disables both buttons while a command is in flight, so a double click cannot send it twice. Who may see each button depends on the role claims (`canSuspend`, `canDelete`); the server still enforces the same rules.
 
 **`src/app/features/patients/patient-detail/patient-detail.ts`**:
 ```typescript
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, signal } from '@angular/core';
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { Router, RouterLink } from '@angular/router';
 import { ConfirmationService } from 'primeng/api';
 import { ButtonModule } from 'primeng/button';
 import { ProgressSpinnerModule } from 'primeng/progressspinner';
 import { TagModule } from 'primeng/tag';
-import { Observable } from 'rxjs';
+import { EMPTY, Observable, Subject, catchError, merge, switchMap, tap } from 'rxjs';
 import { AppRoles } from '@core/constants/approles';
 import { patientStatusSeverity } from '@core/constants/patient-status';
 import { confirmDanger } from '@core/forms/confirm';
@@ -409,6 +421,7 @@ export class PatientDetail {
   private notifier = inject(Notifier);
   private confirmation = inject(ConfirmationService);
   private authService = inject(AuthService);
+  private destroyRef = inject(DestroyRef);
 
   /** Route parameter `:id` (withComponentInputBinding). */
   readonly id = input.required<string>();
@@ -416,6 +429,9 @@ export class PatientDetail {
   protected readonly patient = signal<Patient | null>(null);
   protected readonly loading = signal(true);
   protected readonly errors = signal<string[]>([]);
+  /** A command is in flight: the action buttons are disabled so a double click cannot send it twice. */
+  protected readonly busy = signal(false);
+  private readonly reloads = new Subject<string>();
   protected readonly severity = patientStatusSeverity;
 
   protected readonly isSuspended = computed(() => this.patient()?.status === 'Suspended');
@@ -424,15 +440,34 @@ export class PatientDetail {
   protected readonly canSuspend = computed(() => this.authService.hasRole(AppRoles.Doctor) || this.authService.hasRole(AppRoles.Admin));
 
   constructor() {
-    effect(() => {
-      const id = this.id();
-      untracked(() => this.load(id));
-    });
+    // switchMap: a new id (or a reload) cancels the previous request, so a slower one cannot show the wrong patient.
+    merge(toObservable(this.id), this.reloads)
+      .pipe(
+        tap(() => {
+          this.patient.set(null);
+          this.loading.set(true);
+          this.errors.set([]);
+        }),
+        switchMap((id) =>
+          this.api.getById(id).pipe(
+            catchError((error: unknown) => {
+              this.errors.set(apiErrorMessages(error));
+              this.loading.set(false);
+              return EMPTY;
+            }),
+          ),
+        ),
+        takeUntilDestroyed(),
+      )
+      .subscribe((patient) => {
+        this.patient.set(patient);
+        this.loading.set(false);
+      });
   }
 
   protected toggleSuspension(patient: Patient): void {
     const request = this.isSuspended() ? this.api.activate(patient.id) : this.api.suspend(patient.id);
-    this.run(request, () => this.load(patient.id));
+    this.run(request, () => this.reloads.next(patient.id));
   }
 
   protected confirmDelete(patient: Patient): void {
@@ -445,8 +480,10 @@ export class PatientDetail {
 
   /** Runs a patient command: toast its message, then `done`; a failure shows as a toast. */
   private run(request: Observable<SuccessOrFailureResponse>, done: () => void): void {
-    request.subscribe({
+    this.busy.set(true);
+    request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (response) => {
+        this.busy.set(false);
         if (response.success) {
           this.notifier.success(response.message);
           done();
@@ -454,21 +491,9 @@ export class PatientDetail {
           this.notifier.error(response.message);
         }
       },
-      error: (error: unknown) => this.notifier.error(apiErrorMessages(error).join(' ')),
-    });
-  }
-
-  private load(id: string): void {
-    this.loading.set(true);
-    this.errors.set([]);
-    this.api.getById(id).subscribe({
-      next: (patient) => {
-        this.patient.set(patient);
-        this.loading.set(false);
-      },
       error: (error: unknown) => {
-        this.loading.set(false);
-        this.errors.set(apiErrorMessages(error));
+        this.busy.set(false);
+        this.notifier.error(apiErrorMessages(error).join(' '));
       },
     });
   }
@@ -509,11 +534,12 @@ export class PatientDetail {
             [icon]="isSuspended() ? 'pi pi-play' : 'pi pi-pause'"
             [severity]="isSuspended() ? 'success' : 'warn'"
             [outlined]="true"
+            [disabled]="busy()"
             (onClick)="toggleSuspension(p)"
           />
         }
         @if (canDelete()) {
-          <p-button label="Delete" icon="pi pi-trash" severity="danger" [outlined]="true" (onClick)="confirmDelete(p)" />
+          <p-button label="Delete" icon="pi pi-trash" severity="danger" [outlined]="true" [disabled]="busy()" (onClick)="confirmDelete(p)" />
         }
       </div>
     }
@@ -522,7 +548,9 @@ export class PatientDetail {
 ```
 
 Points to note:
-- `this.run()` is the one place that handles a command result. A `success: true` response shows a toast and runs `done`; `success: false` shows the server's message as an error toast.
+- `this.run()` is the one place that handles a command result. It sets `busy` for the duration of the request, then a `success: true` response shows a toast and runs `done`; `success: false` shows the server's message as an error toast.
+- `done` for suspend and activate is `reloads.next(id)`, which goes through the same `switchMap` as a route change. Delete navigates back to the list instead.
+- `takeUntilDestroyed(this.destroyRef)` ends the command subscription if the user leaves the page while it runs.
 - Delete uses `confirmDanger` (red accept button, plain cancel). The confirm dialog is the one in the app shell.
 - The page does not navigate after an error. The patient stays on screen with the error toast.
 
@@ -546,7 +574,7 @@ The create page is a form, so it is built on the shared `FormComponent` base. It
 | **Reactivity** | Manual `StateHasChanged()` | Signals auto-update (`signal()`) |
 | **Dependency injection** | `@inject` directive | `inject()` function (Angular 14+) |
 | **Forms** | Two-way binding with `@bind` | `ReactiveFormsModule` with `FormBuilder`, through `FormComponent` |
-| **Lifecycle** | `OnInitializedAsync()` | `ngOnInit()` (or constructor and `effect()`) |
+| **Lifecycle** | `OnInitializedAsync()` | `ngOnInit()` (or constructor with `toObservable()`) |
 | **Cleanup** | `IDisposable.Dispose()` | `ngOnDestroy()` or `DestroyRef` |
 | **Module system** | None (component-scoped) | Standalone components (no NgModule) |
 

@@ -30,11 +30,12 @@
             [icon]="isSuspended() ? 'pi pi-play' : 'pi pi-pause'"
             [severity]="isSuspended() ? 'success' : 'warn'"
             [outlined]="true"
+            [disabled]="busy()"
             (onClick)="toggleSuspension(p)"
           />
         }
         @if (canDelete()) {
-          <p-button label="Delete" icon="pi pi-trash" severity="danger" [outlined]="true" (onClick)="confirmDelete(p)" />
+          <p-button label="Delete" icon="pi pi-trash" severity="danger" [outlined]="true" [disabled]="busy()" (onClick)="confirmDelete(p)" />
         }
       </div>
     }

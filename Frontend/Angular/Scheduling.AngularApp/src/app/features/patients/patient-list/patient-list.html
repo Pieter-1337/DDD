@@ -27,7 +27,7 @@
           <th>Last name</th>
           <th class="hidden md:table-cell">Email</th>
           <th>Status</th>
-          <th class="hidden w-24 md:table-cell"></th>
+          <th class="hidden w-24 md:table-cell"><span class="sr-only">Actions</span></th>
         </tr>
       </ng-template>
       <ng-template #body let-patient>
@@ -43,7 +43,7 @@
       </ng-template>
       <ng-template #emptymessage>
         <tr>
-          <td colspan="5" class="p-6 text-center text-ink-muted">No patients found.</td>
+          <td colspan="5" class="p-6 text-center text-ink-muted">{{ errors().length > 0 ? 'Patients could not be loaded.' : 'No patients found.' }}</td>
         </tr>
       </ng-template>
     </p-table>

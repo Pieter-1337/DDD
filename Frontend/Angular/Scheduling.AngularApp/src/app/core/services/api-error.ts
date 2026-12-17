@@ -7,8 +7,9 @@ export interface ApiErrorItem {
   message: string;
 }
 
+/** The wrapper's errors, recognised by the body's shape rather than by status code. */
 export function apiErrorItems(error: unknown): ApiErrorItem[] {
-  if (!(error instanceof HttpErrorResponse) || ![400, 403, 409].includes(error.status)) {
+  if (!(error instanceof HttpErrorResponse)) {
     return [];
   }
   const items = (error.error as { errors?: ApiErrorItem[] } | null)?.errors;

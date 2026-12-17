@@ -23,7 +23,7 @@
         severity="secondary"
         [text]="true"
         (onClick)="menu.toggle($event)"
-        ariaLabel="User menu"
+        [ariaLabel]="viewport.isMobile() ? 'User menu' : undefined"
       />
       <p-menu #menu [model]="userMenu" [popup]="true" appendTo="body" />
     } @else {

@@ -458,13 +458,15 @@ Components inject `Notifier` and call `success()` or `error()` — no repeated c
 
 ### Showing API Errors
 
-The backend returns failures as `ValidationErrorWrapper` bodies: `{ errors: [{ code, message }] }` with status 400, 403 (for `ERR_FORBIDDEN`) or 409. `apiErrorMessages()` turns any thrown error into the list of messages to show.
+The backend returns failures as `ValidationErrorWrapper` bodies: `{ errors: [{ code, message }] }`. The wrapper answers 400 by default, and 403 for `ERR_FORBIDDEN`. `apiErrorMessages()` turns any thrown error into the list of messages to show.
 
 **File**: `src/app/core/services/api-error.ts` (behaviour)
 
 - Status 0 (server not reachable) gives `NETWORK_ERROR_MESSAGE`.
-- Status 400, 403 or 409 with an `errors` array: each `code` is looked up in `API_ERROR_MESSAGES` (`core/constants/api-error-messages.ts`). A code without a UI text shows the server's `message`. Duplicates are removed.
+- Any `HttpErrorResponse` whose body has an `errors` array is read, whatever its status. The code does not check the status. Each `code` is looked up in `API_ERROR_MESSAGES` (`core/constants/api-error-messages.ts`). A code without a UI text shows the server's `message`. Duplicates are removed.
 - Anything else gives `FALLBACK_ERROR_MESSAGE`.
+
+This backend does not produce 409, so the code does not list it. The body shape is the test, so a new status that uses the wrapper works without a code change.
 
 Two things the code does not do: a 401 never reaches `apiErrorMessages()` (the interceptor handles it), and a 500 shows the fallback text, not the server's message.
 
@@ -476,10 +478,12 @@ Keep the UI texts in `API_ERROR_MESSAGES` only where the server message is not f
 
 ### Displaying Errors in a Component
 
-Keep the errors in a signal and render them with `<app-form-errors>` (`src/app/shared/components/form-errors/form-errors.ts`). It renders nothing while the list is empty.
+Keep the errors in a signal and render them with `<app-form-errors>` (`src/app/shared/components/form-errors/form-errors.ts`). It renders nothing while the list is empty; otherwise it wraps a plain `<ul>` in a `<div role="alert">`.
+
+A minimal load with a `subscribe` callback. The live `PatientList` uses a `toObservable()` + `switchMap` stream instead (doc 03), so a filter change cancels the older request:
 
 ```typescript
-export class PatientList {
+export class PatientsExample {
   private api = inject(PatientApi);
 
   protected readonly patients = signal<Patient[]>([]);

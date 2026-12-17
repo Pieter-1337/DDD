@@ -85,7 +85,7 @@ ng new Scheduling.AngularApp --style=css --routing=true --ssr=false --standalone
 | Option | Value | Purpose |
 |--------|-------|---------|
 | `--standalone` | `true` | Use standalone components (no NgModules) |
-| `--style` | `css` | Global `src/styles.css`; components have no style files |
+| `--style` | `css` | Global `src/styles.css`. `ng generate` also creates a `.css` file per component; this app deletes them. Use `--inline-style` on `ng generate component` if you want component CSS in the `.ts` instead |
 | `--routing` | `true` | Enable Angular Router |
 | `--ssr` | `false` | Client-side only (no server-side rendering) |
 
@@ -353,7 +353,7 @@ Frontend/Angular/Scheduling.AngularApp/
 | `features/` | Feature-specific components and routes | `patients/` |
 | `shared/` | Reusable UI components and models | `FormErrors`, `FormDialog` |
 
-Components in this project have no `.scss` file. Layout and spacing come from Tailwind classes in the template, and colours from the shared tokens.
+Components in this project have no style file (`.css` or `.scss`); the generated ones are deleted. Layout and spacing come from Tailwind classes in the template, and colours from the shared tokens.
 
 ---
 
@@ -581,9 +581,11 @@ export const appConfig: ApplicationConfig = {
         },
       },
     }),
+    // Toasts and confirm dialogs: <p-toast> and <p-confirmdialog> are in core/layout/app-layout.
     MessageService,
     ConfirmationService,
     Notifier,
+    // Check auth state on startup — if no valid cookie, the interceptor catches the 401 and redirects to login immediately
     provideAppInitializer(() => inject(AuthService).checkAuth()),
   ],
 };

@@ -537,6 +537,7 @@ import { ButtonModule } from 'primeng/button';
 import { MenuModule } from 'primeng/menu';
 import { ProgressSpinnerModule } from 'primeng/progressspinner';
 import { AuthService } from '@core/services/auth';
+import { ViewportService } from '@core/services/viewport';
 
 @Component({
   selector: 'app-navbar',
@@ -546,6 +547,7 @@ import { AuthService } from '@core/services/auth';
 })
 export class Navbar {
   protected readonly authService = inject(AuthService);
+  protected readonly viewport = inject(ViewportService);
 
   protected readonly userMenu: MenuItem[] = [{ label: 'Logout', icon: 'pi pi-sign-out', command: () => this.authService.logout() }];
 }
@@ -556,7 +558,7 @@ export class Navbar {
 ```html
 <!-- Frontend/Angular/Scheduling.AngularApp/src/app/core/layout/navbar/navbar.html -->
 <header class="border-b border-line bg-card">
-  <nav class="mx-auto flex h-14 w-full max-w-5xl items-center gap-2 px-4 md:px-6">
+  <nav class="mx-auto flex h-14 w-full max-w-5xl min-w-0 items-center gap-2 px-4 md:px-6">
     <span class="mr-4 font-serif text-lg font-semibold text-ink">Scheduling</span>
 
     @if (authService.isAuthenticated()) {
@@ -574,13 +576,13 @@ export class Navbar {
       <p-progressspinner styleClass="!h-5 !w-5" strokeWidth="6" ariaLabel="Checking login" />
     } @else if (authService.isAuthenticated()) {
       <p-button
-        [label]="authService.user()?.name ?? ''"
+        [label]="viewport.isMobile() ? '' : (authService.user()?.name ?? '')"
         icon="pi pi-user"
         iconPos="left"
         severity="secondary"
         [text]="true"
         (onClick)="menu.toggle($event)"
-        ariaLabel="User menu"
+        [ariaLabel]="viewport.isMobile() ? 'User menu' : undefined"
       />
       <p-menu #menu [model]="userMenu" [popup]="true" appendTo="body" />
     } @else {
@@ -589,6 +591,8 @@ export class Navbar {
   </nav>
 </header>
 ```
+
+The user button shows the user's name on desktop. On phones (`ViewportService.isMobile()`, the `max-width: 767.98px` query) the label is empty and the button gets `aria-label="User menu"`. On desktop the visible name is the accessible name, so `ariaLabel` is left `undefined`. The menu is a `p-menu` popup that holds the Logout item.
 
 There is no component stylesheet for the navbar. Layout and colours are Tailwind utility classes; the colour tokens (`bg-card`, `text-ink`, `border-line`, ...) are defined once in `src/styles.css`.
 
@@ -760,13 +764,13 @@ The whole block sits inside `@if (!isDeleted())`, so a deleted patient shows no 
        │
        ├─> Auth interceptor catches 401
        │   │
-       │   ├─> authService.login() (preserves current URL)
+       │   ├─> authService.login()
        │   │   │
-       │   │   └─> window.location.href = `${environment.schedulingApiUrl}/auth/login`
+       │   │   └─> window.location.href = `${environment.schedulingApiUrl}/auth/login?returnUrl=<encoded window.location.origin>`
        │   │
        │   └─> Returns EMPTY — no error propagated
        │
-       └─> User re-authenticates and returns to where they left off
+       └─> User re-authenticates and lands on the app root (`returnUrl` is the origin, not the current URL), then `/` redirects to `/patients`
 ```
 
 ### Flow 4: Logout

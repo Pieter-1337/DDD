@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, inject, provideZonelessChangeDetect
 import { TestBed } from '@angular/core/testing';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ConfirmationService, MessageService } from 'primeng/api';
-import { Observable, of } from 'rxjs';
+import { Observable, Subject, of } from 'rxjs';
 import { apiErrorMessages, failedCommandMessages } from '@core/services/api-error';
 import { Notifier } from '@core/services/notifier';
 import { badRequest } from '@core/testing/http-errors';
@@ -140,6 +140,34 @@ describe('FormComponent', () => {
     expect(cmp.state().errors).toEqual(duplicateNameMessages());
     expect(cmp.state().isSubmitting).toBe(false);
     expect(cmp.hasUnsavedChanges()).toBe(true);
+  });
+
+  it('blocks submit when the load for a new key failed, so the previous entity cannot be saved under it', async () => {
+    const { fixture, cmp } = await create();
+    load.mockReturnValue(badRequest('ERR_NOT_FOUND'));
+    key.set('b');
+    await fixture.whenStable();
+    expect(cmp.form.controls.name.value).toBe('Pizza');
+    cmp.submit();
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it('ignores a save response that arrives after the component is destroyed', async () => {
+    const response = new Subject<unknown>();
+    save.mockReturnValue(response);
+    const { fixture, cmp } = await create();
+    cmp.submit();
+    fixture.destroy();
+    response.next({ success: true, message: 'ok' });
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it('has no unsaved changes after a save whose reload fails', async () => {
+    const { cmp } = await create();
+    cmp.form.controls.name.setValue('Pasta');
+    load.mockReturnValue(badRequest('ERR_NOT_FOUND'));
+    cmp.submit();
+    expect(cmp.hasUnsavedChanges()).toBe(false);
   });
 
   it('counts a change undone by hand as no change', async () => {

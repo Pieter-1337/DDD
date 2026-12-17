@@ -6,7 +6,7 @@ import { of } from 'rxjs';
 import { AuthService } from '@core/services/auth';
 import { Notifier } from '@core/services/notifier';
 import { PatientApi } from '@core/services/patient-api';
-import { badRequest } from '@core/testing/http-errors';
+import { forbidden } from '@core/testing/http-errors';
 import { PatientDetail } from './patient-detail';
 
 describe('PatientDetail', () => {
@@ -73,7 +73,7 @@ describe('PatientDetail', () => {
   });
 
   it('shows a failed command as an error toast', async () => {
-    api.suspend.mockReturnValue(badRequest('ERR_FORBIDDEN'));
+    api.suspend.mockReturnValue(forbidden());
     const { cmp } = await create();
     cmp.toggleSuspension(patient);
     expect(notifier.error).toHaveBeenCalledWith('You do not have permission to do this.');

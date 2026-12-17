@@ -313,7 +313,7 @@ Add to the `children` of the `AppLayout` route in `src/app/app.routes.ts` (the l
 },
 ```
 
-Order matters — put the static `create` path **before** the `:id` param route. For role-restricted pages use the parameterized `roleGuard('Admin')` factory instead of `authGuard`.
+Order matters — put the static `create` path **before** the `:id` param route. `canDeactivate: [unsavedChangesGuard]` needs a create component that extends `FormComponent` (it calls the component's `confirmLeave`); drop the line when the feature has no form. For role-restricted pages use the parameterized `roleGuard('Admin')` factory instead of `authGuard`.
 
 ## Step 7 — Navigation
 

@@ -103,7 +103,8 @@ async function walk(name, viewport) {
   }
 
   // User menu.
-  await page.getByRole('button', { name: 'User menu' }).click();
+  // Desktop names the button after the user, the phone shows only the icon (aria-label "User menu").
+  await page.locator('header p-button button').last().click();
   check(await shows(page.getByText('Logout')), 'the user menu opens with Logout');
   await shot('05-user-menu');
   await page.keyboard.press('Escape');

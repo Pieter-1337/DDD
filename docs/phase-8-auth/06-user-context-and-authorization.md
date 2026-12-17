@@ -1020,7 +1020,7 @@ With `CascadeMode.Continue` (FluentValidation's default), a forbidden role plus 
 
 ### Client Experience
 
-The Angular `authInterceptor` does not handle 403. It re-throws every non-401 error (`Frontend/Angular/Scheduling.AngularApp/src/app/core/interceptors/auth.interceptor.ts`). Components turn the error into text with `apiErrorMessages` (`core/services/api-error.ts`), which reads the `errors` array of the 400/403/409 body and maps each `code` through `API_ERROR_MESSAGES` (`core/constants/api-error-messages.ts`):
+The Angular `authInterceptor` does not handle 403. It re-throws every non-401 error (`Frontend/Angular/Scheduling.AngularApp/src/app/core/interceptors/auth.interceptor.ts`). Components turn the error into text with `apiErrorMessages` (`core/services/api-error.ts`), which reads the `errors` array of any `HttpErrorResponse` whose body has one (the status is not checked) and maps each `code` through `API_ERROR_MESSAGES` (`core/constants/api-error-messages.ts`):
 
 ```typescript
 export const API_ERROR_MESSAGES: Readonly<Record<string, string>> = {
@@ -1189,9 +1189,17 @@ Update the patient detail component to show/hide actions based on user roles.
 
 export class PatientDetail {
   private authService = inject(AuthService);
+  private destroyRef = inject(DestroyRef);
 
   /** Route parameter `:id` (withComponentInputBinding). */
   readonly id = input.required<string>();
+
+  protected readonly patient = signal<Patient | null>(null);
+  protected readonly loading = signal(true);
+  protected readonly errors = signal<string[]>([]);
+  /** A command is in flight: the action buttons are disabled so a double click cannot send it twice. */
+  protected readonly busy = signal(false);
+  private readonly reloads = new Subject<string>();
 
   protected readonly isSuspended = computed(() => this.patient()?.status === 'Suspended');
   protected readonly isDeleted = computed(() => this.patient()?.status === 'Deleted');
@@ -1201,15 +1209,34 @@ export class PatientDetail {
   protected readonly canSuspend = computed(() => this.authService.hasRole(AppRoles.Doctor) || this.authService.hasRole(AppRoles.Admin));
 
   constructor() {
-    effect(() => {
-      const id = this.id();
-      untracked(() => this.load(id));
-    });
+    // switchMap: a new id (or a reload) cancels the previous request, so a slower one cannot show the wrong patient.
+    merge(toObservable(this.id), this.reloads)
+      .pipe(
+        tap(() => {
+          this.patient.set(null);
+          this.loading.set(true);
+          this.errors.set([]);
+        }),
+        switchMap((id) =>
+          this.api.getById(id).pipe(
+            catchError((error: unknown) => {
+              this.errors.set(apiErrorMessages(error));
+              this.loading.set(false);
+              return EMPTY;
+            }),
+          ),
+        ),
+        takeUntilDestroyed(),
+      )
+      .subscribe((patient) => {
+        this.patient.set(patient);
+        this.loading.set(false);
+      });
   }
 
   protected toggleSuspension(patient: Patient): void {
     const request = this.isSuspended() ? this.api.activate(patient.id) : this.api.suspend(patient.id);
-    this.run(request, () => this.load(patient.id));
+    this.run(request, () => this.reloads.next(patient.id));
   }
 
   protected confirmDelete(patient: Patient): void {
@@ -1222,8 +1249,10 @@ export class PatientDetail {
 
   /** Runs a patient command: toast its message, then `done`; a failure shows as a toast. */
   private run(request: Observable<SuccessOrFailureResponse>, done: () => void): void {
-    request.subscribe({
+    this.busy.set(true);
+    request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: (response) => {
+        this.busy.set(false);
         if (response.success) {
           this.notifier.success(response.message);
           done();
@@ -1231,7 +1260,10 @@ export class PatientDetail {
           this.notifier.error(response.message);
         }
       },
-      error: (error: unknown) => this.notifier.error(apiErrorMessages(error).join(' ')),
+      error: (error: unknown) => {
+        this.busy.set(false);
+        this.notifier.error(apiErrorMessages(error).join(' '));
+      },
     });
   }
 }
@@ -1254,11 +1286,12 @@ export class PatientDetail {
       [icon]="isSuspended() ? 'pi pi-play' : 'pi pi-pause'"
       [severity]="isSuspended() ? 'success' : 'warn'"
       [outlined]="true"
+      [disabled]="busy()"
       (onClick)="toggleSuspension(p)"
     />
   }
   @if (canDelete()) {
-    <p-button label="Delete" icon="pi pi-trash" severity="danger" [outlined]="true" (onClick)="confirmDelete(p)" />
+    <p-button label="Delete" icon="pi pi-trash" severity="danger" [outlined]="true" [disabled]="busy()" (onClick)="confirmDelete(p)" />
   }
 </div>
 ```

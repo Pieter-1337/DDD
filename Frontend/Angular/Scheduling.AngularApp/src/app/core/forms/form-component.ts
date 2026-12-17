@@ -39,11 +39,18 @@ export abstract class FormComponent<TModel, TPayload = TModel> extends UnsavedCh
 
   private events?: Signal<ControlEvent | null>;
   private savedValue?: string;
+  /** False while the current source key has not loaded: the form may still hold the previous entity. */
+  private loaded = false;
   private loadSubscription?: Subscription;
+  private saveSubscription?: Subscription;
 
   constructor() {
     super();
-    this.destroyRef.onDestroy(() => this.loadSubscription?.unsubscribe());
+    // A response that arrives after the component is gone must not fill, toast or navigate.
+    this.destroyRef.onDestroy(() => {
+      this.loadSubscription?.unsubscribe();
+      this.saveSubscription?.unsubscribe();
+    });
   }
 
   // Subclass fields (form, source) exist only after the constructors ran, so the setup waits for ngOnInit.
@@ -61,6 +68,9 @@ export abstract class FormComponent<TModel, TPayload = TModel> extends UnsavedCh
   }
 
   submit(): void {
+    if (!this.loaded) {
+      return;
+    }
     this.errors.set([]);
     const problems = this.validateBeforeSave();
     if (this.form.invalid || problems.length > 0) {
@@ -69,7 +79,7 @@ export abstract class FormComponent<TModel, TPayload = TModel> extends UnsavedCh
       return;
     }
     this.isSubmitting.set(true);
-    this.source.save(this.toPayload()).subscribe({
+    this.saveSubscription = this.source.save(this.toPayload()).subscribe({
       next: (result) => {
         this.isSubmitting.set(false);
         if (isFailedCommand(result)) {
@@ -120,22 +130,26 @@ export abstract class FormComponent<TModel, TPayload = TModel> extends UnsavedCh
     return [];
   }
 
+  // Mark saved first: the leave guard must not ask while the reload runs, or when it fails.
   protected afterSave(_result: unknown): void {
+    this.markSaved();
     this.notifier.success(this.savedMessage);
     this.reload();
   }
 
-  /** Load from the source and fill the form; the filled value becomes the saved state. */
+  /** Load from the source and fill the form; the filled value becomes the saved state. `submit()` is blocked until a load succeeded. */
   protected reload(showLoading = false): void {
     this.loadSubscription?.unsubscribe();
     if (showLoading) {
       this.loading.set(true);
       this.errors.set([]);
+      this.loaded = false;
     }
     this.loadSubscription = this.source.load().subscribe({
       next: (model) => {
         this.fill(model);
         this.markSaved();
+        this.loaded = true;
         this.loading.set(false);
       },
       error: (error: unknown) => {

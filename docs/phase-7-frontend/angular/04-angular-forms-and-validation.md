@@ -83,14 +83,16 @@ export class CreatePatient extends FormComponent<null, CreatePatientRequest> {
 
 On init the base loads through the source and fills the form. From then on:
 
-1. **Load**: `source.load()` runs; `fill(model)` puts the result in the form; the filled value becomes the saved state. Until the first load finishes, `loading()` is true.
+1. **Load**: `source.load()` runs; `fill(model)` puts the result in the form; the filled value becomes the saved state. `loading()` is true until the first load finishes, and again when the source key changes.
 2. **Submit** (`submit()`, bound to `(ngSubmit)`):
+   - does nothing until the current source key has loaded (`loaded` is false while a new key loads, and after a failed load). Without this, a failed load for a new id could save the previous entity's values under the new id.
    - clears the error list
    - runs `validateBeforeSave()`
    - if the form is invalid or there are messages, marks every control as touched and shows the messages
    - otherwise calls `source.save(toPayload())` with `isSubmitting` set
-3. **Result**: a failed command (`success: false`) shows `FALLBACK_ERROR_MESSAGE`. An HTTP error shows `apiErrorMessages(error)`. A success calls `afterSave(result)`.
+3. **Result**: a failed command (`success: false`) shows `failedCommandMessages(result)`: the command's own `message`, or `FALLBACK_ERROR_MESSAGE` when that is empty. An HTTP error shows `apiErrorMessages(error)`. A success calls `afterSave(result)`.
 4. **Unsaved changes**: `hasUnsavedChanges()` compares the form's current value with the saved value (see below).
+5. **Teardown**: the load and save subscriptions are unsubscribed in `DestroyRef.onDestroy`, so a response that arrives after the component is gone cannot fill the form, toast or navigate.
 
 ### The Default Hooks
 
@@ -101,7 +103,7 @@ These are the protected methods a subclass may override. The defaults are what m
 | `fill(model)` | `form.reset(model ?? undefined)` | The form has a `FormArray` (reset adds no rows) or select options come with the model (see `withLookups`) |
 | `toPayload()` | The raw form value with every string trimmed (dates are kept as `Date`) | The API needs another shape, for example a date string |
 | `validateBeforeSave()` | `[]` | A rule the validators cannot express. Its messages are shown as errors and nothing is saved |
-| `afterSave(result)` | A success toast, then a reload of the form from the source | The form should leave the page, or a dialog should tell its parent |
+| `afterSave(result)` | Marks the form saved, shows a success toast, then reloads the form from the source. The mark comes first so the leave guard does not ask while the reload runs | The form should leave the page, or a dialog should tell its parent |
 
 `trimStrings` only trims strings in plain objects and arrays. A `Date` passes through untouched, which is why the create form can send the picked date.
 
@@ -438,8 +440,8 @@ Just like in Blazor, validation should exist at both the client and server layer
 
 The API returns failures as `ValidationErrorWrapper` bodies. `apiErrorMessages()` (`core/services/api-error.ts`) turns them into the messages the form shows:
 
-- **400, 403 or 409** with an `errors` array: each `code` maps to its UI text in `API_ERROR_MESSAGES`, else to the server's message.
 - **Status 0** (the API cannot be reached): the network message.
+- **A body with an `errors` array** (any status; the code is not checked): each `code` maps to its UI text in `API_ERROR_MESSAGES`, else to the server's message.
 - **Anything else**: `FALLBACK_ERROR_MESSAGE`.
 
 The messages appear in `<app-form-errors>` on the form, and the form keeps the user's input so they can fix it and submit again. The unit test for the base (`form-component.spec.ts`) checks this: the edits stay, and the form still counts as changed.

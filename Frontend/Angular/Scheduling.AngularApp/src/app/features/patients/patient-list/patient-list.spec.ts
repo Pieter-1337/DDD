@@ -1,7 +1,7 @@
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
-import { of } from 'rxjs';
+import { Subject, of } from 'rxjs';
 import { PatientApi } from '@core/services/patient-api';
 import { badRequest } from '@core/testing/http-errors';
 import { PatientList } from './patient-list';
@@ -35,12 +35,36 @@ describe('PatientList', () => {
   });
 
   it('loads again with the chosen status, and without a filter for All', async () => {
-    const { cmp } = await create();
+    const { cmp, fixture } = await create();
     expect(api.getAll).toHaveBeenLastCalledWith({ status: undefined });
     cmp.filter('Suspended');
+    await fixture.whenStable();
     expect(api.getAll).toHaveBeenLastCalledWith({ status: 'Suspended' });
     cmp.filter('');
+    await fixture.whenStable();
     expect(api.getAll).toHaveBeenLastCalledWith({ status: undefined });
+  });
+
+  it('shows the newest filter even when an older request answers later', async () => {
+    const older = new Subject<typeof patients>();
+    api.getAll.mockReturnValueOnce(of(patients)).mockReturnValueOnce(older).mockReturnValueOnce(of([patients[1]]));
+    const { cmp, fixture, el } = await create();
+    cmp.filter('Active');
+    await fixture.whenStable();
+    cmp.filter('Suspended');
+    await fixture.whenStable();
+    older.next(patients);
+    await fixture.whenStable();
+    expect(Array.from(el.querySelectorAll('p-tag')).map((t) => t.textContent?.trim())).toEqual(['Suspended']);
+  });
+
+  it('clears the rows when a reload fails', async () => {
+    const { cmp, fixture, el } = await create();
+    api.getAll.mockReturnValue(badRequest('ERR_SOMETHING'));
+    cmp.filter('Suspended');
+    await fixture.whenStable();
+    expect(el.querySelectorAll('p-tag').length).toBe(0);
+    expect(el.textContent).toContain('Patients could not be loaded.');
   });
 
   it('shows the API error instead of failing silently', async () => {

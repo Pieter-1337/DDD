@@ -85,7 +85,11 @@ export class CreatePatient extends FormComponent<null, CreatePatientRequest> {
   protected readonly source = createOnlySource((request: CreatePatientRequest) => this.api.create(request));
   protected readonly savedMessage = 'Patient created.';
 
-  protected override toPayload(): CreatePatientRequest { /* Date -> yyyy-MM-dd */ }
+  // The API takes the date of birth as yyyy-MM-dd.
+  protected override toPayload(): CreatePatientRequest {
+    const { dateOfBirth, ...rest } = super.toPayload() as unknown as Omit<CreatePatientRequest, 'dateOfBirth'> & { dateOfBirth: Date };
+    return { ...rest, dateOfBirth: toIsoDate(dateOfBirth) }; // local calendar date, see create-patient.ts
+  }
 
   protected override afterSave(): void {
     this.markSaved();
@@ -99,6 +103,7 @@ An edit form for an entity with `get(id)`, `create` and `update(id, payload)` on
 
 ```typescript
 export class EditAppointment extends FormComponent<Appointment | null, AppointmentInput> {
+  private fb = inject(FormBuilder);
   readonly id = input<string>();
   protected readonly form = this.fb.nonNullable.group({ /* ... */ });
   protected readonly source = entitySource(inject(AppointmentApi), this.id);
