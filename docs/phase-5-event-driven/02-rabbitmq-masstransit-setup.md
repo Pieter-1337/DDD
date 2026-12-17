@@ -488,7 +488,7 @@ public static class MassTransitExtensions
             });
 
             // RabbitMQ path only. The real extension branches on selection.Broker and uses UsingAzureServiceBus
-            // when MessageBroker=AzureServiceBus (BuildingBlocks.Infrastructure.MassTransit/MassTransitExtensions.cs).
+            // when MessageBroker=AzureServiceBus (BuildingBlocks/BuildingBlocks.Infrastructure.MassTransit/MassTransitExtensions.cs).
             x.UsingRabbitMq((context, cfg) =>
             {
                 // ConnectionStrings:messaging is required; the old RabbitMQ: section fallback is gone (docs/SETUP.md).
