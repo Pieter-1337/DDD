@@ -266,12 +266,12 @@ public class ValidationBehavior<TRequest, TResponse> : IPipelineBehavior<TReques
 
     protected virtual async Task ValidateAsync(TRequest request, CancellationToken cancellationToken)
     {
-        var context = new ValidationContext<TRequest>(request);
         var failures = new List<ValidationFailure>();
 
         foreach (var validator in Validators)
         {
-            var result = await validator.ValidateAsync(context, cancellationToken);
+            // A fresh context per validator: a shared one accumulates failures and reports earlier ones again.
+            var result = await validator.ValidateAsync(new ValidationContext<TRequest>(request), cancellationToken);
             failures.AddRange(result.Errors.Where(f => f is not null));
         }
 
