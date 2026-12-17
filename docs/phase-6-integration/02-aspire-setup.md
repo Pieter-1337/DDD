@@ -41,7 +41,7 @@ Before setting up Aspire, ensure you have:
 
 | Requirement | Minimum Version | Check Command |
 |-------------|-----------------|---------------|
-| Visual Studio 2022 | 17.9+ | Help > About |
+| Visual Studio 2026 (or the `dotnet` CLI) | 18.0+ | Help > About |
 | .NET SDK | 10.0+ | `dotnet --version` |
 | Docker Desktop | Latest | `docker --version` |
 | Aspire Project Templates | 13.0+ | `dotnet new list aspire` |
