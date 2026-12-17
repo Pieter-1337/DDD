@@ -1,3 +1,4 @@
+using BuildingBlocks.Application.Mediation;
 using System.Text.Json.Serialization;
 
 namespace BuildingBlocks.Application.Cqrs
@@ -6,7 +7,7 @@ namespace BuildingBlocks.Application.Cqrs
     /// Base record for commands. Commands are wrapped in a database transaction by default.
     /// </summary>
     /// <typeparam name="TResponse">The response type.</typeparam>
-    public abstract record Command<TResponse> : ICommand
+    public abstract record Command<TResponse> : IRequest<TResponse>
     {
         /// <summary>
         /// If true, the command will NOT be wrapped in a transaction.

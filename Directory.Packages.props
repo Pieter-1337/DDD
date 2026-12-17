@@ -17,8 +17,13 @@
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="9.0.11" />
     <PackageVersion Include="OpenTelemetry.Instrumentation.EntityFrameworkCore" Version="1.15.0-beta.1" />
     <PackageVersion Include="Scalar.AspNetCore" Version="2.0.36" />
-    <!-- Messaging (Wolverine); Azure.Messaging.ServiceBus is a transitive pin for the Azure Service Bus transport -->
+    <!-- Messaging -->
+    <PackageVersion Include="MassTransit" Version="8.3.6" />
+    <PackageVersion Include="MassTransit.RabbitMQ" Version="8.3.6" />
+    <!-- Azure Service Bus transport -->
+    <PackageVersion Include="MassTransit.Azure.ServiceBus.Core" Version="8.3.5" />
     <PackageVersion Include="Azure.Messaging.ServiceBus" Version="7.20.1" />
+    <PackageVersion Include="MassTransit.EntityFrameworkCore" Version="8.3.6" />
     <PackageVersion Include="JasperFx" Version="2.8.0" />
     <PackageVersion Include="WolverineFx" Version="6.4.3" />
     <PackageVersion Include="WolverineFx.RabbitMQ" Version="6.4.3" />
@@ -66,4 +71,4 @@
 	<!-- Transitive pin: patches CVE-2026-26171 (DoS in EncryptedXml); pulled in by EF Core Design, Roslyn & DataProtection -->
 	<PackageVersion Include="System.Security.Cryptography.Xml" Version="9.0.15" />
 </ItemGroup>
-</Project>
+</Project>

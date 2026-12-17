@@ -23,7 +23,7 @@ public class CreateBillingProfileCommandHandlerTests : BillingDbTestBase
 
         // Act
         StartStopwatch();
-        var response = await InvokeAsync(command);
+        var response = await GetMediator().Send(command);
         StopStopwatch();
 
         // Assert
@@ -52,7 +52,7 @@ public class CreateBillingProfileCommandHandlerTests : BillingDbTestBase
             FullName = "John Doe"
         });
 
-        var firstResponse = await InvokeAsync(command);
+        var firstResponse = await GetMediator().Send(command);
 
         // Act - send same patient ID again
         var duplicateCommand = new CreateBillingProfileCommand(new CreateBillingProfileRequest
@@ -62,7 +62,7 @@ public class CreateBillingProfileCommandHandlerTests : BillingDbTestBase
             FullName = "John Doe"
         });
 
-        var secondResponse = await InvokeAsync(duplicateCommand);
+        var secondResponse = await GetMediator().Send(duplicateCommand);
 
         // Assert - should return same profile (idempotent)
         secondResponse.Success.ShouldBeTrue();

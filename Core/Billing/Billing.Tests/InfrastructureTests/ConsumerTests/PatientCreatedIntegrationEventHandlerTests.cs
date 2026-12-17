@@ -1,13 +1,15 @@
 using Billing.Domain.BillingProfiles;
+using Billing.Infrastructure.Consumers.Wolverine;
 using IntegrationEvents.Scheduling;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using Shouldly;
 
 namespace Billing.Tests.InfrastructureTests.ConsumerTests;
 
 /// <summary>
-/// The Wolverine consumer, invoked in-process: integration event -> CreateBillingProfileCommand
-/// through the full pipeline (validation + its own transaction). No broker involved.
+/// The Wolverine consumer, called directly: integration event -> CreateBillingProfileCommand
+/// through the mediator and the full pipeline (validation + transaction). No broker involved.
 /// </summary>
 [TestClass]
 public class PatientCreatedIntegrationEventHandlerTests : BillingDbTestBase
@@ -20,7 +22,7 @@ public class PatientCreatedIntegrationEventHandlerTests : BillingDbTestBase
             Guid.NewGuid(), "John", "Doe", "john.doe@example.com", new DateTime(1990, 1, 15));
 
         // Act
-        await GetMessageBus().InvokeAsync(message);
+        await ConsumeAsync(message);
 
         // Assert
         var profile = await Uow.RepositoryFor<BillingProfile>().FirstOrDefaultAsync(bp => bp.PatientId == message.PatientId);
@@ -37,11 +39,15 @@ public class PatientCreatedIntegrationEventHandlerTests : BillingDbTestBase
             Guid.NewGuid(), "John", "Doe", "john.doe@example.com", new DateTime(1990, 1, 15));
 
         // Act
-        await GetMessageBus().InvokeAsync(message);
-        await Should.NotThrowAsync(async () => await GetMessageBus().InvokeAsync(message));
+        await ConsumeAsync(message);
+        await Should.NotThrowAsync(async () => await ConsumeAsync(message));
 
         // Assert
         var profiles = await Uow.RepositoryFor<BillingProfile>().GetAllAsListAsync(bp => bp.PatientId == message.PatientId);
         profiles.Count().ShouldBe(1);
     }
+
+    private Task ConsumeAsync(PatientCreatedIntegrationEvent message) =>
+        new PatientCreatedIntegrationEventHandler().Handle(
+            message, GetMediator(), NullLogger<PatientCreatedIntegrationEventHandler>.Instance, CancellationToken.None);
 }

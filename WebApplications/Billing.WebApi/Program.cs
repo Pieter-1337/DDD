@@ -3,11 +3,14 @@ using Billing.Application;
 using Billing.Infrastructure;
 using Billing.Infrastructure.Persistence;
 using BuildingBlocks.Application;
+using BuildingBlocks.Application.Messaging;
 using BuildingBlocks.Infrastructure.Auth;
+using BuildingBlocks.Infrastructure.MassTransit.Configuration;
 using BuildingBlocks.Infrastructure.Wolverine;
 using BuildingBlocks.WebApplications.Filters;
 using BuildingBlocks.WebApplications.Json;
 using BuildingBlocks.WebApplications.OpenApi;
+using MassTransit;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -37,18 +40,32 @@ builder.Services.AddHealthChecks()
 //Add infrastructure
 builder.Services.AddBillingInfrastructure(connectionString);
 builder.Services.AddBillingApplication();
+builder.Services.AddDefaultPipelineBehaviors();
 
 // Dev-only: create + migrate the Billing database on startup so booting a new
 // worktree slot requires no manual 'dotnet ef database update' step.
 builder.Services.AddHostedService<DatabaseMigrator>();
 
-// Wolverine is the in-process mediator (commands/queries) and the messaging framework
-// (integration events; the broker comes from 'MessageBroker').
-builder.AddWolverineMessaging<BillingDbContext>(connectionString, BillingDbContext.WolverineSchema,
-[
-    typeof(Billing.Application.ServiceCollectionExtensions).Assembly,
-    typeof(Billing.Infrastructure.ServiceCollectionExtensions).Assembly
-]);
+// Add event-driven messaging (configurable: Wolverine or MassTransit)
+var messagingFramework = MessagingFrameworkSelector.Resolve(builder.Configuration);
+
+if (messagingFramework == MessagingFrameworkNames.Wolverine)
+{
+    builder.AddWolverineEventBus<BillingDbContext>(connectionString, "wolverine_billing", opts =>
+    {
+        opts.Discovery.IncludeAssembly(typeof(Billing.Infrastructure.ServiceCollectionExtensions).Assembly);
+        // Reference only for re-testing MT→W interop. Native conventional consume takes over via the existing
+        // Wolverine handler (PatientCreatedIntegrationEventHandler in Billing.Infrastructure.Consumers.Wolverine).
+        // opts.ListenToMassTransitQueue<PatientCreatedIntegrationEvent>("billing-patient-created");
+    });
+}
+else
+{
+    builder.Services.AddMassTransitEventBus<BillingDbContext>(builder.Configuration, configure =>
+    {
+        configure.AddConsumers(typeof(Billing.Infrastructure.ServiceCollectionExtensions).Assembly);
+    });
+}
 
 // Add cookie auth
 builder.Services.AddOidcCookieAuth(builder.Configuration);

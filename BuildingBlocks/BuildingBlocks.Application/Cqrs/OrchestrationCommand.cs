@@ -6,8 +6,7 @@ namespace BuildingBlocks.Application.Cqrs
     /// Base record for orchestration commands. These coordinate multiple child commands
     /// but do NOT get wrapped in a transaction themselves.
     ///
-    /// Each child command dispatched via IMessageBus (InvokeCommandAsync) runs in its own scope
-    /// with its own unit of work and its own transaction.
+    /// Each child command dispatched via IMediator.Send() gets its own transaction.
     ///
     /// Use this for:
     /// - Long-running workflows
@@ -16,8 +15,7 @@ namespace BuildingBlocks.Application.Cqrs
     /// - When you need independent transaction boundaries per step
     ///
     /// IMPORTANT: Orchestration handlers should ONLY dispatch other commands,
-    /// never perform direct database operations. A transactional command must not dispatch
-    /// another transactional command; compose them from an orchestration instead.
+    /// never perform direct database operations.
     /// </summary>
     /// <typeparam name="TResponse">The response type.</typeparam>
     public abstract record OrchestrationCommand<TResponse> : Command<TResponse>

@@ -1,8 +1,8 @@
 using System.Reflection;
-using BuildingBlocks.Application.Cqrs;
-using BuildingBlocks.Application.DomainEvents;
 using BuildingBlocks.Application.Interfaces;
+using BuildingBlocks.Application.Mediation;
 using BuildingBlocks.Application.Messaging;
+using FluentValidation;
 using JasperFx;
 using JasperFx.CodeGeneration.Model;
 using Microsoft.EntityFrameworkCore;
@@ -12,7 +12,7 @@ using Microsoft.Extensions.Hosting;
 using Wolverine;
 using Wolverine.AzureServiceBus;
 using Wolverine.EntityFrameworkCore;
-using BuildingBlocks.Infrastructure.Wolverine.Middleware;
+using Wolverine.ErrorHandling;
 using Wolverine.RabbitMQ;
 using Wolverine.SqlServer;
 
@@ -22,12 +22,19 @@ namespace BuildingBlocks.Infrastructure.Wolverine;
 
 public static class WolverineExtensions
 {
+    // Flows the resolved broker to ListenToMassTransitQueue<T>, which the host calls from
+    // inside the configureWolverine callback. WolverineOptions exposes no config at this
+    // package version, and host configuration is synchronous, so an ambient slot (set inside
+    // the UseWolverine lambda, reset in finally) is how the helper learns the broker.
+    private static readonly AsyncLocal<string?> CurrentBroker = new();
+
     /// <summary>
     /// Optional second connection string, injected by the Aspire AppHost only on the
     /// Azure Service Bus *emulator* path. It targets the emulator's separate HTTP
     /// management plane (port 5300) for topology provisioning, while the single
     /// <c>messaging</c> string (owned by <see cref="BrokerSelector"/>) targets the AMQP
-    /// data plane (5672). See ADR-0001/ADR-0003.
+    /// data plane (5672). Same key the MassTransit extension reads — both frameworks
+    /// consume the one value the AppHost fans out (see ADR-0001/ADR-0003).
     /// </summary>
     internal const string MessagingAdminConnectionStringName = "messaging-admin";
 
@@ -60,20 +67,10 @@ public static class WolverineExtensions
         return mode;
     }
 
-    /// <summary>
-    /// Wires Wolverine as both the in-process mediator (commands, queries) and the messaging
-    /// framework (integration events over RabbitMQ or Azure Service Bus, chosen by 'MessageBroker'),
-    /// with the transactional outbox in <typeparamref name="TDbContext"/>'s SQL Server database.
-    /// </summary>
-    /// <param name="handlerAssemblies">
-    /// Assemblies holding command/query handlers and integration-event consumers (typically the
-    /// context's Application and Infrastructure assemblies).
-    /// </param>
-    public static IHostApplicationBuilder AddWolverineMessaging<TDbContext>(
+    public static IHostApplicationBuilder AddWolverineEventBus<TDbContext>(
         this IHostApplicationBuilder builder,
         string dbConnectionString,
         string schemaName,
-        Assembly[] handlerAssemblies,
         Action<WolverineOptions>? configureWolverine = null)
         where TDbContext : DbContext
     {
@@ -98,8 +95,6 @@ public static class WolverineExtensions
         builder.UseWolverine(opts =>
         {
             // --- Transport branch (the only broker-specific code) ---
-            // Only integration events travel over the broker. Commands and queries are handled by
-            // Wolverine too now, and conventional routing would otherwise give each of them a queue.
             if (selection.Broker == BrokerNames.AzureServiceBus)
             {
                 // Emulator only: topology provisioning uses a separate HTTP management
@@ -108,7 +103,7 @@ public static class WolverineExtensions
                 // endpoint serves both planes. See ADR-0003.
                 opts.UseAzureServiceBus(selection.ConnectionString)
                     .AutoProvision()
-                    .UseConventionalRouting(routing => routing.IncludeTypes(IsIntegrationEvent));
+                    .UseConventionalRouting();
 
                 if (!string.IsNullOrWhiteSpace(adminConnectionString))
                 {
@@ -122,74 +117,145 @@ public static class WolverineExtensions
                 // (e.g. Aspire's amqp://guest:guest@localhost:5672).
                 opts.UseRabbitMq(new Uri(selection.ConnectionString))
                     .AutoProvision()
-                    .UseConventionalRouting(routing => routing.IncludeTypes(IsIntegrationEvent));
+                    .UseConventionalRouting();
             }
 
             // --- Broker-agnostic configuration (shared above the transport branch) ---
 
-            opts.UseBuildingBlocksPipeline(handlerAssemblies);
+            // Wolverine 6 flipped the default ServiceLocationPolicy to NotAllowed, which
+            // rejects our consumers' IMediator dispatch (the mediator resolves handlers via IServiceProvider).
+            // Restore the 5.x default; AllowedButWarn keeps the reliance visible in logs. See ADR-0003.
+            opts.ServiceLocationPolicy = ServiceLocationPolicy.AllowedButWarn;
+
+            // Consumers take IMediator from the message's scope on purpose (Mediator stays internal).
+            // Declared so this one doesn't warn; any other service location still does.
+            opts.CodeGeneration.AlwaysUseServiceLocationFor<IMediator>();
+
+            // Only discover handlers where the first parameter implements IIntegrationEvent.
+            // This prevents accidental handler registration for non-event types.
+            opts.Discovery.CustomizeHandlerDiscovery(q =>
+            {
+                q.Excludes.WithCondition("Non-IIntegrationEvent handlers", t =>
+                    !HasIntegrationEventHandlerMethod(t));
+            });
 
             // Configure transactional outbox with SQL Server (per-BC schema).
             // The at-least-once delivery guarantee is identical across both brokers.
             opts.PersistMessagesWithSqlServer(dbConnectionString, schemaName);
             opts.AutoBuildMessageStorageOnStartup = autoBuildMessageStorage;
 
-            // Durable endpoints are what make the outbox an outbox: an outgoing envelope is written to
-            // wolverine_outgoing_envelopes inside the unit of work's transaction and deleted once the
-            // broker has it, so a crash or broker outage between commit and flush loses nothing (the
-            // durability agent re-sends it). Without this, senders are buffered in memory only.
-            // The durable inbox does the same for received messages and de-duplicates redeliveries by id.
+            // Durable senders are what make the outbox an outbox: the outgoing envelope is written
+            // inside the unit of work's transaction and deleted once the broker has it, so a crash or
+            // broker outage between commit and flush loses nothing. Wolverine's default keeps them in memory.
             opts.Policies.UseDurableOutboxOnAllSendingEndpoints();
-            opts.Policies.UseDurableInboxOnAllListeners();
 
-            // Enrols the DbContext's transaction in the outbox (IDbContextOutbox). The transaction
-            // itself is owned by the unit of work via TransactionMiddleware, not by AutoApplyTransactions.
+            // Use EF Core transactions for atomic outbox
             opts.UseEntityFrameworkCoreTransactions();
 
-            configureWolverine?.Invoke(opts);
+            // Retry intervals match the MassTransit extension; global on 'opts' so
+            // they're identical across both brokers.
+            opts.OnException<ValidationException>().MoveToErrorQueue();
+            opts.OnException<ArgumentException>().MoveToErrorQueue();
+            opts.OnAnyException().RetryWithCooldown(
+                TimeSpan.FromSeconds(1),
+                TimeSpan.FromSeconds(5),
+                TimeSpan.FromSeconds(15),
+                TimeSpan.FromSeconds(30));
+
+            // Flow the broker to the interop helper for the duration of the host's
+            // callback (see CurrentBroker). Set here, not in the method body, because
+            // this lambda runs at host-build time — after the body has returned.
+            CurrentBroker.Value = selection.Broker;
+            try
+            {
+                configureWolverine?.Invoke(opts);
+            }
+            finally
+            {
+                CurrentBroker.Value = null;
+            }
         });
 
         return builder;
     }
 
     /// <summary>
-    /// The handler pipeline shared by the real hosts and the in-process test host: handler
-    /// discovery plus the middleware that used to be MediatR pipeline behaviours.
-    /// Order (outermost first): Transaction -> Logging -> Performance -> Validation -> handler.
-    /// Transaction is first so validators run inside the transaction and a validation failure
-    /// rolls back like any other exception.
+    /// Listens to a MassTransit-published message by binding a queue to MassTransit's exchange
+    /// and configuring MassTransit envelope deserialization.
     /// </summary>
-    public static WolverineOptions UseBuildingBlocksPipeline(this WolverineOptions opts, params Assembly[] handlerAssemblies)
+    /// <remarks>
+    /// RabbitMQ-only: built on RabbitMQ exchange semantics with no Azure Service Bus
+    /// equivalent (ADR-0001), so it fails fast on Azure Service Bus rather than silently
+    /// receiving nothing.
+    /// </remarks>
+    public static WolverineOptions ListenToMassTransitQueue<TMessage>(
+        this WolverineOptions opts,
+        string queueName)
     {
-        foreach (var assembly in handlerAssemblies)
-        {
-            opts.Discovery.IncludeAssembly(assembly);
-        }
+        GuardMassTransitInteropSupported(CurrentBroker.Value);
 
-        // Domain-event handlers run in-process inside the unit of work that raised the event
-        // (IDomainEventDispatcher); they must never be picked up as message handlers.
-        opts.Discovery.CustomizeHandlerDiscovery(q =>
-            q.Excludes.WithCondition("Domain event handlers", IsDomainEventHandler));
+        // MassTransit exchange naming convention: "Namespace:TypeName"
+        var exchangeName = $"{typeof(TMessage).Namespace}:{typeof(TMessage).Name}";
 
-        // Every handled message runs in its own DI scope, and the unit of work, its DbContext,
-        // the (internal) validators and ICurrentUser are resolved from that scope by design.
-        // AllowedButWarn would log a service-location warning for practically every handler chain,
-        // for a pattern that is intentional here, so the warnings would only bury real ones.
-        opts.ServiceLocationPolicy = ServiceLocationPolicy.AlwaysAllowed;
-        opts.CodeGeneration.AlwaysUseServiceLocationFor<IUnitOfWork>();
+        opts.UseRabbitMq()
+            .BindExchange(exchangeName)
+            .ToQueue(queueName);
 
-        opts.Policies.AddMiddleware(typeof(TransactionMiddleware), chain => chain.MessageType.IsAssignableTo(typeof(ICommand)));
-        opts.Policies.AddMiddleware(typeof(QueryInsideTransactionGuard), chain => chain.MessageType.IsAssignableTo(typeof(IQuery)));
-        opts.Policies.AddMiddleware(typeof(LoggingMiddleware));
-        opts.Policies.AddMiddleware(typeof(PerformanceMiddleware));
-        opts.Policies.Add<ValidationPolicy>();
-        opts.Policies.Add<IntegrationEventErrorPolicy>();
+        opts.ListenToRabbitQueue(queueName)
+            .DefaultIncomingMessage<TMessage>()
+            .UseMassTransitInterop();
 
         return opts;
     }
 
-    internal static bool IsIntegrationEvent(Type type) => type.IsAssignableTo(typeof(IIntegrationEvent));
+    /// <summary>
+    /// Publishes messages to a MassTransit consumer by routing to MassTransit's exchange
+    /// and wrapping messages in MassTransit's envelope format.
+    /// </summary>
+    public static WolverineOptions PublishToMassTransitExchange<TMessage>(
+        this WolverineOptions opts)
+    {
+        // MassTransit exchange naming convention: "Namespace:TypeName"
+        var exchangeName = $"{typeof(TMessage).Namespace}:{typeof(TMessage).Name}";
 
-    private static bool IsDomainEventHandler(Type type) =>
-        type.GetInterfaces().Any(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IDomainEventHandler<>));
+        opts.PublishMessage<TMessage>()
+            .ToRabbitExchange(exchangeName)
+            .UseMassTransitInterop();
+
+        return opts;
+    }
+
+    /// <summary>
+    /// Fails fast when the MassTransit-interop listener is configured on Azure Service Bus
+    /// (the bridge is RabbitMQ-only — ADR-0001). Pure and broker-free so it is unit-testable.
+    /// </summary>
+    /// <param name="broker">
+    /// Resolved broker name, or null when called outside the configuration flow (test or
+    /// custom host) — in which case the guard is a no-op since the broker is unknown.
+    /// </param>
+    internal static void GuardMassTransitInteropSupported(string? broker)
+    {
+        if (broker == BrokerNames.AzureServiceBus)
+        {
+            throw new InvalidOperationException(
+                $"The Wolverine MassTransit-interop listener (ListenToMassTransitQueue) is " +
+                $"RabbitMQ-only: it is built on RabbitMQ exchange semantics with no Azure " +
+                $"Service Bus equivalent, and porting it to Azure Service Bus was deliberately " +
+                $"descoped (ADR-0001). '{BrokerSelector.MessageBrokerKey}' is " +
+                $"'{BrokerNames.AzureServiceBus}', so this service cannot receive " +
+                $"MassTransit-published events through Wolverine. Supported alternative: run " +
+                $"this service with 'MessagingFramework=MassTransit' on this broker. Wolverine " +
+                $"on Azure Service Bus remains valid for publishing and native " +
+                $"Wolverine-to-Wolverine flows.");
+        }
+    }
+
+    private static bool HasIntegrationEventHandlerMethod(Type type)
+    {
+        return type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static)
+            .Any(m =>
+                m.Name is "Handle" or "HandleAsync" &&
+                m.GetParameters().FirstOrDefault()?.ParameterType
+                    .IsAssignableTo(typeof(IIntegrationEvent)) == true);
+    }
 }

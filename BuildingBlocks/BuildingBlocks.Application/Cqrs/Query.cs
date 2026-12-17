@@ -1,3 +1,5 @@
+using BuildingBlocks.Application.Mediation;
+
 namespace BuildingBlocks.Application.Cqrs
 {
     /// <summary>
@@ -5,5 +7,5 @@ namespace BuildingBlocks.Application.Cqrs
     /// Queries should be read-only operations.
     /// </summary>
     /// <typeparam name="TResponse">The response type.</typeparam>
-    public abstract record Query<TResponse> : IQuery;
+    public abstract record Query<TResponse> : IRequest<TResponse>;
 }
