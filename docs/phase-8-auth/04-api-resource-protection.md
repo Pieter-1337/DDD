@@ -86,15 +86,15 @@ The following packages need to be added to `Directory.Packages.props`:
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" />
     <PackageVersion Include="FluentValidation" Version="11.11.0" />
     <PackageVersion Include="FluentValidation.DependencyInjectionExtensions" Version="11.11.0" />
-    <PackageVersion Include="MassTransit.RabbitMQ" Version="8.4.2" />
+    <PackageVersion Include="MassTransit.RabbitMQ" Version="8.5.13" />
     <PackageVersion Include="Polly" Version="8.5.0" />
-    <PackageVersion Include="Aspire.Hosting.RabbitMQ" Version="13.1.1" />
-    <PackageVersion Include="Aspire.Hosting.JavaScript" Version="13.1.1" />
+    <PackageVersion Include="Aspire.Hosting.RabbitMQ" Version="13.6.5" />
+    <PackageVersion Include="Aspire.Hosting.JavaScript" Version="13.6.5" />
 
     <!-- Authentication & Authorization -->
-    <PackageVersion Include="Duende.IdentityServer" Version="7.4.7" />
-    <PackageVersion Include="Duende.IdentityServer.AspNetIdentity" Version="7.4.7" />
-    <PackageVersion Include="Duende.IdentityServer.EntityFramework" Version="7.4.7" />
+    <PackageVersion Include="Duende.IdentityServer" Version="7.4.15" />
+    <PackageVersion Include="Duende.IdentityServer.AspNetIdentity" Version="7.4.15" />
+    <PackageVersion Include="Duende.IdentityServer.EntityFramework" Version="7.4.15" />
     <PackageVersion Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.16" />
     <PackageVersion Include="Microsoft.AspNetCore.DataProtection.EntityFrameworkCore" Version="10.0.16" />
   </ItemGroup>

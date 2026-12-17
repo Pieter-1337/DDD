@@ -79,10 +79,10 @@ dotnet add package Aspire.Hosting.RabbitMQ
 
 Verify `Directory.Packages.props` contains:
 ```xml
-<PackageVersion Include="Aspire.Hosting.RabbitMQ" Version="13.1.1" />
+<PackageVersion Include="Aspire.Hosting.RabbitMQ" Version="13.6.5" />
 ```
 
-**Note:** This project uses Central Package Management (`ManagePackageVersionsCentrally=true`), which does not allow floating versions such as `9.*`. Always pin Aspire package versions to match the Aspire SDK version declared in `global.json` or `Directory.Build.props`. The current Aspire SDK version is `13.1.1`.
+**Note:** This project uses Central Package Management (`ManagePackageVersionsCentrally=true`), which does not allow floating versions such as `9.*`. Always pin Aspire package versions to match the Aspire SDK version declared in `global.json` or `Directory.Build.props`. The current Aspire SDK version is `13.6.5`.
 
 **Important:** Do NOT add `Aspire.RabbitMQ.Client` to WebApi. MassTransit handles all RabbitMQ client functionality.
 

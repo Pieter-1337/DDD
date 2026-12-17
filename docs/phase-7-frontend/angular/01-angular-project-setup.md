@@ -541,8 +541,8 @@ Add the version to `Directory.Packages.props` (Central Package Management):
 
 ```xml
 <!-- Aspire Hosting -->
-<PackageVersion Include="Aspire.Hosting.RabbitMQ" Version="13.1.1" />
-<PackageVersion Include="Aspire.Hosting.JavaScript" Version="13.1.1" />
+<PackageVersion Include="Aspire.Hosting.RabbitMQ" Version="13.6.5" />
+<PackageVersion Include="Aspire.Hosting.JavaScript" Version="13.6.5" />
 ```
 
 Then add the reference to `Aspire.AppHost/Aspire.AppHost.csproj`:

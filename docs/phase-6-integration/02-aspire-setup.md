@@ -42,9 +42,9 @@ Before setting up Aspire, ensure you have:
 | Requirement | Minimum Version | Check Command |
 |-------------|-----------------|---------------|
 | Visual Studio 2022 | 17.9+ | Help > About |
-| .NET SDK | 9.0+ | `dotnet --version` |
+| .NET SDK | 10.0+ | `dotnet --version` |
 | Docker Desktop | Latest | `docker --version` |
-| Aspire Project Templates | 9.0+ | `dotnet new list aspire` |
+| Aspire Project Templates | 13.0+ | `dotnet new list aspire` |
 
 ### Install the Aspire Templates
 
@@ -402,7 +402,7 @@ Scheduling.WebApi
 
 **Aspire.AppHost/Aspire.AppHost.csproj**:
 ```xml
-<Project Sdk="Aspire.AppHost.Sdk/13.1.1">
+<Project Sdk="Aspire.AppHost.Sdk/13.6.5">
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -453,13 +453,13 @@ Scheduling.WebApi
 
 ```xml
 <!-- Aspire ServiceDefaults -->
-<PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="10.1.0" />
-<PackageVersion Include="Microsoft.Extensions.ServiceDiscovery" Version="10.1.0" />
-<PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.14.0" />
-<PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.14.0" />
-<PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.14.0" />
-<PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.14.0" />
-<PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.14.0" />
+<PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="10.11.1" />
+<PackageVersion Include="Microsoft.Extensions.ServiceDiscovery" Version="10.11.1" />
+<PackageVersion Include="OpenTelemetry.Exporter.OpenTelemetryProtocol" Version="1.22.0" />
+<PackageVersion Include="OpenTelemetry.Extensions.Hosting" Version="1.22.0" />
+<PackageVersion Include="OpenTelemetry.Instrumentation.AspNetCore" Version="1.21.0" />
+<PackageVersion Include="OpenTelemetry.Instrumentation.Http" Version="1.21.0" />
+<PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.21.0" />
 ```
 
 > **Tip:** The Aspire template generates the csproj with hardcoded versions. If you have `ManagePackageVersionsCentrally` enabled in `Directory.Packages.props`, you must move the versions there and remove them from the csproj, otherwise you'll get `NU1008` build errors.

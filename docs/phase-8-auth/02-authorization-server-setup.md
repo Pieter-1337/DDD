@@ -144,13 +144,17 @@ Add the authentication packages to the centralized package management file:
     <!-- Existing packages... -->
 
     <!-- Authentication & Authorization -->
-    <PackageVersion Include="Duende.IdentityServer" Version="7.4.7" />
-    <PackageVersion Include="Duende.IdentityServer.AspNetIdentity" Version="7.4.7" />
-    <PackageVersion Include="Duende.IdentityServer.EntityFramework" Version="7.4.7" />
+    <PackageVersion Include="Duende.IdentityServer" Version="7.4.15" />
+    <PackageVersion Include="Duende.IdentityServer.AspNetIdentity" Version="7.4.15" />
+    <PackageVersion Include="Duende.IdentityServer.EntityFramework" Version="7.4.15" />
     <PackageVersion Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.16" />
     <PackageVersion Include="Microsoft.AspNetCore.DataProtection.EntityFrameworkCore" Version="10.0.16" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="10.0.16" />
+
+    <!-- Transitive security pins (vulnerable versions come in via Duende, DataProtection and EF Core Design) -->
+    <PackageVersion Include="System.Security.Cryptography.Xml" Version="10.0.16" />
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 </Project>
 ```
