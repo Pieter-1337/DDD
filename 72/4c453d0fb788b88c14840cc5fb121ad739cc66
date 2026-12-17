@@ -1,0 +1,29 @@
+docs/phase-6-integration/02-aspire-setup.md
+  s_7882ffd209e027::t_890ed848dbc848 44
+docs/phase-6-integration/03-rabbitmq-with-aspire.md
+  s_23ac7b6ff80ee6::t_436f1f369066a8 85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "724c453d0fb788b88c14840cc5fb121ad739cc66",
+  "prompts": {},
+  "sessions": {
+    "s_23ac7b6ff80ee6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a04cf537adba81ec3",
+        "model": "unknown"
+      },
+      "human_author": "Pieter Bracke <pieter.bracke@euri.com>"
+    },
+    "s_7882ffd209e027": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "214b2f61-247b-4222-aab3-8072cec31e31",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pieter Bracke <pieter.bracke@euri.com>"
+    }
+  }
+}
