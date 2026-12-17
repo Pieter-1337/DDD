@@ -137,6 +137,7 @@ public abstract class TestBase<TContext> : ValidatorTestBase where TContext : Db
 
         // Register UnitOfWork (real implementation, not mock)
         builder.Services.AddScoped<IUnitOfWork, EfCoreUnitOfWork<TContext>>();
+        builder.Services.AddSingleton<IQueryExecutor, EfCoreQueryExecutor>();
 
         // Register bounded context services (validators, domain-event handlers, etc.)
         RegisterBoundedContextServices(builder.Services);

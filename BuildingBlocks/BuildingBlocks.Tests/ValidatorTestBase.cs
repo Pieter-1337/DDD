@@ -1,5 +1,6 @@
 using BuildingBlocks.Application.Auth;
 using BuildingBlocks.Application.Interfaces;
+using BuildingBlocks.Infrastructure.EfCore;
 using FluentValidation;
 using FluentValidation.Results;
 using Microsoft.Extensions.DependencyInjection;
@@ -64,6 +65,7 @@ public abstract class ValidatorTestBase
         // Register mocked IUnitOfWork for validators that need it
         UnitOfWorkMock = new Mock<IUnitOfWork>();
         services.AddSingleton(UnitOfWorkMock.Object);
+        services.AddSingleton<IQueryExecutor, EfCoreQueryExecutor>();
 
         // NEW: mocked ICurrentUser — authenticated but with no roles by default.
         // Tests that exercise a role-gated validator call SetupUserRoles(...) in
