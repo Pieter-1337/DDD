@@ -1,182 +1,124 @@
 ---
 name: 'ddd-frontend-form'
 description: >
-  Add a create or edit form to a feature in the Angular SPA
-  (Frontend/Angular/Scheduling.AngularApp). Uses Angular reactive forms
-  (FormBuilder.nonNullable.group + Validators), Angular Material form fields, an
-  isSubmitting signal, submission through the feature's API service, and the
-  NotificationService for success/error feedback. Use after ddd-frontend-feature,
-  or standalone for any form need.
+  Add a create or edit form to a feature in the Angular SPA (Frontend/Angular/Scheduling.AngularApp).
+  Every form is a component that extends FormComponent (a page) or DialogFormComponent (a dialog over a
+  list) from core/forms: the base loads through a FormSource, fills the form, validates, saves, shows API
+  errors and tracks unsaved changes. Reactive forms (FormBuilder.nonNullable.group + Validators), PrimeNG
+  inputs with fluid, app-form-dialog for dialogs. The core/forms files are identical to the Planner app's.
+  Use after ddd-frontend-feature, or standalone for any form.
 paths: Frontend/Angular/**
 ---
 
 # DDD Frontend Form (Angular)
 
-Adds a reactive-forms component to a feature. Mirror the live `create-patient` component (`src/app/features/patients/create-patient/`). Standalone component, `ChangeDetectionStrategy.OnPush`, signals for transient UI state, Material form fields.
+A form is one component that extends a base class from `src/app/core/forms`. The base does the work every form needs; the component declares what is specific to it and overrides a hook only where it differs. Do not hand-write `loading`/`isSubmitting`/`errors` signals, a submit skeleton, an `invalid()` helper or unsaved-changes tracking: they are in the base.
 
-## Conventions
-- **Reactive forms**: build with `inject(FormBuilder).nonNullable.group({...})` and `Validators.*`. Never template-driven (`ngModel`) for feature forms.
-- Material modules in `imports`: `ReactiveFormsModule`, `MatFormFieldModule` (or `MatFormField`/`MatLabel`/`MatError`), `MatInputModule`, plus `MatButtonModule`; add `MatSelectModule`, `MatDatepickerModule` + `MatNativeDateModule`, `MatCheckboxModule` as fields require.
-- `isSubmitting = signal(false)` disables the submit button while the request is in flight.
-- On submit: guard `if (this.form.invalid) { this.form.markAllAsTouched(); return; }`, read with `getRawValue()`, transform as needed, call the service, handle the `SuccessOrFailureResponse`.
-- Feedback via `NotificationService` (`@core/services/notification`): `.success(msg)` / `.error(msg)`. Navigate on success with the injected `Router`.
-- DI via `inject()`; service/`FormBuilder`/`NotificationService` are `private`, `Router` public (used in template).
-- Forms call the existing API service (`@core/services/<feature>-api`) — don't put HTTP in the component.
+`core/forms` is a byte-identical copy of the Planner app's `core/forms`. Change it in both repos, or not at all. App-specific texts live outside it: `core/constants/form-texts.ts` (dialog texts) and `core/constants/api-error-messages.ts` (fallback texts and UI texts per error code).
 
-## Step 1 — Clarify scope
+## The building blocks (`core/forms`)
 
-A form is a configuration — settle each item before writing. Source of answers, in order: (1) an existing plan/spec you're implementing — trust it, summarise it back; (2) the user's message; (3) ask only the gaps.
+| File | What it gives |
+|---|---|
+| `form-component.ts` | `FormComponent<TModel, TPayload>`: `loading`, `isSubmitting`, `errors`, `submit()`, `invalid(control)`, `trackForm()`, `hasUnsavedChanges()`, `confirmLeave()`, and the hooks below. |
+| `dialog-form-component.ts` | `DialogFormComponent`: a FormComponent with `saved` and `closed` outputs. After saving: toast, `saved.emit()`; the parent closes the dialog and reloads its list. |
+| `form-source.ts` | `FormSource` (`load`, `save`, optional `key`) and its factories: `createOnlySource(create)` for a create-only form (starts empty); `singletonSource(load, save)` for a resource read and replaced as a whole; `entitySource(api, id)` for an entity fetched by id (null id = create); `entityValueSource(api, entity)` for a row the parent already holds (null = create); `withLookups(source, () => lookups$)` to load select options together with the model. |
+| `unsaved-changes.ts` | `UnsavedChanges` (abstract class and DI token), `provideUnsavedChanges(() => Cmp)`, and `unsavedChangesGuard` for routes. |
+| `confirm.ts` | `confirmDanger(confirmation, { header, message, acceptLabel }, accept, reject?)`: the one confirm dialog for delete and discard. |
 
-- **Placement**: which feature folder; standalone page vs section vs dialog; component file name (`create-<feature>`, `edit-<feature>`).
-- **Mode**: create (POST) or edit (PUT/PATCH)? For edit, where do initial values come from (loaded via the API service in `ngOnInit`)?
-- **Endpoint**: which API service method; request/response shape.
-- **Fields** (per field): control name (matches the request contract), Material control type, label, required?, options/enum for selects, min/max for numbers, date format.
-- **Validation**: client rules (required, email, min length, pattern…); server rules to expect (uniqueness, conflict) and how to surface them.
-- **Buttons**: submit label + pending label; cancel behaviour (navigate back / none).
-- **Post-submit**: navigate where; notify; for edit, reload.
+Shared components: `<app-form-errors [messages]="errors()" />` shows API errors; `<app-form-dialog [header]="..." (closed)="closed.emit()">` is the dialog frame (bottom sheet on phones, centred on desktop).
 
-## Step 2 — Create-form component
+## Defaults and when to override
 
-`src/app/features/<feature>/create-<feature>/create-<feature>.ts`:
+| Hook | Default | Override when |
+|---|---|---|
+| `fill(model)` | `form.reset(model)` | The form has a `FormArray` (reset adds no rows), uses `withLookups` (set the lookup signal), or needs computed starting values. |
+| `toPayload()` | raw form value, every string trimmed (dates untouched) | The request shape differs from the form. `create-patient` turns its `Date` into `yyyy-MM-dd` from the local date (not `toISOString()`, which shifts the day east of UTC). |
+| `validateBeforeSave()` | `[]` | A rule the validators cannot express; return messages, they show as errors and block the save. |
+| `afterSave(result)` | success toast + reload from the source | Navigate away (call `markSaved()` first, or the leave guard asks), or emit to a parent (`DialogFormComponent` does). |
+
+Unsaved changes are compared by value against the last loaded or saved state, not with `dirty`: typing a value and removing it again is no change.
+
+API errors go through `apiErrorMessages` (`core/services/api-error.ts`): the `ValidationErrorWrapper` errors of a 400, 403 or 409, shown with the UI text from `API_ERROR_MESSAGES` for that code, else the server's message. A `200` with `success: false` counts as a failure.
+
+## Rules
+
+- **One form per component.** Two forms on a screen are two components.
+- A routed form page gets `canDeactivate: [unsavedChangesGuard]` in `app.routes.ts`.
+- Subclass fields (`form`, `source`) are read in `ngOnInit`. A subclass that needs `ngOnInit` calls `super.ngOnInit()`.
+- Declare injected services before `source`, because the source factory closes over them.
+- Templates: `[invalid]="invalid(form.controls.name)"` and `<small class="text-red-600">` under the field, `<app-form-errors [messages]="errors()" />` for API errors, submit `<p-button type="submit" [loading]="isSubmitting()" />`.
+- PrimeNG one module per import (`InputTextModule`, `DatePickerModule`, `SelectModule`, `ButtonModule`); inputs `pInputText` / `<p-datepicker>` / `<p-select>` with `formControlName` and `fluid`. Add the Aura theme of a new PrimeNG component to `core/theme/scheduling-preset.ts`.
+- The API service is called only through the source; never `HttpClient` from a form component.
+
+## Step 1: Clarify scope
+
+- **Placement**: a routed page or a dialog over a list.
+- **Source**: create-only, entity by id (create and edit), or a row the parent holds; lookups for selects.
+- **Fields**: control name (matches the request contract), type, label, required, options.
+- **Validation**: validators, extra rules for `validateBeforeSave`, server error codes to expect (add a UI text to `API_ERROR_MESSAGES` only if the server message is not fit for the screen).
+- **After save**: the default reload, navigate, or emit to the parent.
+
+## Step 2: The component
+
+The worked example is `features/patients/create-patient/create-patient.ts`:
 
 ```typescript
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
-import { Router } from '@angular/router';
-import { HttpErrorResponse } from '@angular/common/http';
-import { MatFormFieldModule } from '@angular/material/form-field';
-import { MatInputModule } from '@angular/material/input';
-import { MatSelectModule } from '@angular/material/select';
-import { MatButtonModule } from '@angular/material/button';
-import { <Feature>Api } from '@core/services/<feature>-api';
-import { Create<Feature>Request, Create<Feature>Response } from '@core/models/<feature>.model';
-import { NotificationService } from '@core/services/notification';
-
 @Component({
-  selector: 'app-create-<feature>',
-  standalone: true,
-  imports: [ReactiveFormsModule, MatFormFieldModule, MatInputModule, MatSelectModule, MatButtonModule],
-  templateUrl: './create-<feature>.html',
-  styleUrl: './create-<feature>.scss',
+  selector: 'app-create-patient',
+  imports: [ReactiveFormsModule, RouterLink, ButtonModule, DatePickerModule, InputTextModule, FormErrors],
+  templateUrl: './create-patient.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class Create<Feature> {
-  private service = inject(<Feature>Api);
+export class CreatePatient extends FormComponent<null, CreatePatientRequest> {
   private fb = inject(FormBuilder);
-  private notification = inject(NotificationService);
-  router = inject(Router);
+  private api = inject(PatientApi);
+  private router = inject(Router);
 
-  isSubmitting = signal(false);
-
-  form = this.fb.nonNullable.group({
-    name: ['', Validators.required],
-    status: ['Active', Validators.required],
+  protected readonly form = this.fb.nonNullable.group({
+    firstName: ['', Validators.required],
+    lastName: ['', Validators.required],
+    email: ['', [Validators.required, Validators.email]],
+    dateOfBirth: this.fb.control<Date | null>(null, Validators.required),
+    status: ['Active'],
   });
+  protected readonly source = createOnlySource((request: CreatePatientRequest) => this.api.create(request));
+  protected readonly savedMessage = 'Patient created.';
 
-  submit(): void {
-    if (this.form.invalid) {
-      this.form.markAllAsTouched();
-      return;
-    }
+  // The API takes the date of birth as yyyy-MM-dd.
+  protected override toPayload(): CreatePatientRequest {
+    const { dateOfBirth, ...rest } = super.toPayload() as unknown as Omit<CreatePatientRequest, 'dateOfBirth'> & { dateOfBirth: Date };
+    return { ...rest, dateOfBirth: toIsoDate(dateOfBirth) }; // local calendar date, see create-patient.ts
+  }
 
-    const request: Create<Feature>Request = this.form.getRawValue();
-
-    this.isSubmitting.set(true);
-    this.service.create(request).subscribe({
-      next: (response: Create<Feature>Response) => {
-        if (response.success) {
-          this.notification.success(response.message);
-          this.router.navigate(['/<feature>s']);
-        } else {
-          this.notification.error(response.message);
-          this.isSubmitting.set(false);
-        }
-      },
-      error: (err: HttpErrorResponse) => {
-        this.notification.error('Something went wrong.');
-        this.isSubmitting.set(false);
-      },
-    });
+  protected override afterSave(): void {
+    this.markSaved();
+    this.notifier.success(this.savedMessage);
+    void this.router.navigate(['/patients']);
   }
 }
 ```
 
-`src/app/features/<feature>/create-<feature>/create-<feature>.html`:
-
-```html
-<h1>Create <Feature></h1>
-
-<form [formGroup]="form" (ngSubmit)="submit()">
-  <mat-form-field>
-    <mat-label>Name</mat-label>
-    <input matInput formControlName="name" required />
-    <mat-error>Name is required</mat-error>
-  </mat-form-field>
-
-  <mat-form-field>
-    <mat-label>Status</mat-label>
-    <mat-select formControlName="status">
-      <mat-option value="Active">Active</mat-option>
-      <mat-option value="Suspended">Suspended</mat-option>
-    </mat-select>
-  </mat-form-field>
-
-  <div class="actions">
-    <button mat-flat-button color="primary" type="submit" [disabled]="isSubmitting()">Create</button>
-    <button mat-button type="button" (click)="router.navigate(['/<feature>s'])">Cancel</button>
-  </div>
-</form>
-```
-
-## Field cookbook
-
-- **Date** (import `MatDatepickerModule`, `MatNativeDateModule`):
-  ```html
-  <mat-form-field>
-    <mat-label>Date of birth</mat-label>
-    <input matInput [matDatepicker]="picker" formControlName="dateOfBirth" required />
-    <mat-datepicker-toggle matIconSuffix [for]="picker" />
-    <mat-datepicker #picker />
-  </mat-form-field>
-  ```
-  Control type is `Date`; declare it as `dateOfBirth: [null as Date | null, Validators.required]` and convert to the API's `yyyy-MM-dd` in `submit()`: `const dob = raw.dateOfBirth!; ...dateOfBirth: dob.toISOString().split('T')[0]`.
-- **Email**: `email: ['', [Validators.required, Validators.email]]`.
-- **Number**: `<input matInput type="number" formControlName="qty" />`, control `qty: [0, [Validators.min(1)]]`.
-- **Checkbox** (`MatCheckboxModule`): `<mat-checkbox formControlName="active">Active</mat-checkbox>`, control `active: [false]`.
-
-When the form shape and the API request shape diverge (date formatting, omitting computed fields), build the request object explicitly in `submit()` instead of passing `getRawValue()` straight through.
-
-## Step 3 — Edit-form variant
-
-Inject `ActivatedRoute`, load current values in `ngOnInit`, and `patchValue` the form:
+An edit form for an entity with `get(id)`, `create` and `update(id, payload)` on its API service needs no overrides at all:
 
 ```typescript
-ngOnInit(): void {
-  const id = this.route.snapshot.paramMap.get('id')!;
-  this.service.getById(id).subscribe((item) => this.form.patchValue(item));
+export class EditAppointment extends FormComponent<Appointment | null, AppointmentInput> {
+  private fb = inject(FormBuilder);
+  readonly id = input<string>();
+  protected readonly form = this.fb.nonNullable.group({ /* ... */ });
+  protected readonly source = entitySource(inject(AppointmentApi), this.id);
+  protected readonly savedMessage = 'Appointment saved.';
 }
-// submit() calls this.service.update(id, request) and navigates to the detail page on success.
 ```
 
-(Add an `update` method to the API service if it doesn't exist — see `ddd-frontend-feature` Step 3.)
+A dialog over a list extends `DialogFormComponent`, uses `entityValueSource(api, row)`, and wraps its form in `<app-form-dialog>`. The parent renders it only while open and reloads on `(saved)`.
 
-## Step 4 — Register the route
-
-In `src/app/app.routes.ts`, lazy-load the form, guarded — and put a static `create` path **before** any `:id` route (see `ddd-frontend-feature` Step 6):
-
-```typescript
-{
-  path: '<feature>s/create',
-  loadComponent: () => import('./features/<feature>/create-<feature>/create-<feature>').then(m => m.Create<Feature>),
-  canActivate: [authGuard],
-},
-```
-
-## Step 5 — Verify
+## Step 3: Verify
 
 ```
 cd Frontend\Angular\Scheduling.AngularApp
 npm run build
+npm run test
 ```
 
-Check: control names match the request contract; validators present; submit guards on `form.invalid`; `isSubmitting` toggled in all branches; success navigates + notifies. Then exercise the golden path and one validation-error path with `npm start`.
+`build` runs the template type check, which catches template access to members the tests do not. Add a spec in the style of `create-patient.spec.ts` (`provideZonelessChangeDetection()`, the API mocked with `vi.fn`, `await fixture.whenStable()`): it blocks an invalid form, saves the expected payload, shows an API error, and the leave guard asks with unsaved input but not right after saving.

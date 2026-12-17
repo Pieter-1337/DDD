@@ -100,7 +100,8 @@ This is a comprehensive learning project to master Domain-Driven Design (DDD) an
 - Signals for state (`signal`, `computed`) and zoneless change detection
 - Feature routing with lazy-loaded components and functional guards (`authGuard`, `roleGuard`)
 - HTTP interceptor adding `withCredentials` + `X-Requested-With` and handling 401 → login redirect
-- Angular Material navbar with `mat-menu` user controls and role-based `@if` blocks
+- PrimeNG 21 + Tailwind CSS v4 (as the Planner app and the Vue track's PrimeVue; moved from Angular Material): navbar with a `p-menu` user menu and role-based `@if` blocks, toasts via `Notifier`, `confirmDanger` before destructive actions
+- Forms extend `FormComponent` / `DialogFormComponent` from `core/forms` (byte-identical to Planner's): default load, submit, API errors and unsaved-changes guard; a form overrides only the hooks where it differs (`ddd-frontend-form` skill)
 - Patient list/detail features against the Scheduling API
 
 **Tracks**:

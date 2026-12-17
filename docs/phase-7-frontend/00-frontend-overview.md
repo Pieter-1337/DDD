@@ -253,8 +253,8 @@ The cross-reference below is **topic-aligned** — the same topic may sit at a d
 | **Language** | C# | TypeScript | TypeScript |
 | **Rendering** | Server-side via SignalR | Client-side (SPA) | Client-side (SPA) |
 | **State Management** | Scoped services, component state | Services, signals | `ref`/`computed` + TanStack Query cache |
-| **Component Library** | FluentUI Blazor (Microsoft Fluent 2 design) | Angular Material | PrimeVue 4 |
-| **Styling** | Component CSS / FluentUI | Component-scoped SCSS | Tailwind CSS v4 |
+| **Component Library** | FluentUI Blazor (Microsoft Fluent 2 design) | PrimeNG 21 | PrimeVue 4 |
+| **Styling** | Component CSS / FluentUI | Tailwind CSS v4 (PostCSS) + PrimeNG theme preset | Tailwind CSS v4 |
 | **Forms** | `EditForm` + FluentValidation | Reactive Forms + validation | VeeValidate + Zod schema |
 | **API Client** | Typed `HttpClient` with Aspire service discovery | Angular `HttpClient` + CORS | `fetch` + TanStack Query + CORS |
 | **Build Tool** | .NET SDK | Angular CLI | Vite |
@@ -426,7 +426,7 @@ Start with [blazor/01-blazor-project-setup.md](./blazor/01-blazor-project-setup.
 
 Start with [angular/01-angular-project-setup.md](./angular/01-angular-project-setup.md) to:
 1. Create Angular project with standalone components
-2. Add Angular Material UI library
+2. Add PrimeNG 21 + Tailwind CSS v4 (aligned with the Vue track's PrimeVue)
 3. Configure CORS for cross-origin API access
 4. Set up HttpClient and environment configuration
 
@@ -449,7 +449,7 @@ Building multiple frontends against the same backend APIs unlocks learning oppor
 ### What You'll Learn
 
 - **Blazor Track:** Server-side rendering, SignalR, C# component model, FluentUI Blazor
-- **Angular Track:** Client-side SPA, TypeScript, reactive programming, Angular Material
+- **Angular Track:** Client-side SPA, TypeScript, reactive programming, PrimeNG + Tailwind
 - **Vue Track:** Client-side SPA, TypeScript, Composition API, PrimeVue + Tailwind + TanStack Query
 
 ### Key Concepts

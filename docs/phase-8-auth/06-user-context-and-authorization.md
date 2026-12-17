@@ -1020,16 +1020,15 @@ With `CascadeMode.Continue` (FluentValidation's default), a forbidden role plus 
 
 ### Client Experience
 
-The Angular `authInterceptor` can catch 403 responses generically:
+The Angular `authInterceptor` does not handle 403. It re-throws every non-401 error (`Frontend/Angular/Scheduling.AngularApp/src/app/core/interceptors/auth.interceptor.ts`). Components turn the error into text with `apiErrorMessages` (`core/services/api-error.ts`), which has no list of accepted statuses: status 0 (server unreachable) gives the network message, and any other `HttpErrorResponse` whose body has an `errors` array is read, mapping each `code` through `API_ERROR_MESSAGES` (`core/constants/api-error-messages.ts`):
 
 ```typescript
-if (error.status === 403) {
-  this.notifications.error("You don't have permission to perform this action.");
-  return EMPTY;
-}
+export const API_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  ERR_FORBIDDEN: 'You do not have permission to do this.',
+};
 ```
 
-No special body parsing required — the shape is identical to a 400.
+A code without an entry shows the server's own message. No special body parsing is needed — the shape is identical to a 400.
 
 ---
 
@@ -1064,73 +1063,39 @@ Create a dedicated page for access denied scenarios:
 ```typescript
 // File: Frontend/Angular/Scheduling.AngularApp/src/app/features/forbidden/forbidden.ts
 
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
-import { Router } from '@angular/router';
-import { MatCardModule } from '@angular/material/card';
-import { MatButtonModule } from '@angular/material/button';
-import { MatIconModule } from '@angular/material/icon';
+import { ChangeDetectionStrategy, Component } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { ButtonModule } from 'primeng/button';
 
 @Component({
   selector: 'app-forbidden',
-  standalone: true,
-  imports: [MatCardModule, MatButtonModule, MatIconModule],
+  imports: [RouterLink, ButtonModule],
   templateUrl: './forbidden.html',
-  styleUrl: './forbidden.scss',
-  changeDetection: ChangeDetectionStrategy.OnPush
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class Forbidden {
-  private router = inject(Router);
-
-  goBack(): void {
-    this.router.navigate(['/patients']);
-  }
-}
+export class Forbidden {}
 ```
 
 ```html
 <!-- File: Frontend/Angular/Scheduling.AngularApp/src/app/features/forbidden/forbidden.html -->
 
-<div class="forbidden-container">
-  <mat-card>
-    <mat-card-header>
-      <mat-icon mat-card-avatar color="warn">block</mat-icon>
-      <mat-card-title>Access Denied</mat-card-title>
-      <mat-card-subtitle>403 Forbidden</mat-card-subtitle>
-    </mat-card-header>
-    <mat-card-content>
-      <p>You do not have permission to access this page.</p>
-      <p>If you believe this is an error, contact your administrator.</p>
-    </mat-card-content>
-    <mat-card-actions>
-      <button mat-flat-button (click)="goBack()">
-        <mat-icon>arrow_back</mat-icon>
-        Back to patients
-      </button>
-    </mat-card-actions>
-  </mat-card>
-</div>
+<section class="mx-auto mt-12 flex max-w-md flex-col items-center gap-4 rounded-xl border border-line bg-card p-8 text-center shadow-soft">
+  <i class="pi pi-ban text-4xl text-red-600"></i>
+  <div>
+    <h1 class="text-2xl">Access denied</h1>
+    <p class="text-sm text-ink-muted">403 Forbidden</p>
+  </div>
+  <p>You do not have permission to access this page. If you believe this is an error, contact your administrator.</p>
+  <p-button label="Back to patients" icon="pi pi-arrow-left" routerLink="/patients" />
+</section>
 ```
 
-```scss
-// File: Frontend/Angular/Scheduling.AngularApp/src/app/features/forbidden/forbidden.scss
-
-.forbidden-container {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  min-height: 60vh;
-
-  mat-card {
-    max-width: 480px;
-    text-align: center;
-  }
-}
-```
+The page is styled with Tailwind utility classes; it has no SCSS file. The "Back to patients" button is a `p-button` with `routerLink`, so the component imports `RouterLink` as well as `ButtonModule`.
 
 **Design notes**:
 - **Naming convention**: `Forbidden` (no "Component" suffix), matches existing `PatientList`, `PatientDetail`, `CreatePatient` naming
 - **OnPush change detection**: Performance optimization (component only updates when inputs change or events fire)
-- **Material Design**: Uses Material Card for consistent styling
+- **Shared card look**: the same `rounded-xl border border-line bg-card shadow-soft` classes as the detail page's card, so the two pages read as one UI
 - **User-friendly**: Clear message + navigation back to safe page
 
 ---
@@ -1140,47 +1105,44 @@ export class Forbidden {
 Add the forbidden route and demonstrate `roleGuard` usage:
 
 ```typescript
-// File: Frontend/Angular/Scheduling.AngularApp/src/app/app.routes.ts
-
-import { Routes } from '@angular/core';
-import { authGuard, roleGuard } from '@core/guards/auth.guard';
-import { AppRoles } from '@core/constants/app-roles';
+// File: Frontend/Angular/Scheduling.AngularApp/src/app/app.routes.ts (abridged)
+import { Routes } from '@angular/router';
+import { unsavedChangesGuard } from '@core/forms/unsaved-changes';
+import { authGuard } from '@core/guards/auth.guard';
 
 export const routes: Routes = [
-  { path: '', redirectTo: '/patients', pathMatch: 'full' },
   {
-    path: 'patients',
-    loadComponent: () =>
-      import('./features/patients/patient-list/patient-list')
-        .then(m => m.PatientList),
-    canActivate: [authGuard]
+    path: '',
+    loadComponent: () => import('@core/layout/app-layout/app-layout').then((m) => m.AppLayout),
+    children: [
+      { path: '', redirectTo: 'patients', pathMatch: 'full' },
+      {
+        path: 'patients',
+        canActivate: [authGuard],
+        loadComponent: () => import('./features/patients/patient-list/patient-list').then((m) => m.PatientList),
+      },
+      {
+        path: 'patients/create',
+        canActivate: [authGuard],
+        canDeactivate: [unsavedChangesGuard],
+        loadComponent: () => import('./features/patients/create-patient/create-patient').then((m) => m.CreatePatient),
+      },
+      {
+        path: 'patients/:id',
+        canActivate: [authGuard],
+        loadComponent: () => import('./features/patients/patient-detail/patient-detail').then((m) => m.PatientDetail),
+      },
+      {
+        path: 'forbidden',
+        loadComponent: () => import('./features/forbidden/forbidden').then((m) => m.Forbidden),
+      },
+    ],
   },
-  {
-    path: 'patients/:id',
-    loadComponent: () =>
-      import('./features/patients/patient-detail/patient-detail')
-        .then(m => m.PatientDetail),
-    canActivate: [authGuard]
-  },
-  {
-    path: 'patients/create',
-    loadComponent: () =>
-      import('./features/patients/create-patient/create-patient')
-        .then(m => m.CreatePatient),
-    canActivate: [authGuard]
-  },
-  {
-    path: 'forbidden',
-    loadComponent: () =>
-      import('./features/forbidden/forbidden')
-        .then(m => m.Forbidden)
-  },
-  {
-    path: '**',
-    redirectTo: ''
-  }
+  { path: '**', redirectTo: '' },
 ];
 ```
+
+The live file is `src/app/app.routes.ts`. Every page is a child of the lazy `AppLayout` route, and the create route adds `unsavedChangesGuard`. No route uses `roleGuard` yet: the role checks live in the detail component's `canDelete`/`canSuspend` (see below).
 
 **How `roleGuard` works** (already implemented in `core/guards/auth.guard.ts`):
 
@@ -1212,7 +1174,7 @@ export function roleGuard(role: string): CanActivateFn {
 - `canActivate: [roleGuard(AppRoles.Admin)]` - Only admins can access
 - Route guards run before component loads, preventing unauthorized navigation
 
-> **Note**: The `AppRoles` constants are defined in `core/constants/app-roles.ts` (created in doc 05). Example: `AppRoles.Admin = 'Admin'`, `AppRoles.Doctor = 'Doctor'`.
+> **Note**: The `AppRoles` constants are defined in `core/constants/approles.ts` (created in doc 05). Example: `AppRoles.Admin = 'Admin'`, `AppRoles.Doctor = 'Doctor'`. The frontend has no `Nurse` constant.
 
 ---
 
@@ -1223,113 +1185,85 @@ Update the patient detail component to show/hide actions based on user roles.
 **Step 1**: Update component class to inject `AuthService` and expose role constants:
 
 ```typescript
-// File: Frontend/Angular/Scheduling.AngularApp/src/app/features/patients/patient-detail/patient-detail.ts
+// File: Frontend/Angular/Scheduling.AngularApp/src/app/features/patients/patient-detail/patient-detail.ts (excerpt)
 
-import { ChangeDetectionStrategy, Component, inject, OnInit, signal, computed } from '@angular/core';
-import { ActivatedRoute, Router } from '@angular/router';
-import { MatCardModule } from '@angular/material/card';
-import { MatButtonModule } from '@angular/material/button';
-import { MatIconModule } from '@angular/material/icon';
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { CommonModule } from '@angular/common';
-
-import { PatientApi } from '@core/services/patient-api';
-import { AuthService } from '@core/services/auth';
-import { NotificationService } from '@core/services/notification.service';
-import { Patient } from '@core/models/patient.model';
-import { AppRoles } from '@core/constants/app-roles';
-
-@Component({
-  selector: 'app-patient-detail',
-  standalone: true,
-  imports: [
-    CommonModule,
-    MatCardModule,
-    MatButtonModule,
-    MatIconModule,
-    MatProgressSpinnerModule
-  ],
-  templateUrl: './patient-detail.html',
-  styleUrl: './patient-detail.scss',
-  changeDetection: ChangeDetectionStrategy.OnPush
-})
-export class PatientDetail implements OnInit {
-  private patientService = inject(PatientApi);
+export class PatientDetail {
   private authService = inject(AuthService);
-  private route = inject(ActivatedRoute);
-  router = inject(Router);
-  private notification = inject(NotificationService);
+  private destroyRef = inject(DestroyRef);
 
-  patient = signal<Patient | null>(null);
-  isSuspended = computed(() => this.patient()?.status === 'Suspended');
-  isDeleted = computed(() => this.patient()?.status === 'Deleted');
-  isLoading = signal<boolean>(false);
+  /** Route parameter `:id` (withComponentInputBinding). */
+  readonly id = input.required<string>();
+
+  protected readonly patient = signal<Patient | null>(null);
+  protected readonly loading = signal(true);
+  protected readonly errors = signal<string[]>([]);
+  /** A command is in flight: the action buttons are disabled so a double click cannot send it twice. */
+  protected readonly busy = signal(false);
+  private readonly reloads = new Subject<string>();
+
+  protected readonly isSuspended = computed(() => this.patient()?.status === 'Suspended');
+  protected readonly isDeleted = computed(() => this.patient()?.status === 'Deleted');
 
   // Role-based permissions
-  canDelete = computed(() => this.authService.hasRole(AppRoles.Admin));
-  canSuspend = computed(() =>
-    this.authService.hasRole(AppRoles.Doctor) || this.authService.hasRole(AppRoles.Admin)
-  );
+  protected readonly canDelete = computed(() => this.authService.hasRole(AppRoles.Admin));
+  protected readonly canSuspend = computed(() => this.authService.hasRole(AppRoles.Doctor) || this.authService.hasRole(AppRoles.Admin));
 
-  ngOnInit(): void {
-    const id = this.route.snapshot.paramMap.get('id');
-    if (id) {
-      this.loadPatient(id);
-    }
-  }
-
-  private loadPatient(id: string): void {
-    this.isLoading.set(true);
-    this.patientService.getPatientById(id).subscribe({
-      next: (patient) => {
+  constructor() {
+    // switchMap: a new id (or a reload) cancels the previous request, so a slower one cannot show the wrong patient.
+    merge(toObservable(this.id), this.reloads)
+      .pipe(
+        tap(() => {
+          this.patient.set(null);
+          this.loading.set(true);
+          this.errors.set([]);
+        }),
+        switchMap((id) =>
+          this.api.getById(id).pipe(
+            catchError((error: unknown) => {
+              this.errors.set(apiErrorMessages(error));
+              this.loading.set(false);
+              return EMPTY;
+            }),
+          ),
+        ),
+        takeUntilDestroyed(),
+      )
+      .subscribe((patient) => {
         this.patient.set(patient);
-        this.isLoading.set(false);
-      },
-      error: (err) => {
-        this.notification.error('Failed to load patient.');
-        this.isLoading.set(false);
-      }
-    });
+        this.loading.set(false);
+      });
   }
 
-  suspend(): void {
-    const id = this.patient()?.id;
-    if (!id) return;
-
-    this.patientService.suspendPatient(id).subscribe({
-      next: () => {
-        this.notification.success('Patient suspended successfully.');
-        this.loadPatient(id);
-      },
-      error: () => this.notification.error('Failed to suspend patient.')
-    });
+  protected toggleSuspension(patient: Patient): void {
+    const request = this.isSuspended() ? this.api.activate(patient.id) : this.api.suspend(patient.id);
+    this.run(request, () => this.reloads.next(patient.id));
   }
 
-  activate(): void {
-    const id = this.patient()?.id;
-    if (!id) return;
-
-    this.patientService.activatePatient(id).subscribe({
-      next: () => {
-        this.notification.success('Patient activated successfully.');
-        this.loadPatient(id);
-      },
-      error: () => this.notification.error('Failed to activate patient.')
-    });
+  protected confirmDelete(patient: Patient): void {
+    confirmDanger(
+      this.confirmation,
+      { header: 'Delete patient', message: `Delete ${patient.firstName} ${patient.lastName}?`, acceptLabel: 'Delete' },
+      () => this.run(this.api.delete(patient.id), () => void this.router.navigate(['/patients'])),
+    );
   }
 
-  delete(): void {
-    const id = this.patient()?.id;
-    if (!id) return;
-
-    if (!confirm('Are you sure you want to delete this patient?')) return;
-
-    this.patientService.deletePatient(id).subscribe({
-      next: () => {
-        this.notification.success('Patient deleted successfully.');
-        this.router.navigate(['/patients']);
+  /** Runs a patient command: toast its message, then `done`; a failure shows as a toast. */
+  private run(request: Observable<SuccessOrFailureResponse>, done: () => void): void {
+    this.busy.set(true);
+    request.pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: (response) => {
+        this.busy.set(false);
+        if (response.success) {
+          this.notifier.success(response.message);
+          done();
+        } else {
+          this.notifier.error(response.message);
+        }
       },
-      error: () => this.notification.error('Failed to delete patient.')
+      error: (error: unknown) => {
+        this.busy.set(false);
+        this.notifier.error(apiErrorMessages(error).join(' '));
+      },
     });
   }
 }
@@ -1338,42 +1272,31 @@ export class PatientDetail implements OnInit {
 **Key additions**:
 - **AuthService injection**: `private authService = inject(AuthService)`
 - **Computed permissions**: `canDelete` and `canSuspend` signals reactively compute based on current user roles. The template consumes these directly, so there's no need to expose `AppRoles` as a field — the role constants are only referenced inside the computed signal expressions.
-- **Generic error handler**: No special branch for 403. Normal users never see 403 because the UI hides the buttons; anyone who bypasses the UI (DevTools, another client) just gets the generic "Failed to …" message. Backend enforcement is what matters; the frontend doesn't need to gift-wrap the response for people going around the UI.
+- **Error handling**: No special branch for 403. A user who bypasses the UI (DevTools, another client) gets the server's `ERR_FORBIDDEN` text ("You do not have permission to do this.") as a toast via `apiErrorMessages`. Backend enforcement is what matters; the frontend doesn't need to gift-wrap the response for people going around the UI.
 
 **Step 2**: Update template to conditionally show actions:
 
 ```html
-<!-- File: Frontend/Angular/Scheduling.AngularApp/src/app/features/patients/patient-detail/patient-detail.html -->
+<!-- File: Frontend/Angular/Scheduling.AngularApp/src/app/features/patients/patient-detail/patient-detail.html (excerpt) -->
 
-@if (isLoading()) {
-  <mat-spinner />
-} @else if (patient(); as p) {
-  <div class="detail-header">
-    <h1>{{ p.firstName }} {{ p.lastName }}</h1>
-    @if (!isDeleted() && canDelete()) {
-      <button mat-icon-button color="warn" (click)="delete()" aria-label="Delete patient">
-        <mat-icon>delete</mat-icon>
-      </button>
-    }
-  </div>
-
-  <mat-card>
-    <mat-card-content>
-      <p><strong>Email:</strong> {{ p.email }}</p>
-      <p><strong>Status:</strong> {{ p.status }}</p>
-      <p><strong>Date of birth:</strong> {{ p.dateOfBirth | date }}</p>
-    </mat-card-content>
-    <mat-card-actions>
-      @if (!isDeleted() && canSuspend()) {
-        <button mat-flat-button color="warn" (click)="isSuspended() ? activate() : suspend()">
-          {{ isSuspended() ? 'Activate' : 'Suspend' }}
-        </button>
-      }
-      <button mat-button (click)="router.navigate(['/patients'])">Back to list</button>
-    </mat-card-actions>
-  </mat-card>
-}
+<div class="flex flex-wrap gap-2">
+  @if (canSuspend()) {
+    <p-button
+      [label]="isSuspended() ? 'Activate' : 'Suspend'"
+      [icon]="isSuspended() ? 'pi pi-play' : 'pi pi-pause'"
+      [severity]="isSuspended() ? 'success' : 'warn'"
+      [outlined]="true"
+      [disabled]="busy()"
+      (onClick)="toggleSuspension(p)"
+    />
+  }
+  @if (canDelete()) {
+    <p-button label="Delete" icon="pi pi-trash" severity="danger" [outlined]="true" [disabled]="busy()" (onClick)="confirmDelete(p)" />
+  }
+</div>
 ```
+
+The block is inside `@if (patient(); as p)` and `@if (!isDeleted())`, so a deleted patient shows no actions. The full template also renders the header, the `p-tag` status and the detail `<dl>`.
 
 **Template changes**:
 - **Delete button**: Wrapped with `@if (canDelete())` - only admins see this
@@ -1388,7 +1311,7 @@ export class PatientDetail implements OnInit {
 
 The backend enforces authorization and returns 403 when a user without the right role hits a protected endpoint. But since the UI hides those buttons via `canDelete()` / `canSuspend()`, a properly-behaved user never triggers a 403 in the first place. The only way to hit it from this app is to bypass the UI — DevTools, curl, a different client.
 
-For that reason the component doesn't bother with a special `err.status === 403` branch. The generic `"Failed to …"` error path handles it just fine: whoever bypassed the UI gets a failure message, which is all they're owed. The `auth.interceptor.ts` re-throws 403 untouched, and the component's error callback turns it into a single toast.
+For that reason the component doesn't bother with a special `err.status === 403` branch. The shared error path handles it: `auth.interceptor.ts` re-throws 403 untouched, and `PatientDetail.run` turns it into a toast through `apiErrorMessages`, which shows "You do not have permission to do this." for `ERR_FORBIDDEN`.
 
 Defense-in-depth still matters — the backend is what actually stops the forbidden action. The frontend's role ends at hiding the buttons cleanly.
 
@@ -1434,7 +1357,7 @@ return mapped.Concat(raw).Distinct().ToList();
 | Role validation | Validators | AND/OR logic for complex role requirements |
 | Testing support | Test projects | Mocking `ICurrentUser` for unit tests |
 | `Forbidden` component | `Frontend/.../features/forbidden/` | Access denied page |
-| Role-based templates | Patient detail, patient list | Show/hide actions by role |
+| Role-based templates | Patient detail | Show/hide actions by role |
 
 ### Key Concepts
 

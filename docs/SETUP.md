@@ -168,6 +168,8 @@ npm ci --prefix Frontend\Angular\Scheduling.AngularApp
 
 `npm ci` (not `npm install`) reproduces exactly what's in `package-lock.json`. Skip this and Aspire will fail to launch the SPA with errors like `ERR_MODULE_NOT_FOUND: Cannot find module '...\node_modules\cliui\index.mjs'`.
 
+The SPA loads no fonts or icons from a CDN, so there is no Google Fonts or Material Icons link to add to `index.html`. Inter and Source Serif 4 are self-hosted through `@fontsource-variable/*`, and PrimeIcons through `primeicons`; all three are imported in `src/styles.css`. Tailwind CSS v4 runs through PostCSS (`.postcssrc.json`, `@tailwindcss/postcss`), and the theme tokens are in `src/styles.css` `@theme`.
+
 ---
 
 ## 7. Run
@@ -215,7 +217,7 @@ Two things do **not** carry over into a fresh worktree:
 
 ### Windows long paths (required for the Angular SPA in worktrees)
 
-A worktree path like `.claude\worktrees\<name>\` plus Angular's deeply-nested `node_modules\@angular\material\…` can exceed Windows' 260-char `MAX_PATH`. When it does, **npm silently fails to write the deepest files** — typically some `@angular/material` `.d.ts` declarations — and the SPA build then fails with `TS7016: Could not find a declaration file for module '@angular/material/toolbar'` (plus a cascading `NG1010`). The package versions look correct; the install is just incomplete.
+A worktree path like `.claude\worktrees\<name>\` plus Angular's deeply-nested `node_modules\` paths (e.g. `node_modules\primeng\…`) can exceed Windows' 260-char `MAX_PATH`. When it does, **npm silently fails to write the deepest files** — typically some `.d.ts` declarations — and the SPA build then fails with `TS7016: Could not find a declaration file for module '<package>'` (plus a cascading `NG1010`). The package versions look correct; the install is just incomplete.
 
 Enable long-path support once so installs under deep worktree paths complete:
 
@@ -233,7 +235,7 @@ Remove-Item "$spa\node_modules" -Recurse -Force
 npm --prefix $spa ci
 ```
 
-Verify by comparing the `@angular/material` file count against the main checkout. If you'd rather not enable long paths, create the worktree at a short path instead (e.g. `git worktree add C:\w\<name>`).
+Verify by comparing the file count of `node_modules\primeng` against the main checkout. If you'd rather not enable long paths, create the worktree at a short path instead (e.g. `git worktree add C:\w\<name>`).
 
 ### Running more than one instance at once (worktree slots)
 

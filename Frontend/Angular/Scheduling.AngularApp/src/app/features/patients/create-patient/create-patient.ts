@@ -1,72 +1,53 @@
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
-import { Router } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
+import { ButtonModule } from 'primeng/button';
+import { DatePickerModule } from 'primeng/datepicker';
+import { InputTextModule } from 'primeng/inputtext';
+import { FormComponent } from '@core/forms/form-component';
+import { createOnlySource } from '@core/forms/form-source';
+import { CreatePatientRequest } from '@core/models/patient.model';
 import { PatientApi } from '@core/services/patient-api';
-import { CreatePatientRequest, CreatePatientResponse } from '@core/models/patient.model';
-import { MatFormField, MatLabel, MatError, MatFormFieldModule } from "@angular/material/form-field";
-import { MatDatepickerModule } from '@angular/material/datepicker';
-import { MatNativeDateModule } from '@angular/material/core';
-import { MatInputModule } from '@angular/material/input';
-import { HttpErrorResponse } from '@angular/common/http';
-import { NotificationService } from '@core/services/notification';
-import { MatButtonModule } from '@angular/material/button';
+import { FormErrors } from '@shared/components/form-errors/form-errors';
 
 @Component({
   selector: 'app-create-patient',
-  standalone: true,
-  imports: [MatFormField, MatLabel, MatError, ReactiveFormsModule, MatDatepickerModule, MatNativeDateModule, MatInputModule, MatButtonModule],
+  imports: [ReactiveFormsModule, RouterLink, ButtonModule, DatePickerModule, InputTextModule, FormErrors],
   templateUrl: './create-patient.html',
-  styleUrl: './create-patient.scss',
-  changeDetection: ChangeDetectionStrategy.OnPush
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class CreatePatient {
-  private patientService = inject(PatientApi);
+export class CreatePatient extends FormComponent<null, CreatePatientRequest> {
   private fb = inject(FormBuilder);
-  private notification = inject(NotificationService);
-  router = inject(Router);
+  private api = inject(PatientApi);
+  private router = inject(Router);
 
-  isSubmitting = signal(false);
-
-  form = this.fb.nonNullable.group({
+  protected readonly today = new Date();
+  protected readonly form = this.fb.nonNullable.group({
     firstName: ['', Validators.required],
     lastName: ['', Validators.required],
     email: ['', [Validators.required, Validators.email]],
-    dateOfBirth: [null as Date | null, Validators.required],
-    status: ['Active']
+    dateOfBirth: this.fb.control<Date | null>(null, Validators.required),
+    status: ['Active'],
   });
+  protected readonly source = createOnlySource((request: CreatePatientRequest) => this.api.create(request));
+  protected readonly savedMessage = 'Patient created.';
 
-  submit(): void {
-    if (this.form.invalid){
-      this.form.markAllAsTouched();
-      return;
-    }
-
-    const rawValue = this.form.getRawValue();
-    const dob = rawValue.dateOfBirth!;
-
-    const request: CreatePatientRequest = {
-      firstName: rawValue.firstName,
-      lastName: rawValue.lastName,
-      email: rawValue.email,
-      dateOfBirth: dob.toISOString().split('T')[0],
-      status: rawValue.status
-    };
-
-    this.isSubmitting.set(true);
-    this.patientService.create(request).subscribe({
-      next: (response: CreatePatientResponse) => {
-        if(response.success){
-          this.notification.success(response.message);
-          this.router.navigate(['/patients']);
-        } else {
-          this.notification.error(response.message);
-          this.isSubmitting.set(false);
-        }
-      },
-      error: (err: HttpErrorResponse) => {
-        console.log("Failed to create patient", err)
-        this.isSubmitting.set(false);
-      }
-    });
+  // The API takes the date of birth as yyyy-MM-dd.
+  protected override toPayload(): CreatePatientRequest {
+    const { dateOfBirth, ...rest } = super.toPayload() as unknown as Omit<CreatePatientRequest, 'dateOfBirth'> & { dateOfBirth: Date };
+    return { ...rest, dateOfBirth: toIsoDate(dateOfBirth) };
   }
+
+  // Mark saved before navigating, so the leave guard does not ask about the patient that was just created.
+  protected override afterSave(): void {
+    this.markSaved();
+    this.notifier.success(this.savedMessage);
+    void this.router.navigate(['/patients']);
+  }
+}
+
+/** The calendar date as picked, in local time: toISOString() would shift it a day back east of UTC. */
+function toIsoDate(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }

@@ -1,50 +1,61 @@
-import { ChangeDetectionStrategy, Component, inject, OnInit, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { MatButtonModule } from '@angular/material/button';
-import { MatFormFieldModule } from '@angular/material/form-field';
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { MatSelectModule } from '@angular/material/select';
-import { MatTableModule } from '@angular/material/table';
-import { Router } from '@angular/router';
-import { KeyValuePipe } from '@angular/common';
+import { RouterLink } from '@angular/router';
+import { ButtonModule } from 'primeng/button';
+import { SelectModule } from 'primeng/select';
+import { TableModule } from 'primeng/table';
+import { TagModule } from 'primeng/tag';
+import { EMPTY, catchError, switchMap, tap } from 'rxjs';
+import { PATIENT_STATUSES, patientStatusSeverity } from '@core/constants/patient-status';
 import { Patient } from '@core/models/patient.model';
+import { apiErrorMessages } from '@core/services/api-error';
 import { PatientApi } from '@core/services/patient-api';
+import { FormErrors } from '@shared/components/form-errors/form-errors';
 
 @Component({
   selector: 'app-patient-list',
-  standalone: true,
-  imports: [MatTableModule, MatButtonModule, MatSelectModule, MatFormFieldModule, MatProgressSpinnerModule, FormsModule, KeyValuePipe],
+  imports: [FormsModule, RouterLink, ButtonModule, SelectModule, TableModule, TagModule, FormErrors],
   templateUrl: './patient-list.html',
-  styleUrl: './patient-list.scss',
-  changeDetection: ChangeDetectionStrategy.OnPush
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class PatientList implements OnInit {
-  private patientService = inject(PatientApi)
-  router = inject(Router);
+export class PatientList {
+  private api = inject(PatientApi);
 
-  patients = signal<Patient[]>([]);
-  isLoading = signal<boolean>(true);
-  selectedStatus = '';
-  displayedColumns = ['firstName', 'lastName', 'email', 'status', 'actions'];
-  statusOptions: Record<string, string> = {
-    '' : 'All',
-    'Active' : 'Active',
-    'Suspended' :'Suspended',
-    'Deleted' : 'Deleted'
-  };
+  protected readonly patients = signal<Patient[]>([]);
+  protected readonly loading = signal(true);
+  protected readonly errors = signal<string[]>([]);
+  protected readonly status = signal('');
+  protected readonly statusOptions = [{ label: 'All', value: '' }, ...PATIENT_STATUSES.map((s) => ({ label: s, value: s }))];
+  protected readonly severity = patientStatusSeverity;
 
-  ngOnInit(): void {
-    this.loadPatients();
+  constructor() {
+    // switchMap: a new filter cancels the previous request, so a slow older response cannot win.
+    toObservable(this.status)
+      .pipe(
+        tap(() => {
+          this.loading.set(true);
+          this.errors.set([]);
+        }),
+        switchMap((status) =>
+          this.api.getAll({ status: status || undefined }).pipe(
+            catchError((error: unknown) => {
+              this.patients.set([]);
+              this.errors.set(apiErrorMessages(error));
+              this.loading.set(false);
+              return EMPTY;
+            }),
+          ),
+        ),
+        takeUntilDestroyed(),
+      )
+      .subscribe((patients) => {
+        this.patients.set(patients);
+        this.loading.set(false);
+      });
   }
 
-  loadPatients() : void {
-    this.isLoading.set(true);
-    this.patientService.getAll({ status: this.selectedStatus || undefined }).subscribe({
-      next: (patients) => {
-        this.patients.set(patients);
-        this.isLoading.set(false);
-      },
-      error: () => this.isLoading.set(false)
-    });
+  protected filter(status: string): void {
+    this.status.set(status);
   }
 }

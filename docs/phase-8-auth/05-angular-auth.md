@@ -190,6 +190,7 @@ import { Injectable, signal, computed } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable, of } from 'rxjs';
 import { tap, catchError } from 'rxjs/operators';
+import { AppRoles } from '../constants/approles';
 import { UserInfo } from '../models/user-info.model';
 import { environment } from '../../../environments/environment';
 
@@ -212,6 +213,10 @@ export class AuthService {
   user = this.currentUser.asReadonly();
   isAuthenticated = computed(() => this.currentUser() !== null);
   isLoading = this.loading.asReadonly();
+
+  // Computed role checks
+  isAdmin = computed(() => this.currentUser()?.roles.includes(AppRoles.Admin) ?? false);
+  isDoctor = computed(() => this.currentUser()?.roles.includes(AppRoles.Doctor) ?? false);
 
   constructor(private http: HttpClient) {}
 
@@ -248,7 +253,8 @@ export class AuthService {
    * The API handles the OIDC flow and redirects back to the app.
    */
   login(): void {
-    window.location.href = `${environment.schedulingApiUrl}/auth/login`;
+    const returnUrl = encodeURIComponent(window.location.origin);
+    window.location.href = `${environment.schedulingApiUrl}/auth/login?returnUrl=${returnUrl}`;
   }
 
   /**
@@ -269,6 +275,8 @@ export class AuthService {
   }
 }
 ```
+
+The live version is `Frontend/Angular/Scheduling.AngularApp/src/app/core/services/auth.ts` (the snippet drops the file's inline comments).
 
 **Signal benefits:**
 - `user()` is reactive - components automatically update when auth state changes
@@ -398,6 +406,7 @@ export const appConfig: ApplicationConfig = {
 **What changed from the existing config:**
 - `withInterceptorsFromDi()` → `withInterceptors([authInterceptor])` — the existing `withInterceptorsFromDi()` was a placeholder (no class-based interceptors exist). Replace it with `withInterceptors([...])` to register functional interceptors like `authInterceptor`
 - Added `provideAppInitializer()` to check auth state on startup
+- Later additions, in the live file: `provideRouter(routes, withComponentInputBinding())` (route params bind to component `input()`s), `providePrimeNG({ ... })` with the `SchedulingPreset` theme, `MessageService` and `ConfirmationService` (toasts and confirm dialogs), and `Notifier`. The snippet above predates them; see `Frontend/Angular/Scheduling.AngularApp/src/app/app.config.ts`.
 
 **What happens on startup:**
 1. App starts to load
@@ -426,7 +435,7 @@ import { AuthService } from '../services/auth';
  * Route guard that requires authentication
  * Redirects to login if user is not authenticated
  */
-export const authGuard: CanActivateFn = (route, state) => {
+export const authGuard: CanActivateFn = () => {
   const authService = inject(AuthService);
 
   if (authService.isAuthenticated()) {
@@ -509,6 +518,8 @@ export const routes: Routes = [
 **What changed from the existing routes:**
 - Added `authGuard` to patient routes
 
+> **Note**: The live `app.routes.ts` nests these routes under the lazy `AppLayout` parent (`path: ''`, `loadComponent`), so the navbar, toast and confirm dialog wrap every page. `patients/create` also has `canDeactivate: [unsavedChangesGuard]`. The snippet above is the flat pre-layout version; see `Frontend/Angular/Scheduling.AngularApp/src/app/app.routes.ts` or the routes snippet in doc 06.
+
 ---
 
 ## UI Integration
@@ -519,36 +530,26 @@ Show login/logout UI based on authentication state using signals in templates.
 
 ```typescript
 // Frontend/Angular/Scheduling.AngularApp/src/app/core/layout/navbar/navbar.ts
-import { Component, inject } from '@angular/core';
-import { MatButtonModule } from '@angular/material/button';
-import { MatIconModule } from '@angular/material/icon';
-import { MatMenuModule } from '@angular/material/menu';
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { MatToolbar } from '@angular/material/toolbar';
+import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { RouterLink, RouterLinkActive } from '@angular/router';
+import { MenuItem } from 'primeng/api';
+import { ButtonModule } from 'primeng/button';
+import { MenuModule } from 'primeng/menu';
+import { ProgressSpinnerModule } from 'primeng/progressspinner';
 import { AuthService } from '@core/services/auth';
+import { ViewportService } from '@core/services/viewport';
 
 @Component({
   selector: 'app-navbar',
-  standalone: true,
-  imports: [
-    RouterLink,
-    RouterLinkActive,
-    MatToolbar,
-    MatButtonModule,
-    MatIconModule,
-    MatMenuModule,
-    MatProgressSpinnerModule,
-  ],
+  imports: [RouterLink, RouterLinkActive, ButtonModule, MenuModule, ProgressSpinnerModule],
   templateUrl: './navbar.html',
-  styleUrl: './navbar.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class Navbar {
-  authService = inject(AuthService);
+  protected readonly authService = inject(AuthService);
+  protected readonly viewport = inject(ViewportService);
 
-  logout() {
-    this.authService.logout();
-  }
+  protected readonly userMenu: MenuItem[] = [{ label: 'Logout', icon: 'pi pi-sign-out', command: () => this.authService.logout() }];
 }
 ```
 
@@ -556,70 +557,68 @@ export class Navbar {
 
 ```html
 <!-- Frontend/Angular/Scheduling.AngularApp/src/app/core/layout/navbar/navbar.html -->
-<mat-toolbar color="primary">
-  @if (authService.isAuthenticated()) {
-    <a mat-button routerLink="/patients" routerLinkActive="active">Patients</a>
-  }
+<header class="border-b border-line bg-card">
+  <nav class="mx-auto flex h-14 w-full max-w-5xl min-w-0 items-center gap-2 px-4 md:px-6">
+    <span class="mr-4 font-serif text-lg font-semibold text-ink">Scheduling</span>
 
-  <span class="spacer"></span>
+    @if (authService.isAuthenticated()) {
+      <a
+        routerLink="/patients"
+        routerLinkActive="bg-accent-soft text-primary-700"
+        class="rounded-lg px-3 py-2 text-sm font-medium text-ink-muted hover:bg-subtle"
+        >Patients</a
+      >
+    }
 
-  @if (authService.isLoading()) {
-    <mat-spinner diameter="20" />
-  } @else if (authService.isAuthenticated()) {
-    <button mat-button [matMenuTriggerFor]="userMenu">
-      <mat-icon>person</mat-icon>
-      {{ authService.user()?.name }}
-      <mat-icon>arrow_drop_down</mat-icon>
-    </button>
+    <span class="flex-1"></span>
 
-    <mat-menu #userMenu="matMenu">
-      <button mat-menu-item (click)="logout()">
-        <mat-icon>logout</mat-icon>
-        Logout
-      </button>
-    </mat-menu>
-  } @else {
-    <button mat-flat-button (click)="authService.login()">Login</button>
-  }
-</mat-toolbar>
+    @if (authService.isLoading()) {
+      <p-progressspinner styleClass="!h-5 !w-5" strokeWidth="6" ariaLabel="Checking login" />
+    } @else if (authService.isAuthenticated()) {
+      <p-button
+        [label]="viewport.isMobile() ? '' : (authService.user()?.name ?? '')"
+        icon="pi pi-user"
+        iconPos="left"
+        severity="secondary"
+        [text]="true"
+        (onClick)="menu.toggle($event)"
+        [ariaLabel]="viewport.isMobile() ? 'User menu' : undefined"
+      />
+      <p-menu #menu [model]="userMenu" [popup]="true" appendTo="body" />
+    } @else {
+      <p-button label="Login" (onClick)="authService.login()" />
+    }
+  </nav>
+</header>
 ```
 
-### Navbar Styles
+The user button shows the user's name on desktop. On phones (`ViewportService.isMobile()`, the `max-width: 767.98px` query) the label is empty and the button gets `aria-label="User menu"`. On desktop the visible name is the accessible name, so `ariaLabel` is left `undefined`. The menu is a `p-menu` popup that holds the Logout item.
 
-```scss
-/* Frontend/Angular/Scheduling.AngularApp/src/app/core/layout/navbar/navbar.scss */
-.spacer {
-  flex: 1 1 auto;
-}
-```
+There is no component stylesheet for the navbar. Layout and colours are Tailwind utility classes; the colour tokens (`bg-card`, `text-ink`, `border-line`, ...) are defined once in `src/styles.css`.
 
 ### Adding the Navbar to the App
 
-Update the root component to use `<app-navbar>` instead of the default toolbar:
+The navbar is not in the root component. `App` (`src/app/app.ts`) is only a `<router-outlet />`. The shell that holds the navbar, the toast and the confirm dialog is `AppLayout`, a lazy parent route in `app.routes.ts`:
 
 ```typescript
-// Frontend/Angular/Scheduling.AngularApp/src/app/app.ts
-import { Component } from '@angular/core';
-import { RouterOutlet } from '@angular/router';
-import { Navbar } from '@core/layout/navbar/navbar';
-
+// Frontend/Angular/Scheduling.AngularApp/src/app/core/layout/app-layout/app-layout.ts
 @Component({
-  selector: 'app-root',
-  imports: [RouterOutlet, Navbar],
-  templateUrl: './app.html',
-  styleUrl: './app.scss'
+  selector: 'app-layout',
+  imports: [RouterOutlet, Navbar, ToastModule, ConfirmDialogModule],
+  template: `
+    <app-navbar />
+    <main class="mx-auto w-full max-w-5xl px-4 py-6 md:px-6">
+      <router-outlet />
+    </main>
+    <p-toast position="top-center" />
+    <p-confirmdialog />
+  `,
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class App {}
+export class AppLayout {}
 ```
 
-```html
-<!-- Frontend/Angular/Scheduling.AngularApp/src/app/app.html -->
-<app-navbar />
-
-<main class="content">
-  <router-outlet></router-outlet>
-</main>
-```
+Every page route is a child of this layout, so the navbar, toast and confirm dialog appear on all of them.
 
 ### Conditional Content in Components
 
@@ -628,82 +627,51 @@ Use role checks from `AuthService` to show or hide actions based on user roles. 
 **Component** (add `AuthService` and computed role signals):
 
 ```typescript
-// Frontend/Angular/Scheduling.AngularApp/src/app/features/patients/patient-detail/patient-detail.ts
-import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal } from '@angular/core';
-import { ActivatedRoute, Router } from '@angular/router';
-import { MatProgressSpinnerModule } from "@angular/material/progress-spinner";
-import { DatePipe } from '@angular/common';
-import { MatCardModule } from '@angular/material/card';
-import { Patient } from '@core/models/patient.model';
-import { PatientApi } from '@core/services/patient-api';
-import { MatButtonModule } from '@angular/material/button';
-import { MatIconModule } from '@angular/material/icon';
-import { NotificationService } from '@core/services/notification';
-import { AuthService } from '../../../core/services/auth';          // ← inject AuthService
-import { AppRoles } from '../../../core/constants/approles';
+// Frontend/Angular/Scheduling.AngularApp/src/app/features/patients/patient-detail/patient-detail.ts (excerpt)
+export class PatientDetail {
+  private authService = inject(AuthService);
 
-@Component({
-  selector: 'app-patient-detail',
-  standalone: true,
-  imports: [MatProgressSpinnerModule, DatePipe, MatCardModule, MatButtonModule, MatIconModule],
-  templateUrl: './patient-detail.html',
-  styleUrl: './patient-detail.scss',
-  changeDetection: ChangeDetectionStrategy.OnPush
-})
-export class PatientDetail implements OnInit {
-  private patientService = inject(PatientApi);
-  private route = inject(ActivatedRoute);
-  private notification = inject(NotificationService);
-  private authService = inject(AuthService);          // ← inject AuthService
-  router = inject(Router);
+  /** Route parameter `:id` (withComponentInputBinding). */
+  readonly id = input.required<string>();
 
-  patient = signal<Patient | null>(null);
-  isSuspended = computed(() => this.patient()!.status === 'Suspended');
-  isDeleted = computed(() => this.patient()!.status === 'Deleted');
-  isLoading = signal<boolean>(false);
+  protected readonly isSuspended = computed(() => this.patient()?.status === 'Suspended');
+  protected readonly isDeleted = computed(() => this.patient()?.status === 'Deleted');
 
   // Role-based visibility
-  canDelete = computed(() => this.authService.hasRole(AppRoles.Admin));
-  canSuspend = computed(() =>
-    this.authService.hasRole(AppRoles.Doctor) || this.authService.hasRole(AppRoles.Admin));
+  protected readonly canDelete = computed(() => this.authService.hasRole(AppRoles.Admin));
+  protected readonly canSuspend = computed(() => this.authService.hasRole(AppRoles.Doctor) || this.authService.hasRole(AppRoles.Admin));
 
-  // ... ngOnInit, loadPatient, suspend, activate, delete methods unchanged
+  protected confirmDelete(patient: Patient): void {
+    confirmDanger(
+      this.confirmation,
+      { header: 'Delete patient', message: `Delete ${patient.firstName} ${patient.lastName}?`, acceptLabel: 'Delete' },
+      () => this.run(this.api.delete(patient.id), () => void this.router.navigate(['/patients'])),
+    );
+  }
 }
 ```
 
 **Template** (wrap buttons with role checks):
 
 ```html
-<!-- Frontend/Angular/Scheduling.AngularApp/src/app/features/patients/patient-detail/patient-detail.html -->
-@if(isLoading()){
-  <mat-spinner />
-} @else if(patient(); as p) {
-  <div class="detail-header">
-    <h1>{{p.firstName}} {{p.lastName}}</h1>
-    @if(!isDeleted() && canDelete()){
-      <button mat-icon-button color="warn" (click)="delete()" aria-label="Delete patient">
-        <mat-icon>delete</mat-icon>
-      </button>
-    }
-  </div>
-
-  <mat-card>
-    <mat-card-content>
-      <p><strong>Email:</strong> {{ p.email }}</p>
-      <p><strong>Status:</strong> {{p.status}}</p>
-      <p><strong>Date of birth</strong> {{p.dateOfBirth | date}}</p>
-    </mat-card-content>
-    <mat-card-actions>
-      @if(!isDeleted() && canSuspend()){
-        <button mat-flat-button color="warn" (click)="isSuspended() ? activate() : suspend()">
-          {{isSuspended() ? 'Activate' : 'Suspend'}}
-        </button>
-      }
-      <button mat-button (click)="router.navigate(['/patients'])">Back to list</button>
-    </mat-card-actions>
-  </mat-card>
-}
+<!-- Frontend/Angular/Scheduling.AngularApp/src/app/features/patients/patient-detail/patient-detail.html (excerpt) -->
+<div class="flex flex-wrap gap-2">
+  @if (canSuspend()) {
+    <p-button
+      [label]="isSuspended() ? 'Activate' : 'Suspend'"
+      [icon]="isSuspended() ? 'pi pi-play' : 'pi pi-pause'"
+      [severity]="isSuspended() ? 'success' : 'warn'"
+      [outlined]="true"
+      (onClick)="toggleSuspension(p)"
+    />
+  }
+  @if (canDelete()) {
+    <p-button label="Delete" icon="pi pi-trash" severity="danger" [outlined]="true" (onClick)="confirmDelete(p)" />
+  }
+</div>
 ```
+
+The whole block sits inside `@if (!isDeleted())`, so a deleted patient shows no actions. Delete goes through `confirmDanger` (`core/forms/confirm.ts`) and command results go through `Notifier` toasts. The full component is in `features/patients/patient-detail/patient-detail.ts`.
 
 > **Note**: The "Create patient" button in `PatientList` doesn't need a role check — per the [role matrix](./04-api-resource-protection.md), all authenticated users (Nurse, Doctor, Admin) can create patients. The backend `UserValidator<T>` enforces this as a safety net.
 
@@ -768,7 +736,7 @@ export class PatientDetail implements OnInit {
    │   │   │
    │   │   ├─> If TRUE: allow navigation
    │   │   │
-   │   │   └─> If FALSE: authService.login('/patients')
+   │   │   └─> If FALSE: authService.login()
    │   │       │
    │   │       └─> Redirect to /auth/login
    │   │
@@ -796,13 +764,13 @@ export class PatientDetail implements OnInit {
        │
        ├─> Auth interceptor catches 401
        │   │
-       │   ├─> authService.login() (preserves current URL)
+       │   ├─> authService.login()
        │   │   │
-       │   │   └─> window.location.href = `${environment.schedulingApiUrl}/auth/login`
+       │   │   └─> window.location.href = `${environment.schedulingApiUrl}/auth/login?returnUrl=<encoded window.location.origin>`
        │   │
        │   └─> Returns EMPTY — no error propagated
        │
-       └─> User re-authenticates and returns to where they left off
+       └─> User re-authenticates and lands on the app root (`returnUrl` is the origin, not the current URL), then `/` redirects to `/patients`
 ```
 
 ### Flow 4: Logout
@@ -939,10 +907,12 @@ Frontend/Angular/Scheduling.AngularApp/src/app/
 │   ├── guards/
 │   │   └── auth.guard.ts                  # Route protection
 │   └── layout/
+│       ├── app-layout/
+│       │   └── app-layout.ts              # Shell: navbar, <p-toast>, <p-confirmdialog>
 │       └── navbar/
-│           ├── navbar.ts                  # Login/logout UI
+│           ├── navbar.ts                  # Login/logout UI (p-button, p-menu)
 │           └── navbar.html
-├── app.config.ts                           # Interceptor registration + APP_INITIALIZER
+├── app.config.ts                           # Interceptor registration + APP_INITIALIZER + PrimeNG
 └── app.routes.ts                           # Route guards applied
 ```
 

@@ -1,19 +1,9 @@
-<div class="forbidden-container">
-  <mat-card>
-    <mat-card-header>
-      <mat-icon mat-card-avatar color="warn">block</mat-icon>
-      <mat-card-title>Access Denied</mat-card-title>
-      <mat-card-subtitle>403 Forbidden</mat-card-subtitle>
-    </mat-card-header>
-    <mat-card-content>
-      <p>You do not have permission to access this page.</p>
-      <p>If you believe this is an error, contact your administrator.</p>
-    </mat-card-content>
-    <mat-card-actions>
-      <button mat-flat-button (click)="goBack()">
-        <mat-icon>arrow_back</mat-icon>
-        Back to patients
-      </button>
-    </mat-card-actions>
-  </mat-card>
-</div>
+<section class="mx-auto mt-12 flex max-w-md flex-col items-center gap-4 rounded-xl border border-line bg-card p-8 text-center shadow-soft">
+  <i class="pi pi-ban text-4xl text-red-600"></i>
+  <div>
+    <h1 class="text-2xl">Access denied</h1>
+    <p class="text-sm text-ink-muted">403 Forbidden</p>
+  </div>
+  <p>You do not have permission to access this page. If you believe this is an error, contact your administrator.</p>
+  <p-button label="Back to patients" icon="pi pi-arrow-left" routerLink="/patients" />
+</section>

@@ -362,7 +362,7 @@ This allows using `nameof(GetPatientAsync)` in `CreatedAtAction` calls.
 
 - [x] Frontend overview and architecture (framework-agnostic)
 - [x] Blazor Server with FluentUI components
-- [x] Angular with Angular Material
+- [x] Angular with PrimeNG + Tailwind CSS v4
 - [x] Vue with PrimeVue + Tailwind + TanStack Query
 - [x] Component architecture and routing
 - [x] Consuming backend APIs with typed HttpClient / Angular HttpClient / TanStack Query
@@ -373,7 +373,7 @@ This allows using `nameof(GetPatientAsync)` in `CreatedAtAction` calls.
 
 - [x] Documentation created (14 documents: 1 overview + 5 Blazor + 4 Angular + 4 Vue)
 - [ ] Blazor Server project setup with FluentUI and Aspire (deferred)
-- [x] Angular project setup with Angular Material
+- [x] Angular project setup with PrimeNG + Tailwind CSS v4
 - [x] Vue project setup with PrimeVue + Tailwind + TanStack Query
 - [x] Patient management UI — Angular (list, detail, suspend, activate, delete)
 - [~] Patient management UI — Vue (list with status filter, detail, create form)
@@ -398,7 +398,7 @@ This allows using `nameof(GetPatientAsync)` in `CreatedAtAction` calls.
 
 1. **Three-track approach** - Blazor Server, Angular, and Vue, same topics mirrored against the same APIs. Building more than one enables BFF pattern in Phase 9
 2. **FluentUI for Blazor** - Microsoft's component library for Blazor Server
-3. **Angular Material for Angular** - Google's component library for Angular
+3. **PrimeNG for Angular** - same component family as the Vue track's PrimeVue and the Planner app; Tailwind for layout and theme tokens
 4. **PrimeVue + Tailwind for Vue** - PrimeVue 4 components with Tailwind CSS v4 utilities (cssLayer integration)
 5. **Typed HttpClient** - Blazor uses typed HttpClient with Aspire service discovery
 6. **Signals for Angular state** - Angular uses signals instead of BehaviorSubject for state management
@@ -413,7 +413,7 @@ This allows using `nameof(GetPatientAsync)` in `CreatedAtAction` calls.
 - `phase-7-frontend/blazor/03-blazor-consuming-apis.md` - Typed HttpClient, service discovery
 - `phase-7-frontend/blazor/04-blazor-state-management.md` - Component state, scoped services
 - `phase-7-frontend/blazor/05-blazor-forms-and-validation.md` - EditForm, FluentValidation
-- `phase-7-frontend/angular/01-angular-project-setup.md` - Angular CLI + Material
+- `phase-7-frontend/angular/01-angular-project-setup.md` - Angular CLI + PrimeNG + Tailwind
 - `phase-7-frontend/angular/02-angular-consuming-apis.md` - HttpClient, RxJS
 - `phase-7-frontend/angular/03-angular-components-and-routing.md` - Standalone components, Router
 - `phase-7-frontend/angular/04-angular-forms-and-validation.md` - Reactive Forms, validation

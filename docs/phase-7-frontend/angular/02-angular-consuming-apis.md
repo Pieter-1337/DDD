@@ -2,7 +2,7 @@
 
 ## Overview
 
-This document covers how Angular applications consume backend APIs using HttpClient, including service architecture, RxJS patterns, CORS configuration, and error handling strategies. We'll implement the Patient API service that communicates with the Scheduling.WebApi.
+This document covers how Angular applications consume backend APIs using HttpClient, including service architecture, RxJS patterns, CORS configuration, the auth interceptor, and error handling. We'll implement the Patient API service that communicates with the Scheduling.WebApi.
 
 ---
 
@@ -17,20 +17,48 @@ Angular uses the `HttpClient` service from `@angular/common/http` to make HTTP r
 
 ### HttpClient Setup
 
-The `HttpClient` is provided in `app.config.ts`:
+The `HttpClient` is provided in `app.config.ts` (`src/app/app.config.ts`):
 
 ```typescript
-import { provideHttpClient, withInterceptorsFromDi } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 
 export const appConfig: ApplicationConfig = {
   providers: [
-    provideHttpClient(withInterceptorsFromDi()),
+    provideHttpClient(withInterceptors([authInterceptor])),
     // ... other providers
   ]
 };
 ```
 
-`withInterceptorsFromDi()` tells Angular to pick up HTTP interceptors registered via the DI container (e.g. auth token headers, logging). Without it, `provideHttpClient()` only supports functional interceptors defined inline with `withInterceptors()`. We include it here so class-based interceptors can be added later without changing `app.config.ts`.
+`withInterceptors([...])` registers functional interceptors. This project uses one, `authInterceptor`, described below. Class-based interceptors (`withInterceptorsFromDi()`) are not used here; add a functional interceptor to the array when you need another one.
+
+### Auth Interceptor
+
+**File**: `src/app/core/interceptors/auth.interceptor.ts` (trimmed)
+
+```typescript
+export const authInterceptor: HttpInterceptorFn = (req, next) => {
+  const authService = inject(AuthService);
+
+  const authReq = req.clone({
+    withCredentials: true,
+    setHeaders: { 'X-Requested-With': 'XMLHttpRequest' }
+  });
+
+  return next(authReq).pipe(
+    catchError((error: HttpErrorResponse) => {
+      if (error.status === 401) {
+        authService.login();
+        return EMPTY;
+      }
+      return throwError(() => error);
+    }));
+};
+```
+
+- Every request sends cookies (`withCredentials`) and the `X-Requested-With` header. The API then answers 401 for AJAX calls instead of redirecting to IdentityServer, which would fail under CORS.
+- A 401 starts the login redirect and cancels the request (`EMPTY`), so the caller never sees it.
+- Other errors, including 403, go to the caller unchanged. Components turn them into messages (see "Showing API Errors" below).
 
 ---
 
@@ -71,7 +99,7 @@ export interface Patient {
   lastName: string;
   email: string;
   dateOfBirth: string;  // ISO 8601 date string
-  status: string;       // "Active" | "Suspended"
+  status: string;       // "Active" | "Suspended" | "Deleted"
 }
 
 /**
@@ -110,14 +138,15 @@ export interface PatientFilterParams {
 
 ### Generate Files
 
-Generate the service files from the Angular CLI (run from the `Scheduling.AngularApp/` root):
+Generate the API service from the Angular CLI (run from the `Scheduling.AngularApp/` root):
 
 ```bash
 ng generate service core/services/patient-api
-ng generate service core/services/notification
 ```
 
-This scaffolds each service's `.ts` file with the `@Injectable({ providedIn: 'root' })` decorator. The model file (`patient.model.ts`) is created manually since it only contains TypeScript interfaces. `NotificationService` wraps `MatSnackBar` so components can show success/error toasts with a single call.
+This scaffolds the service's `.ts` file with the `@Injectable({ providedIn: 'root' })` decorator. The model file (`patient.model.ts`) is created manually since it only contains TypeScript interfaces.
+
+The notification helper is not generated. `Notifier` (`src/app/core/services/notifier.ts`) is written by hand and listed in the `providers` of `app.config.ts` (see "Notifier" below). If you generate it with the CLI, the generator adds `providedIn: 'root'` instead of the `@Injectable()` form the project uses, so replace the decorator with the project's version.
 
 ---
 
@@ -128,31 +157,20 @@ Services in Angular are singletons that encapsulate API communication logic.
 **File**: `src/app/core/services/patient-api.ts`
 
 ```typescript
-import { Injectable, inject } from '@angular/core';
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { Observable } from 'rxjs';
-import {
-  Patient,
-  CreatePatientRequest,
-  CreatePatientResponse,
-  PatientFilterParams
-} from '@core/models/patient.model';
-import { SuccessOrFailureResponse } from '@shared/models/success-or-failure-response.model';
+import { inject, Injectable } from '@angular/core';
+import { CreatePatientRequest, CreatePatientResponse, Patient, PatientFilterParams } from '@core/models/patient.model';
 import { environment } from '@env/environment';
+import { SuccessOrFailureResponse } from '@shared/models/success-or-failure-response.model';
+import { Observable } from 'rxjs';
 
-/**
- * Service for managing patient data via Scheduling.WebApi
- */
-@Injectable({ providedIn: 'root' })
+@Injectable({
+  providedIn: 'root',
+})
 export class PatientApi {
   private http = inject(HttpClient);
   private baseUrl = `${environment.schedulingApiUrl}/api/patients`;
 
-  /**
-   * Get all patients with optional filtering
-   * @param params Optional filter parameters (e.g., status)
-   * @returns Observable of patient array
-   */
   getAll(params?: PatientFilterParams): Observable<Patient[]> {
     let httpParams = new HttpParams();
 
@@ -163,52 +181,29 @@ export class PatientApi {
     return this.http.get<Patient[]>(this.baseUrl, { params: httpParams });
   }
 
-  /**
-   * Get a single patient by ID
-   * @param id Patient ID (GUID)
-   * @returns Observable of patient
-   */
   getById(id: string): Observable<Patient> {
     return this.http.get<Patient>(`${this.baseUrl}/${id}`);
   }
 
-  /**
-   * Create a new patient
-   * @param request Patient creation data
-   * @returns Observable of creation response
-   */
   create(request: CreatePatientRequest): Observable<CreatePatientResponse> {
     return this.http.post<CreatePatientResponse>(this.baseUrl, request);
   }
 
-  /**
-   * Suspend a patient (change status to Suspended)
-   * @param id Patient ID
-   * @returns Observable of success/failure response
-   */
   suspend(id: string): Observable<SuccessOrFailureResponse> {
     return this.http.post<SuccessOrFailureResponse>(`${this.baseUrl}/${id}/suspend`, null);
   }
 
-  /**
-   * Activate a patient (change status to Active)
-   * @param id Patient ID
-   * @returns Observable of success/failure response
-   */
   activate(id: string): Observable<SuccessOrFailureResponse> {
     return this.http.post<SuccessOrFailureResponse>(`${this.baseUrl}/${id}/activate`, null);
   }
 
-  /**
-   * Delete a patient (soft delete)
-   * @param id Patient ID
-   * @returns Observable of success/failure response
-   */
   delete(id: string): Observable<SuccessOrFailureResponse> {
     return this.http.delete<SuccessOrFailureResponse>(`${this.baseUrl}/${id}`);
   }
 }
 ```
+
+The real file has a JSDoc comment on each method; the snippet omits them.
 
 **Design Decisions**:
 - Use `inject()` function instead of constructor injection (Angular 14+ style)
@@ -269,18 +264,17 @@ HTTP observables auto-complete after one emission, so they don't leak. For long-
 
 **Pattern 1: Signal (Recommended)**
 ```typescript
-export class PatientList implements OnInit {
-  patients = signal<Patient[]>([]);
+export class PatientList {
+  private api = inject(PatientApi);
+  protected readonly patients = signal<Patient[]>([]);
 
-  ngOnInit() {
-    this.patientApi.getAll().subscribe(
-      patients => this.patients.set(patients)
-    );
+  constructor() {
+    this.api.getAll().subscribe(patients => this.patients.set(patients));
   }
 }
 ```
 
-Signals are the modern Angular 17+ approach and work naturally with the `@if` / `@for` control flow used throughout this project.
+Signals are the modern Angular 17+ approach and work naturally with the `@if` / `@for` control flow used throughout this project. Components are `ChangeDetectionStrategy.OnPush` and the app runs zoneless, so a signal is what tells the view to update.
 
 **Pattern 2: Async Pipe (Legacy)**
 ```typescript
@@ -288,12 +282,12 @@ Signals are the modern Angular 17+ approach and work naturally with the `@if` / 
 patients$ = this.patientApi.getAll();
 
 // Template
-<div *ngFor="let patient of patients$ | async">
-  {{ patient.firstName }}
-</div>
+@for (patient of patients$ | async; track patient.id) {
+  <div>{{ patient.firstName }}</div>
+}
 ```
 
-The async pipe was the go-to pattern before signals. It auto-subscribes/unsubscribes in the template, but requires `| async` on every binding and `*ngIf` wrappers to unwrap values — signals are simpler.
+The async pipe was the go-to pattern before signals. It auto-subscribes/unsubscribes in the template, but requires `| async` on every binding — signals are simpler.
 
 ---
 
@@ -312,29 +306,34 @@ The async pipe was the go-to pattern before signals. It auto-subscribes/unsubscr
 Add CORS policy in `Program.cs` for both `Scheduling.WebApi` and `Billing.WebApi`:
 
 ```csharp
-// Add CORS policy
+// Origins come from configuration (Cors:AllowedOrigins in appsettings.json)
+var corsOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
+    ?? ["https://localhost:7003", "https://localhost:7004", "https://localhost:7010"];
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("Spa", policy => policy
-        .WithOrigins("https://localhost:7003")
+        .WithOrigins(corsOrigins)
         .AllowAnyHeader()
-        .AllowAnyMethod());
+        .AllowAnyMethod()
+        .AllowCredentials());
 });
 
 // ... other service registrations
 
 var app = builder.Build();
 
-// Apply CORS middleware (before UseAuthorization)
+// Apply CORS middleware (before UseAuthentication / UseAuthorization)
 app.UseCors("Spa");
 
 // ... other middleware
 ```
 
 **Key Points**:
-- `WithOrigins("https://localhost:7003")` — Allow requests from Angular dev server
+- `WithOrigins(corsOrigins)` — Allow requests from the Angular origins (`https://localhost:7003` is the Aspire port)
 - `AllowAnyHeader()` — Allow all HTTP headers (Authorization, Content-Type, etc.)
 - `AllowAnyMethod()` — Allow all HTTP methods (GET, POST, PUT, DELETE)
+- `AllowCredentials()` — Required. The interceptor sends `withCredentials: true`, and the browser only accepts cookies on a cross-origin response that allows credentials. Note that `AllowCredentials()` cannot be combined with `AllowAnyOrigin()`, which is one more reason to list origins
 - `UseCors()` must be called **before** `UseAuthorization()` in the middleware pipeline
 - Apply this configuration to **both** `Scheduling.WebApi` and `Billing.WebApi`
 
@@ -347,7 +346,7 @@ app.UseCors("Spa");
 5. Verify:
    - No CORS errors in console
    - Network tab shows successful responses
-   - Response headers include `Access-Control-Allow-Origin: https://localhost:7003`
+   - Response headers include `Access-Control-Allow-Origin: https://localhost:7003` and `Access-Control-Allow-Credentials: true`
 
 ---
 
@@ -416,92 +415,109 @@ Understanding the differences helps when working in both ecosystems:
 | **Registration** | `builder.Services.AddHttpClient<T>()` | `provideHttpClient()` in `app.config.ts` |
 | **Base URL** | Aspire service discovery / configuration | Environment config + CORS (dev) / environment (prod) |
 | **CORS** | No issues (server-to-server) | CORS configured on backend |
-| **Error Handling** | try/catch | `catchError` operator |
+| **Error Handling** | try/catch | `catchError` operator or the `error` callback of `subscribe` |
 | **Serialization** | System.Text.Json (automatic) | Automatic JSON parsing |
 | **Streaming** | `IAsyncEnumerable<T>` | Observables support streaming naturally |
 | **Cancellation** | `CancellationToken` | `takeUntil()` operator or unsubscribe |
-| **Testing** | Mock with Moq | Mock with Jasmine/Jest spies |
+| **Testing** | Mock with Moq | Mock with Vitest `vi.fn()` (the project's test runner) |
 
 **Key Insight**: Blazor's `Task` is eager (starts immediately), while Angular's `Observable` is lazy (starts on subscribe). This makes Observables more composable but requires explicit subscription.
 
 ---
 
-## Notification Service
+## Notifier and API Errors
 
 ### Centralised User Feedback
 
-Instead of repeating `MatSnackBar` configuration in every component, create a thin wrapper:
+Components show toasts through one wrapper instead of configuring PrimeNG's `MessageService` in each place.
 
-**File**: `src/app/core/services/notification.ts`
+**File**: `src/app/core/services/notifier.ts`
 
 ```typescript
-import { inject, Injectable } from '@angular/core';
-import { MatSnackBar } from '@angular/material/snack-bar';
+import { Injectable, inject } from '@angular/core';
+import { MessageService } from 'primeng/api';
 
-@Injectable({ providedIn: 'root' })
-export class NotificationService {
-  private snackbar = inject(MatSnackBar);
+/** Toasts (PrimeNG MessageService); `<p-toast>` lives in the app shell. */
+@Injectable()
+export class Notifier {
+  private messages = inject(MessageService);
 
-  success(message: string): void {
-    this.snackbar.open(message, 'Close', { duration: 3000, panelClass: 'snackbar-success' });
+  success(detail: string): void {
+    this.messages.add({ severity: 'success', summary: 'Done', detail, life: 3000 });
   }
 
-  error(message: string): void {
-    this.snackbar.open(message, 'Close', { duration: 5000, panelClass: 'snackbar-error' });
+  error(detail: string): void {
+    this.messages.add({ severity: 'error', summary: 'Failed', detail, life: 6000 });
   }
 }
 ```
 
-Components inject `NotificationService` and call `success()` or `error()` — no repeated config.
+Components inject `Notifier` and call `success()` or `error()` — no repeated config. `Notifier` is `@Injectable()` without `providedIn`: it is provided once in `app.config.ts` (`providers: [..., Notifier]`), next to `MessageService`.
 
-> **Production note:** For this learning project we call `NotificationService` manually in each HTTP callback. In a production app you would typically move this logic into an `HttpInterceptor` that catches error responses globally, maps status codes to user-friendly messages, and shows the notification automatically — keeping components free of error-handling boilerplate.
+`<p-toast>` and `<p-confirmdialog>` are not in each page. They sit once in the lazy `AppLayout` shell (`src/app/core/layout/app-layout/app-layout.ts`), which every page route is a child of.
 
-### Displaying Errors in Component
+### Showing API Errors
+
+The backend returns failures as `ValidationErrorWrapper` bodies: `{ errors: [{ code, message }] }`. The wrapper answers 400 by default, and 403 for `ERR_FORBIDDEN`. `apiErrorMessages()` turns any thrown error into the list of messages to show.
+
+**File**: `src/app/core/services/api-error.ts` (behaviour)
+
+- Status 0 (server not reachable) gives `NETWORK_ERROR_MESSAGE`.
+- Any `HttpErrorResponse` whose body has an `errors` array is read, whatever its status. The code does not check the status. Each `code` is looked up in `API_ERROR_MESSAGES` (`core/constants/api-error-messages.ts`). A code without a UI text shows the server's `message`. Duplicates are removed.
+- Anything else gives `FALLBACK_ERROR_MESSAGE`.
+
+This backend does not produce 409, so the code does not list it. The body shape is the test, so a new status that uses the wrapper works without a code change.
+
+Two things the code does not do: a 401 never reaches `apiErrorMessages()` (the interceptor handles it), and a 500 shows the fallback text, not the server's message.
 
 ```typescript
-export class PatientList implements OnInit {
-  patients = signal<Patient[]>([]);
-  errorMessage = signal<string>('');
-  isLoading = signal<boolean>(false);
+apiErrorMessages(error)   // e.g. ['You do not have permission to do this.']
+```
 
-  ngOnInit() {
-    this.loadPatients();
-  }
+Keep the UI texts in `API_ERROR_MESSAGES` only where the server message is not fit for the screen. A new error code needs no code change if its server message is acceptable.
 
-  loadPatients() {
-    this.isLoading.set(true);
-    this.errorMessage.set('');
+### Displaying Errors in a Component
 
-    this.patientApi.getAll().subscribe({
-      next: patients => {
+Keep the errors in a signal and render them with `<app-form-errors>` (`src/app/shared/components/form-errors/form-errors.ts`). It renders nothing while the list is empty; otherwise it wraps a plain `<ul>` in a `<div role="alert">`.
+
+A minimal load with a `subscribe` callback. The live `PatientList` uses a `toObservable()` + `switchMap` stream instead (doc 03), so a filter change cancels the older request:
+
+```typescript
+export class PatientsExample {
+  private api = inject(PatientApi);
+
+  protected readonly patients = signal<Patient[]>([]);
+  protected readonly loading = signal(true);
+  protected readonly errors = signal<string[]>([]);
+
+  load(): void {
+    this.loading.set(true);
+    this.errors.set([]);
+    this.api.getAll().subscribe({
+      next: (patients) => {
         this.patients.set(patients);
-        this.isLoading.set(false);
+        this.loading.set(false);
       },
-      error: (error: Error) => {
-        this.errorMessage.set(error.message);
-        this.isLoading.set(false);
-      }
+      error: (error: unknown) => {
+        this.loading.set(false);
+        this.errors.set(apiErrorMessages(error));
+      },
     });
   }
 }
 ```
 
-**Template**:
 ```html
-<div *ngIf="errorMessage()" class="alert alert-danger">
-  {{ errorMessage() }}
-</div>
-
-<div *ngIf="isLoading()">Loading...</div>
-
-<div *ngIf="!isLoading() && patients().length === 0">
-  No patients found.
-</div>
+<app-form-errors [messages]="errors()" />
 ```
 
-### Global Error Interceptor (Advanced)
+Errors from a command (a `SuccessOrFailureResponse` with `success: false`) go through `Notifier.error(response.message)` instead, as in `patient-detail.ts`.
 
-For cross-cutting concerns like authentication or logging:
+> **Production note:** For this learning project, each component handles its own errors. A production app would often move the mapping into an interceptor, so components only handle the success path.
+
+### Global Error Interceptor (Illustration)
+
+Interceptors are a good place for cross-cutting logging. This is not in the project; it shows the shape of a second functional interceptor, which you would add to the `withInterceptors([...])` array:
 
 ```typescript
 import { HttpInterceptorFn } from '@angular/common/http';
@@ -510,157 +526,26 @@ import { catchError } from 'rxjs/operators';
 export const errorInterceptor: HttpInterceptorFn = (req, next) => {
   return next(req).pipe(
     catchError(error => {
-      // Log all errors to monitoring service
       console.error('Global error:', error);
-
-      // Re-throw to let component handle it
       throw error;
     })
   );
 };
 
-// Register in app.config.ts
-export const appConfig: ApplicationConfig = {
-  providers: [
-    provideHttpClient(
-      withInterceptors([errorInterceptor])
-    ),
-  ]
-};
+// app.config.ts
+provideHttpClient(withInterceptors([authInterceptor, errorInterceptor]))
 ```
 
 ---
 
 ## Complete Example: Patient List Component
 
-Putting it all together:
+The working component is `src/app/features/patients/patient-list/patient-list.ts`, shown in full in [03-angular-components-and-routing.md](./03-angular-components-and-routing.md#patient-list-component). The parts that matter for API consumption are:
 
-**File**: `src/app/features/patients/patient-list/patient-list.ts`
-
-```typescript
-import { Component, OnInit, inject, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
-import { PatientApi } from '@core/services/patient-api';
-import { Patient } from '@core/models/patient.model';
-
-@Component({
-  selector: 'app-patient-list',
-  standalone: true,
-  imports: [CommonModule],
-  templateUrl: './patient-list.html',
-  styleUrl: './patient-list.scss',
-})
-export class PatientList implements OnInit {
-  private patientApi = inject(PatientApi);
-
-  patients = signal<Patient[]>([]);
-  errorMessage = signal<string>('');
-  isLoading = signal<boolean>(false);
-
-  ngOnInit() {
-    this.loadPatients();
-  }
-
-  loadPatients() {
-    this.isLoading.set(true);
-    this.errorMessage.set('');
-
-    this.patientApi.getAll().subscribe({
-      next: patients => {
-        this.patients.set(patients);
-        this.isLoading.set(false);
-      },
-      error: (error: Error) => {
-        this.errorMessage.set(error.message);
-        this.isLoading.set(false);
-      }
-    });
-  }
-
-  suspendPatient(id: string) {
-    if (!confirm('Are you sure you want to suspend this patient?')) {
-      return;
-    }
-
-    this.patientApi.suspend(id).subscribe({
-      next: () => this.loadPatients(),
-      error: (error: Error) => this.errorMessage.set(error.message)
-    });
-  }
-
-  activatePatient(id: string) {
-    this.patientApi.activate(id).subscribe({
-      next: () => this.loadPatients(),
-      error: (error: Error) => this.errorMessage.set(error.message)
-    });
-  }
-}
-```
-
-**File**: `src/app/features/patients/patient-list/patient-list.html`
-
-```html
-<div class="container">
-  <h2>Patients</h2>
-
-  <div *ngIf="errorMessage()" class="alert alert-danger">
-    {{ errorMessage() }}
-  </div>
-
-  <div *ngIf="isLoading()">
-    <p>Loading patients...</p>
-  </div>
-
-  <table *ngIf="!isLoading() && patients().length > 0" class="table">
-    <thead>
-      <tr>
-        <th>Name</th>
-        <th>Email</th>
-        <th>Date of Birth</th>
-        <th>Status</th>
-        <th>Actions</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr *ngFor="let patient of patients()">
-        <td>{{ patient.firstName }} {{ patient.lastName }}</td>
-        <td>{{ patient.email }}</td>
-        <td>{{ patient.dateOfBirth | date }}</td>
-        <td>
-          <span [class]="'badge bg-' + (patient.status === 'Active' ? 'success' : 'secondary')">
-            {{ patient.status }}
-          </span>
-        </td>
-        <td>
-          <button
-            *ngIf="patient.status === 'Active'"
-            (click)="suspendPatient(patient.id)"
-            class="btn btn-sm btn-warning">
-            Suspend
-          </button>
-          <button
-            *ngIf="patient.status === 'Suspended'"
-            (click)="activatePatient(patient.id)"
-            class="btn btn-sm btn-success">
-            Activate
-          </button>
-        </td>
-      </tr>
-    </tbody>
-  </table>
-
-  <div *ngIf="!isLoading() && patients().length === 0">
-    <p>No patients found.</p>
-  </div>
-</div>
-```
-
-**File**: `src/app/features/patients/patient-list/patient-list.scss`
-
-```scss
-.container { padding: 2rem; }
-.alert { margin-bottom: 1rem; }
-```
+- `PatientApi` is injected with `inject()`, not a constructor parameter.
+- The loading flag and the error list are signals; the template reads them with `loading()` and `errors()`.
+- Each request sets the loading flag, subscribes, and maps the error with `apiErrorMessages()`.
+- Filtering calls the API again with a new `status` parameter. It does not filter the array on the client.
 
 ---
 
@@ -670,18 +555,18 @@ export class PatientList implements OnInit {
 - [ ] PatientApi created with all CRUD methods
 - [ ] All service methods return `Observable<T>`
 - [ ] `inject()` function used instead of constructor injection
+- [ ] `authInterceptor` registered with `provideHttpClient(withInterceptors([...]))`
 - [ ] CORS configured on backend APIs (`Program.cs`)
 - [ ] GetAll works with and without status filter
 - [ ] GetById returns patient data
 - [ ] Create posts data and returns response with validation errors
 - [ ] Suspend and Activate call correct endpoints
-- [ ] Error handling implemented with `catchError`
-- [ ] NotificationService created for reusable snackbar feedback
+- [ ] API errors shown through `apiErrorMessages()` and `<app-form-errors>`
+- [ ] `Notifier` provided in `app.config.ts` and used for toasts
 - [ ] Environment files configured for dev/prod
 - [ ] Signals used in component for reactive state
 - [ ] Loading and error states displayed in UI
 - [ ] API requests succeed without CORS errors in browser console
-- [ ] No CORS errors in browser console
 
 ---
 

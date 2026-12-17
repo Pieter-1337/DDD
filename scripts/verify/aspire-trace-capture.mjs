@@ -9,6 +9,7 @@
 //   DASHBOARD_TOKEN  the t=... value from the AppHost "Login to the dashboard" line
 //   OUT              screenshot path (default ./aspire-traces.png)
 //   HEADED           "1" to show the browser
+//   CHANNEL          browser channel (default "chrome"; "" for Playwright's Chromium)
 //   PLAYWRIGHT_MODULE  abs path / file URL to playwright pkg if not locally installed
 //
 // Usage: see bff-login-create-patient.mjs header for the PLAYWRIGHT_MODULE pattern.
@@ -27,7 +28,9 @@ const OUT = process.env.OUT ?? 'aspire-traces.png';
 const HEADED = process.env.HEADED === '1';
 const log = (...a) => console.log('[aspire-trace]', ...a);
 
-const browser = await chromium.launch({ headless: !HEADED, slowMo: HEADED ? 200 : 0 });
+// The installed Chrome by default: Playwright's own Chromium is often not downloaded.
+const CHANNEL = process.env.CHANNEL ?? 'chrome';
+const browser = await chromium.launch({ headless: !HEADED, slowMo: HEADED ? 200 : 0, ...(CHANNEL ? { channel: CHANNEL } : {}) });
 const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
 const page = await ctx.newPage();
 let code = 0;
