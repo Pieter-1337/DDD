@@ -1,0 +1,31 @@
+scripts/verify/README.md
+  s_7882ffd209e027::t_053797c1a1e61b 21,23-24
+docs/phase-8-auth/06-user-context-and-authorization.md
+  s_7882ffd209e027::t_3c79ae86db9eed 1023
+scripts/verify/ui-walkthrough.mjs
+  s_7882ffd209e027::t_053797c1a1e61b 24,30-31,44-45,84-86,98,100-107,132-138,140
+Frontend/Angular/Scheduling.AngularApp/src/app/core/forms/form-component.ts
+  s_7882ffd209e027::t_1442d3ca405d19 144-146
+docs/phase-7-frontend/angular/03-angular-components-and-routing.md
+  s_7882ffd209e027::t_3c79ae86db9eed 381
+docs/phase-7-frontend/angular/04-angular-forms-and-validation.md
+  s_7882ffd209e027::t_3c79ae86db9eed 444
+Frontend/Angular/Scheduling.AngularApp/src/app/core/forms/form-component.spec.ts
+  s_7882ffd209e027::t_1442d3ca405d19 165-179
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2e0f099760980ec002f9bed25b454e47b62d8561",
+  "prompts": {},
+  "sessions": {
+    "s_7882ffd209e027": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "214b2f61-247b-4222-aab3-8072cec31e31",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pieter Bracke <pieter.bracke@euri.com>"
+    }
+  }
+}
