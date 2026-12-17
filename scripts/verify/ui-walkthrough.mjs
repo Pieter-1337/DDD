@@ -21,7 +21,7 @@
 // Env:
 //   STATE              storageState JSON with the login cookie (required)
 //   APP                SPA url (default https://localhost:7003; slot N: 7003 + 100*(N-1))
-//   OUT_DIR            screenshot folder (default <temp>/ddd-ui-walkthrough; they show real names)
+//   OUT_DIR            screenshot folder (default <temp>/ddd-ui-walkthrough-<timestamp>; they show real names)
 //   HEADED             "1" to watch it
 //   CHANNEL            browser channel (default "chrome", the installed Chrome; "" for Playwright's Chromium)
 //   PLAYWRIGHT_MODULE  abs path / file URL to the playwright package if it is not installed locally
@@ -42,7 +42,8 @@ const STATE = process.env.STATE;
 if (!STATE) throw new Error('STATE is required: save the login cookie with bff-login-create-patient.mjs (STATE_OUT) first');
 const APP = process.env.APP ?? 'https://localhost:7003';
 // Screenshots show real names: default to the temp folder, outside the repo.
-const OUT_DIR = process.env.OUT_DIR ?? join(tmpdir(), 'ddd-ui-walkthrough');
+// A folder per run, so parallel runs (worktree slots) do not overwrite each other's screenshots.
+const OUT_DIR = process.env.OUT_DIR ?? join(tmpdir(), `ddd-ui-walkthrough-${new Date().toISOString().replace(/[:.]/g, '-')}`);
 const HEADED = process.env.HEADED === '1';
 const CHANNEL = process.env.CHANNEL ?? 'chrome';
 mkdirSync(OUT_DIR, { recursive: true });
@@ -76,9 +77,11 @@ async function walk(name, viewport) {
   check(await noSidewaysScroll(), 'the list page does not scroll sideways');
   await shot('01-list');
   await page.locator('p-select').first().click();
-  const filtered = page.waitForResponse((r) => r.url().includes('/api/patients?status=Suspended'));
-  await page.getByRole('option', { name: 'Suspended' }).click();
-  await filtered;
+  // Wait and click together, so a failing click cannot leave the wait as an unhandled rejection.
+  await Promise.all([
+    page.waitForResponse((r) => r.url().includes('/api/patients?status=Suspended')),
+    page.getByRole('option', { name: 'Suspended' }).click(),
+  ]);
   await page.waitForTimeout(300);
   const tags = await page.locator('p-table tbody p-tag').allInnerTexts();
   // Not vacuous on an empty result: then the table must say so.
@@ -86,9 +89,10 @@ async function walk(name, viewport) {
   check(filterOk, 'the status filter shows only Suspended patients (or the empty message)');
   await shot('02-filter');
   await page.locator('p-select').first().click();
-  const all = page.waitForResponse((r) => r.url().endsWith('/api/patients'));
-  await page.getByRole('option', { name: 'All' }).click();
-  await all;
+  await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith('/api/patients')),
+    page.getByRole('option', { name: 'All' }).click(),
+  ]);
 
   // Detail and delete confirmation.
   await page.locator('p-table tbody tr a').first().click();
