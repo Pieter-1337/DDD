@@ -1,0 +1,36 @@
+Core/Scheduling/Scheduling.Infrastructure/Persistence/SchedulingDbContext.cs
+  s_7882ffd209e027::t_e1fa90d65082ea 9-14,31
+Core/Billing/Billing.Infrastructure/Persistence/BillingDbContext.cs
+  s_7882ffd209e027::t_e1fa90d65082ea 9-14,31
+  s_7882ffd209e027::t_4de02723a6845c 29-30
+BuildingBlocks/BuildingBlocks.Application/BuildingBlocksServiceCollectionExtensions.cs
+  s_7882ffd209e027::t_6c168b5e54ed5f 47-52
+WebApplications/Scheduling.WebApi/Program.cs
+  s_7882ffd209e027::t_e1fa90d65082ea 54
+ServiceDefaults/Extensions.cs
+  s_7882ffd209e027::t_d16414cb1a426e 59,76-77
+WebApplications/Billing.WebApi/Program.cs
+  s_7882ffd209e027::t_e1fa90d65082ea 54
+BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/WolverineExtensions.cs
+  s_7882ffd209e027::t_52d0bdc76d8ecd 218-219
+BuildingBlocks/BuildingBlocks.Tests/TransactionBehaviorTests.cs
+  s_7882ffd209e027::t_0884eb52b98ac1 242,244-246
+Frontend/Vue/Scheduling.VueApp/src/core/api/patient-api.ts
+  s_7882ffd209e027::t_8794cd9cac39a1 16-17,62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "65c9b364b8b9e79cbb3b6ea931976859b9fe7a08",
+  "prompts": {},
+  "sessions": {
+    "s_7882ffd209e027": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "214b2f61-247b-4222-aab3-8072cec31e31",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pieter Bracke <pieter.bracke@euri.com>"
+    }
+  }
+}
