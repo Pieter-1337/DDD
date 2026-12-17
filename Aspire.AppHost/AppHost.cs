@@ -59,6 +59,9 @@ builder.ApplySlotOverrides(slot, identityApi, schedulingApi, billingApi);
 
 // Angular SPA.
 builder.AddJavaScriptApp("angularapp", "../Frontend/Angular/Scheduling.AngularApp", "start-aspire")
+    // --no-save: the installer must not rewrite package-lock.json (a second npm install flips dev/peer
+    // markers on optional packages). Lockfile changes come only from a deliberate npm install.
+    .WithNpm(install: true, installCommand: "install", installArgs: ["--no-save"])
     .WithReference(schedulingApi)
     .WithReference(billingApi)
     .WithReference(identityApi)
@@ -67,6 +70,7 @@ builder.AddJavaScriptApp("angularapp", "../Frontend/Angular/Scheduling.AngularAp
 
 // Vue SPA.
 builder.AddJavaScriptApp("vueapp", "../Frontend/Vue/Scheduling.VueApp", "start-aspire")
+    .WithNpm(install: true, installCommand: "install", installArgs: ["--no-save"]) // see angularapp
     .WithReference(schedulingApi)
     .WithReference(billingApi)
     .WithReference(identityApi)
