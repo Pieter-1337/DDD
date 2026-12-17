@@ -180,7 +180,8 @@ public class <Aggregate>CreatedIntegrationEventHandler
 ```
 
 **Idempotency is your responsibility.** Delivery is at-least-once — the same event may arrive twice.
-Guard the command/handler (e.g. check existence by natural key before creating) so reprocessing is safe.
+Guard the command/handler: check the natural key first and return the existing row as success, not a validation error.
+Back the check with a unique index on that key. Two deliveries can race past the check; the losing insert then fails and the retry finds the existing row.
 Failures bubble up and hit the configured retry/dead-letter policy.
 
 ## Part D — Register the consumer (consuming WebApi `Program.cs`)

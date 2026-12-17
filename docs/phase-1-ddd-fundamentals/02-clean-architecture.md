@@ -332,14 +332,23 @@ Create `Directory.Packages.props` at solution root to manage package versions ce
     <PackageVersion Include="Microsoft.AspNetCore.OpenApi" Version="9.0.11" />
     <PackageVersion Include="Scalar.AspNetCore" Version="2.0.36" />
 
+    <!-- Validation -->
+    <PackageVersion Include="FluentValidation" Version="11.11.0" />
+    <PackageVersion Include="FluentValidation.DependencyInjectionExtensions" Version="11.11.0" />
+
     <!-- Testing -->
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
-    <PackageVersion Include="xunit" Version="2.9.3" />
-    <PackageVersion Include="xunit.runner.visualstudio" Version="3.0.1" />
+    <PackageVersion Include="MSTest.TestAdapter" Version="3.6.4" />
+    <PackageVersion Include="MSTest.TestFramework" Version="3.6.4" />
     <PackageVersion Include="FluentAssertions" Version="8.0.1" />
+    <PackageVersion Include="Moq" Version="4.20.72" />
+    <PackageVersion Include="Shouldly" Version="4.2.1" />
+    <PackageVersion Include="NBuilder" Version="6.1.0" />
   </ItemGroup>
 </Project>
 ```
+
+Project files reference these packages without a `Version` attribute.
 
 The mediator is not a NuGet package. It lives in `BuildingBlocks.Application/Mediation` (see [ADR-0005](../adr/0005-in-house-mediator-and-framework-switch.md)).
 

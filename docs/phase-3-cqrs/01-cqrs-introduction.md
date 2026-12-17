@@ -1,6 +1,6 @@
 # CQRS - Command Query Responsibility Segregation
 
-> **Note:** This tutorial was written with MediatR. MediatR was replaced by an in-house mediator with the same interfaces (`BuildingBlocks.Application/Mediation`), so the code below applies with `using BuildingBlocks.Application.Mediation;`. See [ADR-0005](../adr/0005-in-house-mediator-and-framework-switch.md).
+> **Note:** This tutorial was written with MediatR. MediatR was replaced by an in-house mediator with MediatR-style names (`BuildingBlocks.Application/Mediation`, `using BuildingBlocks.Application.Mediation;`). The snippets are conceptual and do not compile as written; see [CQRS Components](#cqrs-components) and [ADR-0005](../adr/0005-in-house-mediator-and-framework-switch.md).
 
 ## What Is CQRS?
 

@@ -375,8 +375,8 @@ If you have MassTransit outbox tables already in your database, the Wolverine ta
 |--------|-------------------|----------------------------|--------------------------|
 | **Reliability** | Events lost on crash | Events guaranteed delivery | Events guaranteed delivery |
 | **Atomicity** | Database + broker = 2 operations | Database only (outbox table) | Database only (outbox table) |
-| **Latency** | ~10-50ms | ~5 s polling fallback (delivery is attempted right after commit) | Immediate flush after commit; no polling |
-| **Failure Mode** | Silent data loss | Retry until success | Retry until success |
+| **Latency** | ~10-50ms | ~5 s polling fallback (delivery is attempted right after commit) | Immediate flush after commit; no polling. If the flush keeps failing, envelopes can stay unsent until the node restarts |
+| **Failure Mode** | Silent data loss | Retry until success | Envelopes stay durable; a persistently failing flush can leave them unsent until restart |
 | **RabbitMQ Unavailable** | Events lost | Events queued in outbox | Events queued in outbox |
 | **Consumer Idempotency** | Manual (if implemented) | Idempotent handler + unique index (InboxState not active in this repo) | Idempotent handler + unique index (no durable inbox) |
 | **DbContext Changes** | None | Required (3 entity additions) | Required (`MapWolverineEnvelopeStorage()`) |
@@ -401,7 +401,7 @@ If you have MassTransit outbox tables already in your database, the Wolverine ta
 
 6. **The UnitOfWork simplifies dramatically** - no more in-memory queues, no post-commit publish logic, no crash gap error handling.
 
-7. **Trade-off: latency for reliability** - the MassTransit outbox polls every 5 s as a fallback (tunable), and the Wolverine outbox flushes right after commit. Both guarantee delivery.
+7. **Trade-off: latency for reliability** - the MassTransit outbox polls every 5 s as a fallback (tunable), and the Wolverine outbox flushes right after commit. Both deliver at least once once the data is committed. On Wolverine, a persistently failing flush can leave envelopes unsent until the node restarts (see 08b).
 
 8. **Background delivery service is automatic** - MassTransit registers `BusOutboxDeliveryService` as a hosted service when you configure the outbox.
 

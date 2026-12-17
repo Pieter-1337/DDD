@@ -34,7 +34,7 @@ Each phase directory contains:
 
 ## Current Phase
 
-**Phase 9: API Gateway & BFF** - optional, not started. Phases 1–8 are complete (Phase 7: Angular track complete, Vue track underway, Blazor track deferred).
+**Phase 9: API Gateway & BFF** - optional, not started. Phase 7 is in progress (Angular track complete, Vue track underway, Blazor track deferred); Phases 1–6 and 8 are complete.
 
 ### Messaging and CQRS (current model)
 

@@ -260,25 +260,19 @@ x.UsingRabbitMq((context, cfg) =>
 
 ### Wolverine Retry Configuration
 
-Wolverine uses a policy-based approach to error handling:
+Wolverine uses a policy-based approach to error handling. The global policy is set once in `AddWolverineEventBus` (`BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/WolverineExtensions.cs`) and applies to both brokers:
 
 ```csharp
-builder.UseWolverine(opts =>
-{
-    // Global retry policy
-    opts.OnException<TimeoutException>()
-        .RetryTimes(3);
-
-    opts.OnException<SqlException>()
-        .RetryWithCooldown(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10));
-
-    // Requeue for transient failures
-    opts.OnException<TransientException>()
-        .Requeue(3);
-});
+opts.OnException<ValidationException>().MoveToErrorQueue();
+opts.OnException<ArgumentException>().MoveToErrorQueue();
+opts.OnAnyException().RetryWithCooldown(
+    TimeSpan.FromSeconds(1),
+    TimeSpan.FromSeconds(5),
+    TimeSpan.FromSeconds(15),
+    TimeSpan.FromSeconds(30));
 ```
 
-Wolverine's error handling is declarative and exception-type-specific, compared to MassTransit's `UseMessageRetry` pipeline filter approach.
+Validation and argument errors go straight to the error queue. Every other exception is retried with fixed cooldowns (1s, 5s, 15s, 30s), then moved to the error queue. Wolverine's error handling is declarative and exception-type-specific, compared to MassTransit's `UseMessageRetry` pipeline filter approach (which uses the same intervals, ignoring validation and argument errors).
 
 ### Per-Handler Retry
 
@@ -447,20 +441,7 @@ public class PatientCreatedFaultHandler : IConsumer<Fault<PatientCreatedIntegrat
 
 ### Wolverine Dead Letter Handling
 
-Wolverine calls these "dead letter queues" as well. After all retries are exhausted, messages are moved to the error queue:
-
-```csharp
-builder.UseWolverine(opts =>
-{
-    // After retries exhausted, move to error queue
-    opts.OnException<Exception>()
-        .MoveToErrorQueue();
-
-    // Or discard specific exception types
-    opts.OnException<ObsoleteEventException>()
-        .Discard();
-});
-```
+Wolverine calls these "dead letter queues" as well. `ValidationException` and `ArgumentException` are moved to the error queue on first failure. Other exceptions are moved there only after the cooldown retries (see the policy above) are exhausted. The repo sets no discard rules.
 
 The error queue serves the same purpose as MassTransit's `_error` queues. Messages can be inspected and replayed from the Wolverine dead letter storage.
 
@@ -518,6 +499,7 @@ protected override async Task HandleAsync(
     }
     // Other exceptions bubble up -> retry -> DLQ (logged by base class)
 }
+```
 
 ### Pattern 3: Circuit Breaker
 
@@ -652,7 +634,7 @@ public class MetricsConsumeObserver : IConsumeObserver
 ## Quick Reference
 
 ```csharp
-// Idempotent handler template (base class provides logging)
+// Idempotent handler template: MassTransit only (IntegrationEventHandler<T> is the MassTransit base class; it provides logging)
 public class MyIntegrationEventHandler
     : IntegrationEventHandler<MyIntegrationEvent>
 {
@@ -684,6 +666,8 @@ public class MyIntegrationEventHandler
     }
 }
 ```
+
+Wolverine (the default) uses the same three steps in a plain class with a public `Handle` method and no base class, so there is no automatic logging. Take dependencies as method parameters.
 
 ---
 

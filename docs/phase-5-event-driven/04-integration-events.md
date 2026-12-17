@@ -2,7 +2,7 @@
 
 ## Overview
 
-Integration events enable asynchronous communication between bounded contexts via RabbitMQ/MassTransit.
+Integration events enable asynchronous communication between bounded contexts through the configured messaging framework (Wolverine by default, or MassTransit) over the configured broker (RabbitMQ by default, or Azure Service Bus).
 
 This document covers:
 - Defining integration events

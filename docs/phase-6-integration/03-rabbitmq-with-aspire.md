@@ -171,7 +171,7 @@ public static IServiceCollection AddMassTransitEventBus(
 
 **After:**
 ```csharp
-// Historical snippet (removed config-section fallback). Current code: BuildingBlocks/BuildingBlocks.Infrastructure.MassTransit/MassTransitExtensions.cs
+// Snippet after the Aspire change: ConnectionStrings:messaging only, no RabbitMQ: section fallback. Current code (uses BrokerSelector): BuildingBlocks/BuildingBlocks.Infrastructure.MassTransit/MassTransitExtensions.cs
 public static IServiceCollection AddMassTransitEventBus(
     this IServiceCollection services,
     IConfiguration configuration,
@@ -183,27 +183,10 @@ public static IServiceCollection AddMassTransitEventBus(
 
         x.UsingRabbitMq((context, cfg) =>
         {
-            // Try Aspire connection string first, fall back to manual config
-            var connectionString = configuration.GetConnectionString("messaging");
-
-            if (!string.IsNullOrEmpty(connectionString))
-            {
-                // Aspire provides: amqp://guest:guest@localhost:5672
-                cfg.Host(new Uri(connectionString));
-            }
-            else
-            {
-                // Fallback for non-Aspire environments (CI, production)
-                var rabbitMqSettings = configuration.GetSection("RabbitMQ");
-                cfg.Host(
-                    rabbitMqSettings["Host"] ?? "localhost",
-                    rabbitMqSettings["VirtualHost"] ?? "/",
-                    h =>
-                    {
-                        h.Username(rabbitMqSettings["Username"] ?? "guest");
-                        h.Password(rabbitMqSettings["Password"] ?? "guest");
-                    });
-            }
+            // ConnectionStrings:messaging is required for every broker (Aspire provides
+            // amqp://guest:guest@localhost:5672). The RabbitMQ: section fallback was removed.
+            var selection = BrokerSelector.Resolve(configuration);
+            cfg.Host(new Uri(selection.ConnectionString));
 
             cfg.UseMessageRetry(r =>
             {
@@ -783,7 +766,7 @@ Migrating RabbitMQ to Aspire provides:
 The key changes are:
 - **AppHost**: `AddRabbitMQ("messaging", password: messagingPassword).WithManagementPlugin()` and `.WithReference(messaging)`
 - **User Secrets**: Set `Parameters:messaging-password` to `guest` for local development convenience
-- **MassTransit**: Read from `configuration.GetConnectionString("messaging")` with fallback to manual config
+- **MassTransit**: Read from `ConnectionStrings:messaging` (required; no manual config fallback)
 - **No Aspire RabbitMQ client needed** - MassTransit is already your RabbitMQ client
 
 **Why no `Aspire.RabbitMQ.Client`?**

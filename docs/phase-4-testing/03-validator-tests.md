@@ -404,7 +404,7 @@ public class DeletePatientCommandValidatorTests : SchedulingValidatorTestBase
 
 ### Role Checks Need SetupUserRoles
 
-Every command validator derives from `UserValidator<T>`, which adds a role rule. The `ValidatorTestBase` user has no roles, so a test that expects a successful or field-level result must call `SetupUserRoles(...)` first. Otherwise the result contains `ERR_FORBIDDEN` as well. A test for the role rule itself is in `SuspendPatientCommandValidatorTests.Invalid_When_UserHasNoAllowedRole`.
+Every Scheduling patient command validator derives from `UserValidator<T>`, which adds a role rule. (`CreateBillingProfileCommandValidator` derives from `AbstractValidator<T>` and has no role rule.) The `ValidatorTestBase` user has no roles, so a test that expects a successful or field-level result must call `SetupUserRoles(...)` first. Otherwise the result contains `ERR_FORBIDDEN` as well. A test for the role rule itself is in `SuspendPatientCommandValidatorTests.Invalid_When_UserHasNoAllowedRole`.
 
 ### Using Custom ErrorCodes
 

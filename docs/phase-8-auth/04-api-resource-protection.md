@@ -152,7 +152,7 @@ builder.Services.AddSchedulingApplication();
 builder.Services.AddDefaultPipelineBehaviors();
 
 // MassTransit with RabbitMQ for event-driven communication
-builder.Services.AddMassTransitEventBus(builder.Configuration, configure =>
+builder.Services.AddMassTransitEventBus<SchedulingDbContext>(builder.Configuration, configure =>
 {
     configure.AddConsumers(typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly);
 });
@@ -272,7 +272,7 @@ builder.Services.AddBillingApplication();
 builder.Services.AddDefaultPipelineBehaviors();
 
 // MassTransit with RabbitMQ for event-driven communication
-builder.Services.AddMassTransitEventBus(builder.Configuration, configure =>
+builder.Services.AddMassTransitEventBus<BillingDbContext>(builder.Configuration, configure =>
 {
     configure.AddConsumers(typeof(Billing.Infrastructure.ServiceCollectionExtensions).Assembly);
 });

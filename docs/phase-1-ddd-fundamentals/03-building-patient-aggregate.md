@@ -187,7 +187,7 @@ builder.Services.AddControllers()
 Location: `Core/Scheduling/Scheduling.Domain/Patients/PatientStatus.cs`
 
 ```csharp
-using Ardalis.SmartEnum;
+using BuildingBlocks.Enumerations;
 
 namespace Scheduling.Domain.Patients;
 

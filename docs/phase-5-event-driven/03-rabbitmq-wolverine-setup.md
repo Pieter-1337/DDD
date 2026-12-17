@@ -157,7 +157,7 @@ builder.AddWolverineEventBus<SchedulingDbContext>(connectionString, "wolverine_s
 - `IntegrationEventBase` - base class with `EventId` and `OccurredOn`
 
 **BuildingBlocks.Infrastructure.Wolverine** provides:
-- `WolverineEventBus` - implements `IEventBus` abstraction
+- `WolverineDbContextEventBus<TDbContext>` - implements `IEventBus` abstraction
 - `AddWolverineEventBus<TDbContext>()` - extension method for host registration
 - RabbitMQ transport configuration with AutoProvision
 
@@ -188,7 +188,7 @@ src/
 |   |       +-- IUnitOfWork.cs                # Includes QueueIntegrationEvent()
 |   |
 |   +-- BuildingBlocks.Infrastructure.Wolverine/
-|       +-- WolverineEventBus.cs              # IEventBus implementation
+|       +-- WolverineDbContextEventBus.cs     # IEventBus implementation
 |       +-- WolverineExtensions.cs            # AddWolverineEventBus<TDbContext>() extension
 |
 +-- Shared/
@@ -282,9 +282,10 @@ dotnet add reference ../BuildingBlocks.Application
 
 Verify `Directory.Packages.props` contains:
 ```xml
-<!-- Historical 4.12.2 snippet. Current: 6.4.3, plus WolverineFx.RuntimeCompilation (Directory.Packages.props) -->
+<!-- Wolverine 6.4.3 pins as in Directory.Packages.props; WolverineFx.RuntimeCompilation is required since Wolverine 6 -->
 <PackageVersion Include="WolverineFx" Version="6.4.3" />
 <PackageVersion Include="WolverineFx.RabbitMQ" Version="6.4.3" />
+<PackageVersion Include="WolverineFx.RuntimeCompilation" Version="6.4.3" />
 ```
 
 ### Step 3: Set Up Project References
@@ -385,7 +386,7 @@ public interface IUnitOfWork
 
 ### Step 5: Create Wolverine Implementation
 
-Create `BuildingBlocks.Infrastructure.Wolverine/WolverineEventBus.cs`:
+The repo's real implementation is `WolverineDbContextEventBus<TDbContext>` (`BuildingBlocks.Infrastructure.Wolverine/WolverineDbContextEventBus.cs`), which writes to the EF outbox. Do not create a separate `WolverineEventBus.cs`. The sketch below only illustrates the publish path in isolation:
 
 ```csharp
 using BuildingBlocks.Application.Messaging;
@@ -825,13 +826,7 @@ public class PatientCreatedHandler
 
 ### Dead Letter Queue
 
-Wolverine automatically moves failed messages to an error queue after retry exhaustion:
-
-```csharp
-opts.OnException<Exception>()
-    .RetryTimes(3)
-    .ThenMoveToErrorQueue(); // Default behavior
-```
+Failures follow the global policy above (`WolverineExtensions.cs`): `ValidationException` and `ArgumentException` go straight to the error queue. Any other exception is retried with cooldowns (1s, 5s, 15s, 30s), then moved to the error queue. Commands and queries are not retried; only integration-event consumers are.
 
 ---
 

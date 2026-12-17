@@ -2,7 +2,7 @@
 
 > **History.** Delivered in PRD #24. The `MassTransit` defaults described below were later flipped to **Wolverine** by [ADR-0005](../adr/0005-in-house-mediator-and-framework-switch.md); the switch and alignment rule still apply.
 
-**Status:** Grilled & PRD-ready (future work — not yet built). Supersedes the interop-centric framing of [ADR-0001](../adr/0001-message-broker-selection.md) for the Wolverine path; see "Decision" below.
+**Status:** Implemented (PRD #24–#27). The default was later changed to Wolverine by ADR-0005; the ASB emulator path was not re-run after that change. Supersedes the interop-centric framing of [ADR-0001](../adr/0001-message-broker-selection.md) for the Wolverine path; see "Decision" below.
 **Relates to:** PRD #1 (broker seam), [ADR-0001](../adr/0001-message-broker-selection.md)
 
 ## Context

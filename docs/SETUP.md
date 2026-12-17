@@ -55,6 +55,13 @@ sqllocaldb start MSSQLLocalDB
 
 Each DbContext gets its own `__EFMigrationsHistory` table — safe to share one database (the `DDD` case) or use one per context (the `IdentityDb` case).
 
+`dotnet ef` builds the WebApi host, and the host's messaging setup (`AddWolverineEventBus` / `AddMassTransitEventBus`) requires `ConnectionStrings:messaging` and `MessageBroker` while it builds. Set them for the session first (or in user secrets):
+
+```powershell
+$env:ConnectionStrings__messaging = "amqp://guest:guest@localhost:5672"
+$env:MessageBroker = "RabbitMq"
+```
+
 ```powershell
 # DDD database — Scheduling + Billing bounded contexts
 dotnet ef database update --project Core\Scheduling\Scheduling.Infrastructure --startup-project WebApplications\Scheduling.WebApi
@@ -67,6 +74,13 @@ dotnet ef database update --context PersistedGrantDbContext  --project WebApplic
 ```
 
 > **Scheduling and Billing migrations at startup.** In the Development environment, `DatabaseMigrator` (`WebApplications/Scheduling.WebApi/DatabaseMigrator.cs`, and the Billing equivalent) runs `MigrateAsync` for its own DbContext when the WebApi starts, so the `dotnet ef database update` commands above are only needed outside Development. Wolverine's outbox tables (`wolverine_scheduling`, `wolverine_billing`) are built on startup in Development too (`Wolverine:AutoBuildMessageStorageOnStartup` defaults to `CreateOrUpdate` there and `None` elsewhere; see `BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/WolverineExtensions.cs`).
+
+#### Wolverine tables outside Development
+
+Outside Development, the first start does not create `wolverine_scheduling` or `wolverine_billing`. Provision them before the first start:
+
+- **Default:** `dotnet run --project WebApplications\Scheduling.WebApi -- resources setup` (and `WebApplications\Billing.WebApi` for Billing). Needs the target's connection string and environment.
+- **Alternative:** set `Wolverine:AutoBuildMessageStorageOnStartup` to a named `AutoCreate` mode (for example `CreateOrUpdate`) so the host creates the tables on startup. This needs DDL rights on the database.
 
 > **Why three commands for Identity.WebApi?** Three DbContexts (`IdentityDbContext`, `ConfigurationDbContext`, `PersistedGrantDbContext`) live in the project. `dotnet ef` requires `--context` whenever more than one is present.
 

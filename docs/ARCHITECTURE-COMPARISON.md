@@ -116,7 +116,7 @@ DTOs map straight to/from entities with `CreateMap<School, SchoolDto>().ReverseM
 | **Entity generation** | `efg8` tool from tables | Hand-crafted domain models |
 | **Cross-cutting** | Soft deletes, audit fields on all entities | Per-aggregate decisions |
 | **IoC container** | LightInject with CompositionRoot pattern | Built-in .NET DI |
-| **Communication between concerns** | Direct project references, shared Domain | Integration events (MassTransit/RabbitMQ) |
+| **Communication between concerns** | Direct project references, shared Domain | Integration events (Wolverine by default or MassTransit; RabbitMQ by default or Azure Service Bus) |
 | **Deployment** | Single deployable | Multiple services (microservices) |
 | **Orchestration** | N/A (single process) | .NET Aspire |
 | **Testing approach** | In-memory database | SQLite in-memory + mocked UoW |

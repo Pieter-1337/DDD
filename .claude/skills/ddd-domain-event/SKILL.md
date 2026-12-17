@@ -34,6 +34,7 @@ Consequences:
 - Handlers run **synchronously, in the same transaction**, before the DB commit. A throwing handler aborts the save.
 - Events only fire if the aggregate is tracked by the context at save time (it is, when added/modified via a repository).
 - Multiple `IDomainEventHandler<T>` for the same event all run (fan-out). Order is not guaranteed.
+- Domain events are dispatched in-process by `IDomainEventDispatcher` and must never be routed through the message bus (`IMessageBus` / MassTransit publish). A bus handler runs in its own scope, so its changes to the unit of work are silently lost.
 
 ## Conventions
 

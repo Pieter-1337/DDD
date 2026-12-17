@@ -199,7 +199,7 @@ var webApi = builder.AddProject<Projects.Scheduling_WebApi>("scheduling-webapi")
 ```csharp
 // In WebApplications/Scheduling.WebApi/Program.cs
 // The framework reads the Aspire-injected connection string (ConnectionStrings:messaging) automatically
-builder.AddWolverineEventBus<BillingDbContext>(connectionString, "wolverine_billing");   // default; MassTransit: AddMassTransitEventBus<TDbContext>(...)
+builder.AddWolverineEventBus<SchedulingDbContext>(connectionString, "wolverine_scheduling");   // default; MassTransit: AddMassTransitEventBus<SchedulingDbContext>(...)
 ```
 
 ---
@@ -208,8 +208,8 @@ builder.AddWolverineEventBus<BillingDbContext>(connectionString, "wolverine_bill
 
 Our current architecture uses:
 - **Scheduling bounded context** with CQRS (in-house mediator, same API shape as MediatR, see [ADR-0005](../adr/0005-in-house-mediator-and-framework-switch.md))
-- **MassTransit** for messaging
-- **RabbitMQ** as message broker
+- **Wolverine** for messaging (default; **MassTransit** is the opt-in alternative, selected by `MessagingFramework`)
+- **RabbitMQ** as message broker (default; Azure Service Bus is the alternative, selected by `MessageBroker`)
 - **SQL Server** for persistence
 - **Docker Compose** for local infrastructure
 
@@ -220,10 +220,11 @@ DDD/
 +-- Core/Scheduling/
 |   +-- Scheduling.Domain/
 |   +-- Scheduling.Application/     # mediator commands/queries
-|   +-- Scheduling.Infrastructure/  # EF Core, MassTransit consumers
+|   +-- Scheduling.Infrastructure/  # EF Core, Wolverine/MassTransit consumers
 |
 +-- BuildingBlocks/
 |   +-- BuildingBlocks.Application/
+|   +-- BuildingBlocks.Infrastructure.Wolverine/
 |   +-- BuildingBlocks.Infrastructure.MassTransit/
 |   +-- BuildingBlocks.Infrastructure.EfCore/
 |

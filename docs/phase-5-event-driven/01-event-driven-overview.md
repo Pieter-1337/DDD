@@ -68,7 +68,7 @@ TransactionBehavior.Handle()
   |           +-- 1. DispatchDomainEventsAsync() -> IDomainEventDispatcher (BEFORE DB save)
   |           |       +-- AuditHandler (log the action)
   |           |       +-- NotificationHandler (send email)
-  |           |       +-- IntegrationEventHandler -> QueueIntegrationEvent()
+  |           |       +-- Domain event handler -> QueueIntegrationEvent()
   |           |
   |           +-- 2. _context.SaveChangesAsync() (DB save, in transaction)
   |           |
@@ -482,7 +482,7 @@ Wolverine discovers handlers by convention: a public class with a public `Handle
 
 ## Intra-Domain Messaging: Async Processing Within a Context
 
-While integration events typically cross bounded context boundaries, you can also use messaging for **asynchronous processing within a single context**.
+While integration events typically cross bounded context boundaries, you can also use messaging for **asynchronous processing within a single context**. The examples in that section use MassTransit `IConsumer<T>`. With Wolverine, only types that implement `IIntegrationEvent` are routed to the broker, so an internal message needs that interface to get a queue at all.
 
 ### The Problem: Not Everything Should Be Synchronous
 
@@ -582,7 +582,7 @@ Message Published
     +----+----+
          |
     +----+----+
-    | Failure |----> Retry with exponential backoff
+    | Failure |----> Retry with cooldowns (1s, 5s, 15s, 30s); ValidationException and ArgumentException go straight to the error queue
     +----+----+
          |
          v

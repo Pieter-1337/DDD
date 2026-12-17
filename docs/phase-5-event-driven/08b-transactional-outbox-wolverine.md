@@ -189,7 +189,7 @@ builder.AddWolverineEventBus<BillingDbContext>(connectionString, "wolverine_bill
 The `AddWolverineEventBus<TDbContext>()` call:
 - Registers `IEventBus` as `WolverineDbContextEventBus<TDbContext>`
 - Registers `ICommitStrategy` as `WolverineCommitStrategy<TDbContext>`
-- Configures Wolverine with RabbitMQ transport, SQL Server persistence, and EF Core transactions
+- Configures Wolverine with the transport chosen by `MessageBroker` (RabbitMQ or Azure Service Bus), SQL Server persistence, and EF Core transactions
 - Sets up per-BC schema for envelope tables
 - Resolves `Wolverine:AutoBuildMessageStorageOnStartup` (see below)
 

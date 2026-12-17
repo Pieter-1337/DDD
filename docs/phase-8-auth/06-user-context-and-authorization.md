@@ -571,19 +571,22 @@ public class UpdateMyPatientProfileCommandValidator : UserValidator<UpdateMyPati
 The handler then contains no authorization logic — it only performs the business action:
 
 ```csharp
-public class UpdateMyPatientProfileCommandHandler : IRequestHandler<UpdateMyPatientProfileCommand>
+public class UpdateMyPatientProfileCommandHandler : IRequestHandler<UpdateMyPatientProfileCommand, UpdateMyPatientProfileResponse>
 {
     private readonly IUnitOfWork _uow;
 
-    public async Task Handle(UpdateMyPatientProfileCommand cmd, CancellationToken ct)
+    public async Task<UpdateMyPatientProfileResponse> Handle(UpdateMyPatientProfileCommand cmd, CancellationToken ct)
     {
         // Validator already guaranteed: patient exists AND is owned by current user
         var patient = await _uow.RepositoryFor<Patient>().GetByIdAsync(cmd.PatientId, ct);
         patient!.UpdateContactInfo(cmd.Email, cmd.PhoneNumber);
         await _uow.SaveChangesAsync(ct);
+        return new UpdateMyPatientProfileResponse();
     }
 }
 ```
+
+The in-house mediator has no void form (`IRequestHandler<TRequest, TResponse>` only). Declare the command as `Command<UpdateMyPatientProfileResponse>`, a response type you define, so the handler binds to `IRequestHandler<UpdateMyPatientProfileCommand, UpdateMyPatientProfileResponse>`, as `CreatePatientCommand` does with `CreatePatientCommandResponse`.
 
 ---
 

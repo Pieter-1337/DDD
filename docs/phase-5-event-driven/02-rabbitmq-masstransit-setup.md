@@ -141,7 +141,7 @@ public interface IIntegrationEvent
 2. The domain-event handler calls `_uow.QueueIntegrationEvent(new PatientCreatedIntegrationEvent(...))`
 3. Command handler calls `await _uow.SaveChangesAsync()`
 4. `SaveChangesAsync()` commits the database transaction
-5. Queued integration events are written to the outbox before the save and delivered to RabbitMQ after the commit
+5. Queued integration events are written to the outbox inside the save (same transaction as the data) and delivered to RabbitMQ after the commit
 
 This ensures events are only published if the database save succeeds.
 
@@ -457,6 +457,7 @@ Create `BuildingBlocks.Infrastructure.MassTransit/MassTransitExtensions.cs`:
 using BuildingBlocks.Application.Messaging;
 using FluentValidation;
 using MassTransit;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -464,29 +465,30 @@ namespace BuildingBlocks.Infrastructure.MassTransit.Configuration;
 
 public static class MassTransitExtensions
 {
-    public static IServiceCollection AddMassTransitEventBus(
+    public static IServiceCollection AddMassTransitEventBus<TDbContext>(
         this IServiceCollection services,
         IConfiguration configuration,
         Action<IRegistrationConfigurator>? configureConsumers = null)
+        where TDbContext : DbContext
     {
+        // Broker decision (MessageBroker + ConnectionStrings:messaging) comes from BrokerSelector.
+        var selection = BrokerSelector.Resolve(configuration);
+
         services.AddMassTransit(x =>
         {
             // Allow host to register consumers from specific assemblies
             configureConsumers?.Invoke(x);
 
+            x.AddEntityFrameworkOutbox<TDbContext>(o =>
+            {
+                o.UseSqlServer();
+                o.UseBusOutbox();
+            });
+
             x.UsingRabbitMq((context, cfg) =>
             {
-                // Historical: this RabbitMQ: section fallback was removed. ConnectionStrings:messaging is now required (docs/SETUP.md).
-                    var rabbitMqSettings = configuration.GetSection("RabbitMQ");
-
-                cfg.Host(
-                    rabbitMqSettings["Host"] ?? "localhost",
-                    rabbitMqSettings["VirtualHost"] ?? "/",
-                    h =>
-                    {
-                        h.Username(rabbitMqSettings["Username"] ?? "guest");
-                        h.Password(rabbitMqSettings["Password"] ?? "guest");
-                    });
+                // ConnectionStrings:messaging is required; the old RabbitMQ: section fallback is gone (docs/SETUP.md).
+                cfg.Host(new Uri(selection.ConnectionString));
 
                 // Configure retry policy
                 cfg.UseMessageRetry(r =>
@@ -516,15 +518,12 @@ public static class MassTransitExtensions
 }
 ```
 
-Add RabbitMQ settings to `appsettings.json`:
+The broker address comes from `ConnectionStrings:messaging` for every broker. There is no `RabbitMQ:` section. Aspire injects it; elsewhere set it in user secrets (see `docs/SETUP.md`):
 
 ```json
 {
-  "RabbitMQ": {
-    "Host": "localhost",
-    "VirtualHost": "/",
-    "Username": "guest",
-    "Password": "guest"
+  "ConnectionStrings": {
+    "messaging": "amqp://guest:guest@localhost:5672"
   }
 }
 ```

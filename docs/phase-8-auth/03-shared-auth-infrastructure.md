@@ -976,7 +976,7 @@ builder.Services.AddSchedulingApplication();
 builder.Services.AddDefaultPipelineBehaviors();
 // Point-in-time snapshot (Phase 8). Current: AddWolverineEventBus<SchedulingDbContext>(...) by default,
 // or AddMassTransitEventBus<SchedulingDbContext>(...) when MessagingFramework=MassTransit. See Phase 5 docs.
-builder.Services.AddMassTransitEventBus(builder.Configuration, configurator =>
+builder.Services.AddMassTransitEventBus<SchedulingDbContext>(builder.Configuration, configurator =>
 {
     // ... consumers
 });

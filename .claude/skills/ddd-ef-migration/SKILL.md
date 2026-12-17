@@ -21,9 +21,15 @@ The source of truth is the C# model (entity + `IEntityTypeConfiguration<T>`). Mi
 - Snapshot `<Context>DbContextModelSnapshot.cs` is committed alongside the migration.
 - `dotnet ef` is a **global** tool (there is no `.config/dotnet-tools.json`). Install once: `dotnet tool install --global dotnet-ef`.
 - Connection string: user secrets `ConnectionStrings:DefaultConnection` (LocalDB), shared via `UserSecretsId`.
+- Every `dotnet ef` command (`migrations add` and `database update`) builds the WebApi host, and `AddWolverineEventBus` / `AddMassTransitEventBus` need the messaging settings while it builds. Set them first, in user secrets or the session environment:
+
+  ```powershell
+  $env:ConnectionStrings__messaging = "amqp://guest:guest@localhost:5672"
+  $env:MessageBroker = "RabbitMq"
+  ```
 - The DbContext has no `DbSet<T>` — `dotnet ef` discovers entities through `ApplyConfigurationsFromAssembly`, so a new entity just needs its `IEntityTypeConfiguration`.
 - **Never edit a migration already applied to any environment.** Generate a new one instead.
-- Outbox tables: the MassTransit `<Context>_InboxState`, `<Context>_OutboxMessage` and `<Context>_OutboxState` tables are created by migrations (`SchedulingDbContext.cs:18-20`). The Wolverine envelope tables are mapped with `MapWolverineEnvelopeStorage("wolverine_<context>")` (`SchedulingDbContext.cs:25`) so they share the EF transaction, but they are `ExcludeFromMigrations()`: the `MapWolverineEnvelopeStorage` migration is empty. Wolverine creates them itself in Development, or via `dotnet run --project WebApplications/<Context>.WebApi -- resources setup`.
+- Outbox tables: the MassTransit `<Context>_InboxState`, `<Context>_OutboxMessage` and `<Context>_OutboxState` tables are created by migrations (`SchedulingDbContext.cs:18-20`). The Wolverine envelope tables are mapped with `MapWolverineEnvelopeStorage("wolverine_<context>")` (`SchedulingDbContext.cs:25`) so they share the EF transaction, but they are `ExcludeFromMigrations()`: the `MapWolverineEnvelopeStorage` migration is empty. Wolverine creates them itself in Development. Outside Development, provision them with `dotnet run --project WebApplications/<Context>.WebApi -- resources setup` (the default), or set `Wolverine:AutoBuildMessageStorageOnStartup` to a named `AutoCreate` mode such as `CreateOrUpdate` (needs DDL rights).
 
 ## Step 1 — Clarify scope
 - Which context's schema changed?

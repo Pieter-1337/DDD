@@ -236,11 +236,11 @@ Aspire Dashboard shows structured logs from all services with full querying capa
 ### Writing Structured Logs
 
 ```csharp
-public class CreatePatientCommandHandler : IRequestHandler<CreatePatientCommand, Guid>
+public class CreatePatientCommandHandler : IRequestHandler<CreatePatientCommand, CreatePatientCommandResponse>
 {
     private readonly ILogger<CreatePatientCommandHandler> _logger;
 
-    public async Task<Guid> Handle(CreatePatientCommand cmd, CancellationToken ct)
+    public async Task<CreatePatientCommandResponse> Handle(CreatePatientCommand cmd, CancellationToken ct)
     {
         // Structured logging with named parameters
         _logger.LogInformation(
@@ -336,7 +336,7 @@ Traces show the complete request flow across all services, including message bro
 |          |                                                                       |
 |          +-- EF Core: INSERT INTO Patients (23ms)                                |
 |          |                                                                       |
-|          +-- MassTransit: Publish PatientCreatedIntegrationEvent (12ms)          |
+|          +-- Wolverine: Publish PatientCreatedIntegrationEvent (12ms)           |
 |                                                                                   |
 |  rabbitmq                                                                        |
 |  |                                                                               |
@@ -474,7 +474,7 @@ ServiceDefaults configures these automatically:
 |  +-----------------------------------------------------------------------+       |
 |  p50: 45ms  |  p95: 125ms  |  p99: 245ms                                         |
 |                                                                                   |
-|  MassTransit Message Consumption                                                 |
+|  Wolverine Message Consumption                                                    |
 |  +-----------------------------------------------------------------------+       |
 |  | Messages/sec: 24.5                                                     |       |
 |  | Avg Duration: 85ms                                                     |       |
@@ -528,12 +528,12 @@ builder.Services.AddOpenTelemetry()
 Using the metrics:
 
 ```csharp
-public class CreatePatientCommandHandler : IRequestHandler<CreatePatientCommand, Guid>
+public class CreatePatientCommandHandler : IRequestHandler<CreatePatientCommand, CreatePatientCommandResponse>
 {
     private readonly PatientMetrics _metrics;
     private readonly Stopwatch _stopwatch = new();
 
-    public async Task<Guid> Handle(CreatePatientCommand cmd, CancellationToken ct)
+    public async Task<CreatePatientCommandResponse> Handle(CreatePatientCommand cmd, CancellationToken ct)
     {
         _stopwatch.Restart();
 
@@ -681,7 +681,7 @@ Log Entry:
 4. Check **Traces** - Is the publish span succeeding?
 
 ```
-+-- MassTransit: Publish PatientCreatedIntegrationEvent (12ms) [SUCCESS]
++-- Wolverine: Publish PatientCreatedIntegrationEvent (12ms) [SUCCESS]
 
 But no corresponding consume span in billing-webapi...
 
@@ -794,7 +794,7 @@ _patientsCreated.Add(1, new KeyValuePair<string, object?>("status", "active"));
 - [ ] EF Core instrumentation enabled
 - [ ] Custom activity sources registered (if using)
 - [ ] Custom meters registered (if using)
-- [ ] Health checks added for dependencies (SQL Server, RabbitMQ)
+- [ ] Health checks added for dependencies (SQL Server; RabbitMQ only on the MassTransit path, since the default Wolverine path configures no broker check)
 - [ ] Dashboard accessible and showing all resources
 - [ ] Logs visible in Structured Logs tab
 - [ ] Traces showing cross-service correlation

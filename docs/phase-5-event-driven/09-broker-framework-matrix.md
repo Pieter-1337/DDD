@@ -38,7 +38,7 @@ The cross-context flows in the system are:
 ```
 Scheduling [MassTransit]  --PatientCreatedIntegrationEvent-->  Billing [MassTransit native] ✅
 Scheduling [MassTransit]  --PatientCreatedIntegrationEvent-->  Billing [Wolverine interop]  ✅ (legacy reference, RabbitMQ-only)
-Scheduling [Wolverine]    --PatientCreatedIntegrationEvent-->  Billing [Wolverine native]   ✅ (default; verified on RabbitMQ + ASB emulator)
+Scheduling [Wolverine]    --PatientCreatedIntegrationEvent-->  Billing [Wolverine native]   ✅ (default; verified on RabbitMQ; ASB emulator not re-run since ADR-0005)
 ```
 
 The **framework-alignment rule** constrains realizable flows: all services on a single flow must run 

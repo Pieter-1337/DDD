@@ -119,6 +119,10 @@ public class CreatePatientCommandHandlerTests : SchedulingDbTestBase
     {
         // Arrange
         var request = Builder<CreatePatientRequest>.CreateNew()
+            .With(p => p.FirstName = "John")
+            .With(p => p.LastName = "Doe")
+            .With(p => p.Email = "john.doe@example.com")
+            .With(p => p.DateOfBirth = new DateTime(1990, 1, 15))
             .With(p => p.Status = PatientStatus.Active.Name)
             .Build();
 
