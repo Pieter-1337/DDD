@@ -215,6 +215,8 @@ public static class WolverineExtensions
     public static WolverineOptions PublishToMassTransitExchange<TMessage>(
         this WolverineOptions opts)
     {
+        GuardMassTransitInteropSupported(CurrentBroker.Value);
+
         // MassTransit exchange naming convention: "Namespace:TypeName"
         var exchangeName = $"{typeof(TMessage).Namespace}:{typeof(TMessage).Name}";
 

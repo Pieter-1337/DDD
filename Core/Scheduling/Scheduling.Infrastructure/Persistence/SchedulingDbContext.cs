@@ -6,6 +6,12 @@ namespace Scheduling.Infrastructure.Persistence
 {
     public class SchedulingDbContext : DbContext
     {
+        /// <summary>
+        /// Schema of Wolverine's envelope storage. Shared by the EF mapping below and by
+        /// <c>AddWolverineEventBus</c> in Scheduling.WebApi/Program.cs, so the two cannot drift apart.
+        /// </summary>
+        public const string WolverineSchema = "wolverine_scheduling";
+
         public SchedulingDbContext(DbContextOptions<SchedulingDbContext> options)
          : base(options)
         { }
@@ -22,7 +28,7 @@ namespace Scheduling.Infrastructure.Persistence
             // Wolverine Transactional Outbox — maps envelope storage so the durable outbox writes its
             // outgoing envelopes in the same SaveChanges. ExcludeFromMigrations is applied internally:
             // Wolverine creates these tables itself (Development) or via `resources setup`.
-            modelBuilder.MapWolverineEnvelopeStorage("wolverine_scheduling");
+            modelBuilder.MapWolverineEnvelopeStorage(WolverineSchema);
         }
     }
 }

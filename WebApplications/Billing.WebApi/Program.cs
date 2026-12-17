@@ -51,7 +51,7 @@ var messagingFramework = MessagingFrameworkSelector.Resolve(builder.Configuratio
 
 if (messagingFramework == MessagingFrameworkNames.Wolverine)
 {
-    builder.AddWolverineEventBus<BillingDbContext>(connectionString, "wolverine_billing", opts =>
+    builder.AddWolverineEventBus<BillingDbContext>(connectionString, BillingDbContext.WolverineSchema, opts =>
     {
         opts.Discovery.IncludeAssembly(typeof(Billing.Infrastructure.ServiceCollectionExtensions).Assembly);
         // Reference only for re-testing MT→W interop. Native conventional consume takes over via the existing

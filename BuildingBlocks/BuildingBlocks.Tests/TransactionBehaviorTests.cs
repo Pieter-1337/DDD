@@ -239,8 +239,11 @@ public class TransactionBehaviorTests
     }
 
     [TestMethod]
-    public async Task NestedCommands_ShouldShareTransaction_AndOnlyOuterCommits()
+    public async Task NestedCommands_Should_BeginAndCloseInNestedOrder()
     {
+        // Call order only: the mock has no depth. That the inner pair joins the outer transaction and
+        // only the outer close commits is proven on the real unit of work in EfCoreUnitOfWorkTests
+        // (NestedTransaction_Should_NotDoubleCommit, DeeplyNestedTransactions_Should_OnlyCommitAtOutermostLevel).
         // This test simulates:
         // OuterCommand -> TransactionBehavior -> Handler calls InnerCommand
         //                                         -> TransactionBehavior (reuses txn)

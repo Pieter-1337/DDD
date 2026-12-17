@@ -51,7 +51,7 @@ var messagingFramework = MessagingFrameworkSelector.Resolve(builder.Configuratio
 
 if (messagingFramework == MessagingFrameworkNames.Wolverine)
 {
-    builder.AddWolverineEventBus<SchedulingDbContext>(connectionString, "wolverine_scheduling", opts =>
+    builder.AddWolverineEventBus<SchedulingDbContext>(connectionString, SchedulingDbContext.WolverineSchema, opts =>
     {
         opts.Discovery.IncludeAssembly(typeof(Scheduling.Infrastructure.ServiceCollectionExtensions).Assembly);
     });

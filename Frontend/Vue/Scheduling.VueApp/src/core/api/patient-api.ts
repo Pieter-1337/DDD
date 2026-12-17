@@ -13,7 +13,8 @@ async function apiFetch(url: string, init: RequestInit = {}): Promise<Response> 
     const response = await fetch(url, { ...init, headers, credentials: 'include' });
     if (response.status === 401) {
         window.location.href = `${apiUrl}/auth/login?returnUrl=${encodeURIComponent(window.location.href)}`;
-        throw new Error('Not authenticated: redirecting to login');
+        // Never settles (like the Angular interceptor's EMPTY): no error toast or query retry while the page navigates away.
+        return new Promise<Response>(() => {});
     }
 
     return response;
@@ -58,7 +59,7 @@ export const patientApi = {
     },
 
     delete(id: string): Promise<SuccessOrFailureResponse> {
-        return apiFetch(`${baseUrl}/${id}/delete`, {
+        return apiFetch(`${baseUrl}/${id}`, {
             method: 'DELETE'
         }).then(json<SuccessOrFailureResponse>)
     }

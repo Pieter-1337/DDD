@@ -56,7 +56,7 @@ namespace Microsoft.Extensions.Hosting
                     metrics.AddAspNetCoreInstrumentation()
                         .AddHttpClientInstrumentation()
                         .AddRuntimeInstrumentation()
-                        // Both messaging frameworks registered; the inactive one emits nothing.
+                        // Both frameworks' meters are listed; only the one MessagingFramework selects runs, the other name stays unused.
                         .AddMeter("MassTransit")
                         .AddMeter("Wolverine");
                 })
@@ -73,8 +73,8 @@ namespace Microsoft.Extensions.Hosting
                         //.AddGrpcClientInstrumentation()
                         .AddHttpClientInstrumentation()
                         .AddEntityFrameworkCoreInstrumentation()
-                        // Both messaging frameworks registered so bus spans reach the dashboard
-                        // regardless of the MessagingFramework switch; the inactive one is silent.
+                        // Both frameworks' sources are listed so bus spans reach the dashboard whichever one
+                        // MessagingFramework selects; the unused source is simply silent.
                         .AddSource("MassTransit")
                         .AddSource("Wolverine");
                 });
