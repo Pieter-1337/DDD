@@ -1,0 +1,19 @@
+global.json
+  s_7882ffd209e027::t_040b53f4518504 1-6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6101094db4db72d1fc8f8eb5592854b724650704",
+  "prompts": {},
+  "sessions": {
+    "s_7882ffd209e027": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "214b2f61-247b-4222-aab3-8072cec31e31",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pieter Bracke <pieter.bracke@euri.com>"
+    }
+  }
+}
