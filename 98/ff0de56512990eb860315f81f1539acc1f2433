@@ -1,0 +1,19 @@
+docs/phase-5-event-driven/02-rabbitmq-masstransit-setup.md
+  s_23ac7b6ff80ee6::t_4109724fdd7712 491
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "98ff0de56512990eb860315f81f1539acc1f2433",
+  "prompts": {},
+  "sessions": {
+    "s_23ac7b6ff80ee6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "agent-a04cf537adba81ec3",
+        "model": "unknown"
+      },
+      "human_author": "Pieter Bracke <pieter.bracke@euri.com>"
+    }
+  }
+}
