@@ -1,26 +1,42 @@
-@if(isLoading()){
-  <mat-spinner />
-} @else if(patient(); as p) {
-  <div class="detail-header">
-    <h1>{{p.firstName}} {{p.lastName}}</h1>
-    @if(!isDeleted() && canDelete()){
-      <button mat-icon-button color="warn" (click)="delete()" aria-label="Delete patient">
-        <mat-icon>delete</mat-icon>
-      </button>
-    }
-  </div>
+<section class="flex flex-col gap-4">
+  <a routerLink="/patients" class="flex items-center gap-1 text-sm text-ink-muted hover:text-ink">
+    <i class="pi pi-arrow-left text-xs"></i> Back to patients
+  </a>
 
-  <mat-card>
-    <mat-card-content>
-      <p><strong>Email:</strong> {{ p.email }}</p>
-      <p><strong>Status:</strong> {{p.status}}</p>
-      <p><strong>Date of birth</strong> {{p.dateOfBirth | date}}</p>
-    </mat-card-content>
-    <mat-card-actions>
-      @if(!isDeleted() && canSuspend()){
-        <button mat-flat-button color="warn" (click)="isSuspended() ? activate() : suspend()">{{isSuspended() ? 'Activate' : 'Suspend'}}</button>
-      }
-      <button mat-button (click)="router.navigate(['/patients'])">Back to list</button>
-    </mat-card-actions>
-  </mat-card>
-}
+  <app-form-errors [messages]="errors()" />
+
+  @if (loading()) {
+    <div class="flex justify-center py-12">
+      <p-progressspinner ariaLabel="Loading patient" />
+    </div>
+  } @else if (patient(); as p) {
+    <div class="flex flex-wrap items-center gap-3">
+      <h1 class="text-2xl">{{ p.firstName }} {{ p.lastName }}</h1>
+      <p-tag [value]="p.status" [severity]="severity(p.status)" />
+    </div>
+
+    <dl class="grid gap-x-6 gap-y-3 rounded-xl border border-line bg-card p-4 shadow-soft sm:grid-cols-[10rem_1fr]">
+      <dt class="text-sm font-medium text-ink-muted">Email</dt>
+      <dd class="m-0">{{ p.email }}</dd>
+      <dt class="text-sm font-medium text-ink-muted">Date of birth</dt>
+      <dd class="m-0">{{ p.dateOfBirth | date }}</dd>
+    </dl>
+
+    @if (!isDeleted()) {
+      <div class="flex flex-wrap gap-2">
+        @if (canSuspend()) {
+          <p-button
+            [label]="isSuspended() ? 'Activate' : 'Suspend'"
+            [icon]="isSuspended() ? 'pi pi-play' : 'pi pi-pause'"
+            [severity]="isSuspended() ? 'success' : 'warn'"
+            [outlined]="true"
+            (onClick)="toggleSuspension(p)"
+          />
+        }
+        @if (canDelete()) {
+          <p-button label="Delete" icon="pi pi-trash" severity="danger" [outlined]="true" (onClick)="confirmDelete(p)" />
+        }
+      </div>
+    }
+  }
+</section>

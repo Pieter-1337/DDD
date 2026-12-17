@@ -1,26 +1,33 @@
-<mat-toolbar color="primary">
-  @if (authService.isAuthenticated()) {
-    <a mat-button routerLink="/patients" routerLinkActive="active">Patients</a>
-  }
+<header class="border-b border-line bg-card">
+  <nav class="mx-auto flex h-14 w-full max-w-5xl min-w-0 items-center gap-2 px-4 md:px-6">
+    <span class="mr-4 font-serif text-lg font-semibold text-ink">Scheduling</span>
 
-  <span class="spacer"></span>
+    @if (authService.isAuthenticated()) {
+      <a
+        routerLink="/patients"
+        routerLinkActive="bg-accent-soft text-primary-700"
+        class="rounded-lg px-3 py-2 text-sm font-medium text-ink-muted hover:bg-subtle"
+        >Patients</a
+      >
+    }
 
-  @if (authService.isLoading()) {
-    <mat-spinner diameter="20" />
-  } @else if (authService.isAuthenticated()) {
-    <button mat-button [matMenuTriggerFor]="userMenu">
-      <mat-icon>person</mat-icon>
-      {{ authService.user()?.name }}
-      <mat-icon>arrow_drop_down</mat-icon>
-    </button>
+    <span class="flex-1"></span>
 
-    <mat-menu #userMenu="matMenu">
-      <button mat-menu-item (click)="logout()">
-        <mat-icon>logout</mat-icon>
-        Logout
-      </button>
-    </mat-menu>
-  } @else {
-    <button mat-flat-button (click)="authService.login()">Login</button>
-  }
-</mat-toolbar>
+    @if (authService.isLoading()) {
+      <p-progressspinner styleClass="!h-5 !w-5" strokeWidth="6" ariaLabel="Checking login" />
+    } @else if (authService.isAuthenticated()) {
+      <p-button
+        [label]="viewport.isMobile() ? '' : (authService.user()?.name ?? '')"
+        icon="pi pi-user"
+        iconPos="left"
+        severity="secondary"
+        [text]="true"
+        (onClick)="menu.toggle($event)"
+        ariaLabel="User menu"
+      />
+      <p-menu #menu [model]="userMenu" [popup]="true" appendTo="body" />
+    } @else {
+      <p-button label="Login" (onClick)="authService.login()" />
+    }
+  </nav>
+</header>
