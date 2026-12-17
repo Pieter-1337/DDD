@@ -2,6 +2,8 @@
 
 > **Track:** This is the Angular track. Both Blazor and Angular build the same patient management UI — choose whichever framework you want to learn. Building both enables the BFF pattern exploration in Phase 9.
 
+> **Note (UI library):** The app moved from Angular Material to **PrimeNG 21 with Tailwind CSS v4**, to match the Vue track (PrimeVue + Tailwind) and the Planner app. The shared form code in `core/forms` is kept in sync with the Planner app's copy (see doc 04).
+
 ## Purpose
 
 This guide walks through setting up an Angular standalone component application to consume the Scheduling and Billing APIs. By implementing the same patient management UI in both Blazor and Angular, you gain:
@@ -56,9 +58,9 @@ ng version
 
 Expected output:
 ```
-Angular CLI: 19.x.x
+Angular CLI: 21.x.x
 Node: 20.x.x
-Package Manager: npm 10.x.x
+Package Manager: npm 11.x.x
 ```
 
 ---
@@ -72,10 +74,10 @@ cd C:\projects\DDD\DDD\Frontend\Angular
 
 # Create project with options:
 # - Standalone components (modern Angular)
-# - SCSS for styling
+# - Plain CSS (Tailwind is layered on top in Step 4)
 # - Routing enabled
 # - SSR disabled (SPA mode)
-ng new Scheduling.AngularApp --style=scss --routing=true --ssr=false --standalone=true
+ng new Scheduling.AngularApp --style=css --routing=true --ssr=false --standalone=true
 ```
 
 ### Project Creation Options
@@ -83,7 +85,7 @@ ng new Scheduling.AngularApp --style=scss --routing=true --ssr=false --standalon
 | Option | Value | Purpose |
 |--------|-------|---------|
 | `--standalone` | `true` | Use standalone components (no NgModules) |
-| `--style` | `scss` | SASS for advanced CSS features |
+| `--style` | `css` | Global `src/styles.css`; components have no style files |
 | `--routing` | `true` | Enable Angular Router |
 | `--ssr` | `false` | Client-side only (no server-side rendering) |
 
@@ -145,24 +147,132 @@ The `.esproj` is a lightweight project file that tells Visual Studio how to hand
 
 ---
 
-## Step 4: Add Angular Material
+## Step 4: Add PrimeNG and Tailwind CSS
 
-Angular Material provides pre-built UI components following Material Design principles.
+PrimeNG provides the UI components (buttons, tables, selects, dialogs, toasts). Tailwind CSS v4 provides the layout and spacing utilities. PrimeNG's Aura theme is themed through a preset, and Tailwind reads the same colour tokens, so both share one palette.
+
+### Install the packages
+
+These are the packages in `package.json` (versions as pinned there):
 
 ```bash
 cd Scheduling.AngularApp
-ng add @angular/material
+npm install primeng@^21.1.10 primeicons @primeuix/themes@^3.1.1 tailwindcss@^4.3.5 @tailwindcss/postcss@^4.3.5 postcss tailwindcss-primeui @fontsource-variable/inter @fontsource-variable/source-serif-4
 ```
 
-### Configuration Prompts
+| Package | Role |
+|---------|------|
+| `primeng` | Components (`p-button`, `p-table`, `p-select`, `p-datepicker`, `p-toast`, ...) |
+| `@primeuix/themes` | Aura theme and `definePreset` for the design tokens |
+| `primeicons` | Icon font used by `pi pi-*` classes |
+| `tailwindcss`, `@tailwindcss/postcss`, `postcss` | Tailwind v4 through PostCSS |
+| `tailwindcss-primeui` | Tailwind plugin that exposes PrimeNG tokens as utilities |
+| `@fontsource-variable/inter`, `@fontsource-variable/source-serif-4` | Self-hosted fonts (sans for UI, serif for headings) |
 
-| Prompt | Recommended Choice | Notes |
-|--------|-------------------|-------|
-| **Theme** | Indigo/Pink or Azure Blue | Choose a pre-built theme or custom |
-| **Typography** | Yes | Sets global Material typography styles |
-| **Animations** | Yes | Enables Angular animations module |
+### PostCSS config
 
-**Result:** Angular Material is installed. In Angular 21, Material 3 theming is configured entirely in `styles.scss` (using `mat.theme()`) — no changes to `app.config.ts` are needed. Animations are built into the browser platform by default.
+**File: `.postcssrc.json`**
+
+```json
+{ "plugins": { "@tailwindcss/postcss": {} } }
+```
+
+### Global styles
+
+**File: `src/styles.css`** (trimmed)
+
+```css
+@import 'tailwindcss';
+@import 'tailwindcss-primeui';
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/source-serif-4';
+@import 'primeicons/primeicons.css';
+
+@custom-variant dark (&:where(.app-dark, .app-dark *));
+
+@theme inline {
+  --color-card: var(--p-surface-0);
+  --color-line: var(--p-surface-200);
+  --color-ink: var(--p-surface-950);
+  --color-ink-muted: var(--p-surface-600);
+  --color-accent: var(--p-primary-500);
+  /* ...canvas, subtle, ink-faint, accent-hover, accent-soft */
+}
+
+@theme {
+  --radius-card: 0.875rem;
+  --shadow-soft: 0 1px 2px rgb(20 20 19 / 0.04), 0 4px 16px rgb(20 20 19 / 0.05);
+}
+```
+
+The `--color-*` names (`bg-card`, `border-line`, `text-ink-muted`, ...) are the same design tokens the Planner app uses. Components use them in templates (for example `class="rounded-xl border border-line bg-card shadow-soft"`). The palette itself lives in the PrimeNG preset, so you change a colour in one place.
+
+`angular.json` lists the stylesheet for the build:
+
+```json
+"styles": [
+  "src/styles.css"
+]
+```
+
+### The PrimeNG preset
+
+**File: `src/app/core/theme/scheduling-preset.ts`** (trimmed)
+
+```typescript
+import { definePreset } from '@primeuix/themes';
+import base from '@primeuix/themes/aura/base';
+import button from '@primeuix/themes/aura/button';
+import datatable from '@primeuix/themes/aura/datatable';
+// ...one import per component the app uses
+import * as cssModule from '@primeuix/themes/aura/css';
+
+const Aura = {
+  ...base,
+  components: { button, confirmdialog, datatable, datepicker, dialog, inputtext, menu, progressspinner, ripple, select, tag, toast },
+  css: (cssModule as unknown as { default: string }).default,
+};
+
+export const SchedulingPreset = definePreset(Aura, {
+  semantic: {
+    primary: { 500: '{sky.600}', /* ...scale shifted one step darker */ },
+    colorScheme: {
+      light: {
+        surface: { 0: '#FFFFFF', 50: '{slate.50}', /* ... */ },
+        primary: { color: '{primary.500}', contrastColor: '#FFFFFF' },
+      },
+    },
+  },
+  components: {
+    button: { root: { borderRadius: '{border.radius.lg}' } },
+  },
+});
+```
+
+The preset includes only the components the app uses, which keeps the bundle small.
+
+> **Gotcha:** A PrimeNG component renders unstyled if its Aura theme is missing from `components`. When you add a component (for example `p-checkbox`), import `@primeuix/themes/aura/checkbox` in the preset and add it to `components`.
+
+### Register PrimeNG
+
+**File: `src/app/app.config.ts`** (the PrimeNG part, see Step 9 for the full file)
+
+```typescript
+providePrimeNG({
+  ripple: true,
+  theme: {
+    preset: SchedulingPreset,
+    options: {
+      darkModeSelector: '.app-dark',
+      cssLayer: { name: 'primeng', order: 'theme, base, primeng' },
+    },
+  },
+}),
+MessageService,
+ConfirmationService,
+```
+
+`MessageService` and `ConfirmationService` are the PrimeNG services behind toasts and confirm dialogs. Components rarely use them directly: `Notifier` (doc 02) wraps `MessageService` for toasts, and `confirmDanger` (`core/forms/confirm.ts`, doc 04) wraps `ConfirmationService` for destructive actions.
 
 ---
 
@@ -172,54 +282,64 @@ The Angular project will grow to mirror the domain structure as you work through
 
 ### End-State Folder Structure (Reference)
 
-The tree below shows what the project will look like after completing all Phase 7 Angular docs:
+The tree below shows what the project looks like after completing all Phase 7 Angular docs:
 
 ```
 Frontend/Angular/Scheduling.AngularApp/
 ├── src/
 │   ├── app/
-│   │   ├── core/                           # Singleton services, core logic
+│   │   ├── core/                           # Singleton services, core logic, shared form base
+│   │   │   ├── constants/
+│   │   │   │   ├── api-error-messages.ts   # UI text per API error code
+│   │   │   │   ├── approles.ts
+│   │   │   │   ├── form-texts.ts           # Texts of the form building blocks
+│   │   │   │   └── patient-status.ts       # Status list and p-tag severity
+│   │   │   ├── forms/                      # FormComponent base, FormSource factories, unsaved changes
+│   │   │   ├── guards/                     # authGuard
+│   │   │   ├── interceptors/               # authInterceptor
+│   │   │   ├── layout/
+│   │   │   │   ├── app-layout/             # Shell: navbar, p-toast, p-confirmdialog
+│   │   │   │   └── navbar/
 │   │   │   ├── services/
+│   │   │   │   ├── auth.ts                 # Login state, login / logout redirects
 │   │   │   │   ├── patient-api.ts          # Patient API client
-│   │   │   │   ├── billing-api.ts          # Billing API client
-│   │   │   │   └── notification.ts         # Snackbar notification helpers
+│   │   │   │   ├── api-error.ts            # ValidationErrorWrapper errors -> messages
+│   │   │   │   ├── notifier.ts             # Toast helper (success / error)
+│   │   │   │   └── viewport.ts             # Mobile / desktop check (used by FormDialog)
+│   │   │   ├── testing/                    # Shared test helpers (http-errors.ts)
+│   │   │   ├── theme/
+│   │   │   │   └── scheduling-preset.ts    # PrimeNG Aura preset
 │   │   │   └── models/
 │   │   │       ├── patient.model.ts        # Patient TypeScript interfaces
-│   │   │       └── billing-profile.model.ts
-│   │   ├── features/                       # Feature-specific components (lazy-loadable)
+│   │   │       └── user-info.model.ts      # Current user (from /auth/current-user)
+│   │   ├── features/                       # Feature-specific components (lazy-loaded)
+│   │   │   ├── forbidden/                  # "Access denied" page (route /forbidden)
 │   │   │   └── patients/
 │   │   │       ├── patient-list/
 │   │   │       │   ├── patient-list.ts
-│   │   │       │   ├── patient-list.html
-│   │   │       │   └── patient-list.scss
+│   │   │       │   └── patient-list.html
 │   │   │       ├── patient-detail/
 │   │   │       │   ├── patient-detail.ts
-│   │   │       │   ├── patient-detail.html
-│   │   │       │   └── patient-detail.scss
+│   │   │       │   └── patient-detail.html
 │   │   │       └── create-patient/
 │   │   │           ├── create-patient.ts
-│   │   │           ├── create-patient.html
-│   │   │           └── create-patient.scss
-│   │   ├── shared/                         # Reusable components, directives, pipes, models
+│   │   │           └── create-patient.html
+│   │   ├── shared/                         # Reusable components and models
 │   │   │   ├── components/
-│   │   │   │   └── loading-spinner/
-│   │   │   ├── models/
-│   │   │   │   └── success-or-failure-response.model.ts
-│   │   │   └── pipes/
-│   │   │       └── date-format-pipe.ts
-│   │   ├── app.ts                          # Root component
-│   │   ├── app.html
+│   │   │   │   ├── form-errors/            # Error list for a form or page
+│   │   │   │   └── form-dialog/            # Dialog frame for DialogFormComponent
+│   │   │   └── models/
+│   │   │       └── success-or-failure-response.model.ts
+│   │   ├── app.ts                          # Root component (router-outlet only)
 │   │   ├── app.routes.ts                   # Route configuration
 │   │   └── app.config.ts                   # DI providers
 │   ├── environments/
 │   │   ├── environment.ts                  # Development config
 │   │   └── environment.prod.ts             # Production config
-│   ├── styles.scss                         # Global styles
+│   ├── styles.css                          # Tailwind, PrimeNG, global tokens
 │   └── index.html                          # HTML shell
 ├── certs/                                  # Local SSL certificates (gitignored)
-│   ├── local-cert.pem
-│   ├── local-key.pem
-│   └── README.md
+├── .postcssrc.json                         # Tailwind via PostCSS
 ├── angular.json                            # Angular CLI config
 ├── package.json                            # npm dependencies
 └── tsconfig.json                           # TypeScript config
@@ -229,9 +349,11 @@ Frontend/Angular/Scheduling.AngularApp/
 
 | Folder | Purpose | Examples |
 |--------|---------|----------|
-| `core/` | Singleton services, guards, interceptors | `PatientApi`, `AuthGuard` |
-| `features/` | Feature-specific components and routes | `patients/`, `appointments/` |
-| `shared/` | Reusable UI components and utilities | `LoadingSpinner`, `DateFormatPipe` |
+| `core/` | Singleton services, guards, interceptors, theme, the form base | `PatientApi`, `Notifier`, `FormComponent`, `authGuard` |
+| `features/` | Feature-specific components and routes | `patients/` |
+| `shared/` | Reusable UI components and models | `FormErrors`, `FormDialog` |
+
+Components in this project have no `.scss` file. Layout and spacing come from Tailwind classes in the template, and colours from the shared tokens.
 
 ---
 
@@ -382,14 +504,20 @@ When the Angular app on `https://localhost:7003` makes HTTP requests to the API 
 
 **File: `WebApplications/Scheduling.WebApi/Program.cs`**
 
-Add the CORS policy before building the app:
+Add the CORS policy before building the app. The allowed origins come from configuration (`Cors:AllowedOrigins` in `appsettings.json`), so AppHost can change them per slot:
 
 ```csharp
+var corsOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
+    ?? ["https://localhost:7003", "https://localhost:7004", "https://localhost:7010"];
+
 builder.Services.AddCors(options =>
+{
     options.AddPolicy("Spa", policy => policy
-        .WithOrigins("https://localhost:7003")
+        .WithOrigins(corsOrigins)
         .AllowAnyHeader()
-        .AllowAnyMethod()));
+        .AllowAnyMethod()
+        .AllowCredentials());
+});
 ```
 
 Then enable the CORS middleware in the request pipeline (before `app.MapControllers()`):
@@ -406,9 +534,10 @@ Repeat the same configuration for the Billing API.
 
 | Option | Purpose |
 |--------|---------|
-| `.WithOrigins("https://localhost:7003")` | Allow requests from Angular dev server origin |
+| `.WithOrigins(corsOrigins)` | Allow requests from the listed origins (the Angular dev server is `https://localhost:7003`) |
 | `.AllowAnyHeader()` | Accept any HTTP headers (e.g., `Content-Type`, custom headers) |
 | `.AllowAnyMethod()` | Accept any HTTP method (GET, POST, PUT, DELETE, etc.) |
+| `.AllowCredentials()` | Allow cookies on cross-origin requests. Required, because the auth interceptor sends `withCredentials: true` |
 
 ### Production Considerations
 
@@ -416,31 +545,49 @@ Repeat the same configuration for the Billing API.
 
 ---
 
-## Step 9: Configure HttpClient
+## Step 9: Configure the Application
 
-Angular's `HttpClient` is the standard way to make HTTP requests. Configure it as a global provider.
+Angular's `HttpClient` is the standard way to make HTTP requests. The application config registers the providers for the whole app: change detection, routing, HTTP with the auth interceptor, PrimeNG, and the notification services.
 
 ### Update Application Configuration
 
 **File: `src/app/app.config.ts`**
 
 ```typescript
-import { ApplicationConfig, provideBrowserGlobalErrorListeners, provideZonelessChangeDetection } from '@angular/core';
-import { provideRouter } from '@angular/router';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { ApplicationConfig, inject, provideAppInitializer, provideBrowserGlobalErrorListeners, provideZonelessChangeDetection } from '@angular/core';
+import { provideRouter, withComponentInputBinding } from '@angular/router';
+import { ConfirmationService, MessageService } from 'primeng/api';
+import { providePrimeNG } from 'primeng/config';
+import { authInterceptor } from '@core/interceptors/auth.interceptor';
+import { AuthService } from '@core/services/auth';
+import { Notifier } from '@core/services/notifier';
+import { SchedulingPreset } from '@core/theme/scheduling-preset';
 import { routes } from './app.routes';
 
 export const appConfig: ApplicationConfig = {
   providers: [
     provideZonelessChangeDetection(),
     provideBrowserGlobalErrorListeners(),
-    provideRouter(routes),
-    provideHttpClient(),
+    provideRouter(routes, withComponentInputBinding()),
+    provideHttpClient(withInterceptors([authInterceptor])),
+    providePrimeNG({
+      ripple: true,
+      theme: {
+        preset: SchedulingPreset,
+        options: {
+          darkModeSelector: '.app-dark',
+          cssLayer: { name: 'primeng', order: 'theme, base, primeng' },
+        },
+      },
+    }),
+    MessageService,
+    ConfirmationService,
+    Notifier,
+    provideAppInitializer(() => inject(AuthService).checkAuth()),
   ],
 };
 ```
-
-> **Note:** Angular 21 no longer requires `provideAnimationsAsync()` — it was deprecated in Angular 20.2. Angular Material now uses native CSS animations handled by the browser. No animation provider is needed.
 
 ### Provider Explanations
 
@@ -448,8 +595,14 @@ export const appConfig: ApplicationConfig = {
 |----------|---------|
 | `provideZonelessChangeDetection` | Enables signal-based change detection without zone.js |
 | `provideBrowserGlobalErrorListeners` | Registers global error and unhandled rejection listeners |
-| `provideRouter` | Configures Angular Router with defined routes |
-| `provideHttpClient` | Enables `HttpClient` for dependency injection |
+| `provideRouter(routes, withComponentInputBinding())` | Configures routes; route params (`:id`) bind to component `input()`s |
+| `provideHttpClient(withInterceptors([authInterceptor]))` | Enables `HttpClient`; the auth interceptor sends cookies and handles 401 (see doc 02) |
+| `providePrimeNG` | Registers the Aura preset and theme options |
+| `MessageService`, `ConfirmationService` | PrimeNG services behind toasts and confirm dialogs |
+| `Notifier` | Project wrapper for success and error toasts (`core/services/notifier.ts`) |
+| `provideAppInitializer` | Checks the auth state before the first route renders |
+
+> **Note:** No animation provider is registered in `app.config.ts`, so `provideAnimationsAsync()` is not used.
 
 ---
 
@@ -525,7 +678,7 @@ Add a `paths` mapping under `compilerOptions`:
 | `import { PatientApi } from '../../../core/services/patient-api'` | `import { PatientApi } from '@core/services/patient-api'` |
 | `import { Patient } from '../../../core/models/patient.model'` | `import { Patient } from '@core/models/patient.model'` |
 | `import { environment } from '../../../environments/environment'` | `import { environment } from '@env/environment'` |
-| `import { NotificationStore } from '../../core/services/notification-store'` | `import { NotificationStore } from '@core/services/notification-store'` |
+| `import { Notifier } from '../../core/services/notifier'` | `import { Notifier } from '@core/services/notifier'` |
 
 > **Note**: Keep relative imports (`./`) for files within the same component folder (e.g. `templateUrl: './patient-list.html'`). Path aliases are for cross-folder imports only.
 
@@ -553,35 +706,19 @@ Then add the reference to `Aspire.AppHost/Aspire.AppHost.csproj`:
 
 ### Add JavaScript App to AppHost
 
-**File: `Aspire.AppHost/AppHost.cs`**
+**File: `Aspire.AppHost/AppHost.cs`**, after the three APIs are registered:
 
 ```csharp
-var builder = DistributedApplication.CreateBuilder(args);
-
-// Add RabbitMQ with management plugin enabled
-var messagingPassword = builder.AddParameter("messaging-password");
-var messaging = builder.AddRabbitMQ("messaging", password: messagingPassword)
-    .WithManagementPlugin()
-    .WithDataVolume();
-
-var schedulingApi = builder.AddProject<Projects.Scheduling_WebApi>("scheduling-webapi")
-    .WithReference(messaging)
-    .WaitFor(messaging);
-
-var billingApi = builder.AddProject<Projects.Billing_WebApi>("billing-webapi")
-    .WithReference(messaging)
-    .WaitFor(messaging);
-
-// Add Angular app — uses "start-aspire" script which reads PORT env var from Aspire
-builder.AddJavaScriptApp("scheduling-angularapp",
-        "../Frontend/Angular/Scheduling.AngularApp", "start-aspire")
+// Angular SPA.
+builder.AddJavaScriptApp("angularapp", "../Frontend/Angular/Scheduling.AngularApp", "start-aspire")
     .WithReference(schedulingApi)
     .WithReference(billingApi)
-    .WithHttpsEndpoint(port: 7003, env: "PORT")
+    .WithReference(identityApi)
+    .WithHttpsEndpoint(port: WorktreeSlot.Port(WorktreeSlot.SpaBasePort, slot), env: "PORT")
     .WithExternalHttpEndpoints();
-
-builder.Build().Run();
 ```
+
+The full `AppHost.cs` does more than this snippet: it registers `identity-webapi`, picks the messaging framework (Wolverine or MassTransit, ADR-0005) and broker (RabbitMQ or the Azure Service Bus emulator, ADR-0001) and fans both out to the two services, derives every port from the worktree slot (ADR-0002: slot 1 gives the SPA port `7003`), and also starts the Vue app. Read the file itself for the current wiring; Phase 6 (`docs/phase-6-integration/`) explains the messaging and slot parts.
 
 > **Note:** `AddNpmApp` was deprecated in Aspire 13. Use `AddJavaScriptApp` instead. The third parameter (`"start-aspire"`) specifies which npm script to run. We use a dedicated `start-aspire` script that passes the Aspire-assigned `PORT` environment variable to `ng serve`. The `start` script is for standalone use without Aspire — it uses the default Angular port (`4200`) since Aspire isn't injecting a port.
 
@@ -624,46 +761,18 @@ The Aspire dashboard will show all resources including the Angular app. Click th
 
 1. Open the Angular app URL from the Aspire dashboard
 2. Open browser DevTools (F12) → Network tab
-3. Navigate to a patient list page (once implemented)
+3. Navigate to the patient list at `/patients`
 4. Verify requests to the backend API succeed with status 200
 5. Check Console tab — no CORS errors should appear
 
-### Test Angular Material
+### Test PrimeNG and Tailwind
 
-Create a simple test component with a Material button:
+The app checks the login state on startup (`checkAuth()` in `core/services/auth.ts`). If you are not logged in, the API answers 401 and the auth interceptor redirects you to the login page. Log in, then check:
 
-**File: `src/app/app.html`**
+- The navbar shows the user button (a PrimeNG `p-button` with the user's name). Clicking it opens the `p-menu` with **Logout**.
+- The patient list at `/patients` renders a `p-table` on the `bg-card` surface with a border, and the page background uses `--p-surface-50` from `styles.css`.
 
-```html
-<mat-toolbar color="primary">
-  <span>Patient Management</span>
-</mat-toolbar>
-
-<div style="padding: 20px;">
-  <button mat-flat-button color="accent">Test Button</button>
-</div>
-```
-
-**File: `src/app/app.ts`**
-
-```typescript
-import { Component } from '@angular/core';
-import { MatToolbarModule } from '@angular/material/toolbar';
-import { MatButtonModule } from '@angular/material/button';
-
-@Component({
-  selector: 'app-root',
-  standalone: true,
-  imports: [MatToolbarModule, MatButtonModule],
-  templateUrl: './app.html',
-  styleUrl: './app.scss',
-})
-export class App {
-  title = 'Scheduling.AngularApp';
-}
-```
-
-Expected result: A Material Design toolbar and button render correctly.
+Unstyled buttons or tables usually mean the preset or `styles.css` is not loaded (see Common Issues).
 
 ---
 
@@ -674,7 +783,7 @@ Expected result: A Material Design toolbar and button render correctly.
 | Task | Blazor Server | Angular |
 |------|--------------|---------|
 | **Create Project** | `dotnet new blazor` | `ng new Scheduling.AngularApp` |
-| **Add UI Library** | `dotnet add package Microsoft.FluentUI.AspNetCore.Components` | `ng add @angular/material` |
+| **Add UI Library** | `dotnet add package Microsoft.FluentUI.AspNetCore.Components` | `npm install primeng` + Tailwind (Step 4) |
 | **Start Dev Server** | `dotnet run` or F5 | `ng serve` |
 
 ### Configuration Files
@@ -682,9 +791,9 @@ Expected result: A Material Design toolbar and button render correctly.
 | Aspect | Blazor Server | Angular |
 |--------|--------------|---------|
 | **Dependencies** | `*.csproj` (NuGet packages) | `package.json` (npm packages) |
-| **Build Config** | `*.csproj`, `appsettings.json` | `angular.json`, `tsconfig.json` |
+| **Build Config** | `*.csproj`, `appsettings.json` | `angular.json`, `tsconfig.json`, `.postcssrc.json` |
 | **API Client** | Typed `HttpClient` via DI | `HttpClient` + CORS |
-| **Dev Server** | Kestrel (ASP.NET Core) | Webpack Dev Server (ng serve) |
+| **Dev Server** | Kestrel (ASP.NET Core) | Angular dev server (`ng serve`) |
 
 ### API Access
 
@@ -701,7 +810,7 @@ Expected result: A Material Design toolbar and button render correctly.
 | **Component Model** | Razor components (`.razor` files) | Standalone components with decorators |
 | **State Management** | Scoped services, `StateHasChanged()` | RxJS observables, signals |
 | **Two-Way Binding** | `@bind` directive | `[(ngModel)]` or reactive forms |
-| **Dependency Injection** | ASP.NET Core DI | Angular DI with `@Injectable()` |
+| **Dependency Injection** | ASP.NET Core DI | Angular DI with `inject()` |
 
 ### Build Output
 
@@ -720,7 +829,7 @@ Before proceeding to the next document, verify:
 
 - [x] Angular CLI installed (`ng version` works)
 - [x] Angular project created at `C:\projects\DDD\DDD\Frontend\Angular\Scheduling.AngularApp`
-- [x] Angular Material installed and configured
+- [x] PrimeNG and Tailwind CSS installed and configured (`.postcssrc.json`, `styles.css`, `scheduling-preset.ts`)
 - [x] Dev server starts successfully (via `Aspire` or `ng serve`)
 - [x] App loads at `Aspire url`
 
@@ -730,10 +839,11 @@ Before proceeding to the next document, verify:
 - [x] CORS configured in Billing.WebApi (`Program.cs`)
 - [x] No CORS errors in browser console when calling API
 
-### HttpClient Configuration
+### Application Configuration
 
 - [x] `provideHttpClient()` added to `app.config.ts`
 - [x] `provideZonelessChangeDetection()` added to `app.config.ts`
+- [x] `providePrimeNG()` registered with `SchedulingPreset`
 - [x] No console errors on page load
 
 ### Backend Availability
@@ -766,18 +876,17 @@ has been blocked by CORS policy
 - Check the allowed origin matches exactly (`https://localhost:7003`)
 - Restart the backend API after changing CORS configuration
 
-### Issue: Angular Material Styles Not Applying
+### Issue: PrimeNG Components Render Unstyled
 
 **Symptom:**
-Material components render without styling.
+Buttons, tables or selects render as plain HTML.
 
 **Solution:**
-- Verify `@angular/material` is installed (`npm list @angular/material`)
-- Check `styles.scss` imports the chosen theme:
-  ```scss
-  @import '@angular/material/prebuilt-themes/indigo-pink.css';
-  ```
-- Angular 21 uses native CSS animations — no animation provider needed
+- Verify `primeng` and `@primeuix/themes` are installed (`npm list primeng @primeuix/themes`)
+- Check `providePrimeNG({ theme: { preset: SchedulingPreset } })` is in `app.config.ts`
+- Check the component's Aura theme is imported in `scheduling-preset.ts` and listed in `components` (see the gotcha in Step 4)
+- Check `angular.json` lists `src/styles.css` under `styles`
+- Check `.postcssrc.json` exists, so Tailwind classes such as `flex` and `bg-card` are generated
 
 
 
@@ -786,8 +895,8 @@ Material components render without styling.
 Now that the Angular project is set up, the next document will cover:
 
 1. **Creating patient components** - List, detail, and create patient pages
-2. **Configuring routing** - Angular Router with lazy-loaded modules
-3. **Material UI integration** - Tables, forms, buttons, and navigation
+2. **Configuring routing** - Angular Router with lazy-loaded layout and pages
+3. **PrimeNG and Tailwind UI** - Tables, forms, buttons, toasts, and navigation
 4. **Component architecture** - Smart vs presentational components
 
 ---
@@ -797,9 +906,9 @@ Now that the Angular project is set up, the next document will cover:
 ### What You Accomplished
 
 - Installed Angular CLI and created a standalone component project
-- Added Angular Material UI library
+- Added PrimeNG and Tailwind CSS (Aura preset, shared design tokens)
 - Configured CORS for cross-origin API access during development
-- Set up `HttpClient` for making HTTP requests
+- Set up `HttpClient`, the auth interceptor and PrimeNG providers
 - Registered Angular app with .NET Aspire
 
 ### Key Files Created
@@ -807,7 +916,9 @@ Now that the Angular project is set up, the next document will cover:
 | File | Purpose |
 |------|---------|
 | `angular.json` | Angular CLI build and serve configuration |
-| `src/app/app.config.ts` | Application-wide DI providers (zoneless change detection, router, HttpClient) |
+| `src/app/app.config.ts` | Application-wide DI providers (zoneless change detection, router, HttpClient, PrimeNG) |
+| `src/app/core/theme/scheduling-preset.ts` | PrimeNG Aura preset with the app's palette |
+| `src/styles.css` | Tailwind, PrimeIcons, fonts and design tokens |
 | `src/environments/environment.ts` | Environment-specific configuration |
 
 ### Blazor vs Angular Setup Comparison
@@ -815,9 +926,9 @@ Now that the Angular project is set up, the next document will cover:
 | Aspect | Blazor Server | Angular |
 |--------|--------------|---------|
 | **CLI Command** | `dotnet new blazor` | `ng new --standalone` |
-| **Component Library** | FluentUI Blazor (NuGet) | Angular Material (npm) |
+| **Component Library** | FluentUI Blazor (NuGet) | PrimeNG + Tailwind CSS (npm) |
 | **API Access (Dev)** | Aspire service discovery | CORS configuration |
-| **Dev Server** | Kestrel (port 5000-5999) | Webpack Dev Server (port 7003) |
+| **Dev Server** | Kestrel (port 5000-5999) | Angular dev server (port 7003) |
 | **Language** | C# | TypeScript |
 | **Aspire Integration** | `AddProject<Projects.Blazor_App>()` | `AddJavaScriptApp(name, path, script)` |
 

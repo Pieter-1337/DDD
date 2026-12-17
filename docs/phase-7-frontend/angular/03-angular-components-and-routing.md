@@ -2,40 +2,33 @@
 
 > **Track:** Angular frontend track.
 
-This document covers Angular's component model, routing configuration, and page implementations for the Patient management UI. It demonstrates standalone components (Angular 17+ default), signal-based reactivity, and lazy-loaded routes.
+This document covers Angular's component model, routing configuration, and page implementations for the Patient management UI. It demonstrates standalone components (Angular 17+ default), signal-based reactivity, lazy-loaded routes, and PrimeNG components styled with Tailwind classes.
 
 ---
 
 ## Angular Component Model
 
-Angular components are self-contained units consisting of a TypeScript class (`.ts`), HTML template (`.html`), and SCSS styles (`.scss`) in separate files. Angular 17+ defaults to **standalone components**, eliminating the need for NgModules.
+Angular components are self-contained units consisting of a TypeScript class (`.ts`) and an HTML template (`.html`). Angular 17+ defaults to **standalone components**, eliminating the need for NgModules. This project uses no component stylesheets: layout comes from Tailwind classes in the template, and the global styles are in `src/styles.css` (see doc 01).
 
 ### Component Anatomy
 
 ```typescript
-import { Component, signal } from '@angular/core';
-import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
 
 @Component({
   selector: 'app-example',
-  standalone: true,
-  imports: [CommonModule],
+  imports: [],
   templateUrl: './example.html',
-  styleUrl: './example.scss',
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class Example {
-  title = signal('Hello Angular');   // Signal-based reactive state
+  protected readonly title = signal('Hello Angular');   // Signal-based reactive state
 }
 ```
 
 **example.html**:
 ```html
-<h1>{{ title() }}</h1>
-```
-
-**example.scss**:
-```scss
-h1 { color: blue; }
+<h1 class="text-2xl">{{ title() }}</h1>
 ```
 
 ### Key Decorator Properties
@@ -43,12 +36,11 @@ h1 { color: blue; }
 | Property | Purpose | Example |
 |----------|---------|---------|
 | `selector` | Component HTML tag name | `'app-patient-list'` |
-| `standalone` | Enable standalone mode (no NgModule) | `true` |
-| `imports` | Components/modules used in template | `[MatTableModule, FormsModule]` |
+| `imports` | Components, directives and pipes used in the template | `[ButtonModule, TableModule, RouterLink]` |
 | `templateUrl` | External HTML template file | `'./example.html'` |
-| `styleUrl` | External SCSS stylesheet file | `'./example.scss'` |
+| `changeDetection` | `OnPush` in this project: the view updates on signal changes | `ChangeDetectionStrategy.OnPush` |
 | `template` | Inline HTML template (for trivial cases) | `` `<h1>Hello</h1>` `` |
-| `styles` | Inline SCSS styles (for trivial cases) | `['h1 { color: red; }']` |
+| `styleUrl` / `styles` | Component stylesheet (not used in this project) | `'./example.css'` |
 
 ### Component Lifecycle Hooks
 
@@ -68,18 +60,24 @@ export class My implements OnInit, OnDestroy {
 }
 ```
 
+The pages in this project do not all load the same way:
+
+- `PatientList` loads in its constructor. It needs no input.
+- `PatientDetail` reads its `id` input in an `effect()`. A required input is not set yet in the constructor (reading it there throws), and the effect runs again when the id changes.
+- The forms load in the `ngOnInit()` of the `FormComponent` base (doc 04). A subclass with its own `ngOnInit` calls `super.ngOnInit()`.
+
 ### Component Communication
 
 ```typescript
-import { Component, Input, Output, EventEmitter } from '@angular/core';
+import { Component, input, output } from '@angular/core';
 
 @Component({
   selector: 'app-child',
   templateUrl: './child.html',
 })
 export class Child {
-  @Input() data!: string;                    // Parent -> Child
-  @Output() action = new EventEmitter<void>(); // Child -> Parent
+  readonly data = input.required<string>();    // Parent -> Child
+  readonly action = output<void>();            // Child -> Parent
 
   handleClick() {
     this.action.emit();
@@ -90,9 +88,11 @@ export class Child {
 // <app-child [data]="myData" (action)="handleAction()"></app-child>
 ```
 
+The project's components use the signal-based `input()` and `output()` functions. The decorator form (`@Input()`, `@Output()`) still works.
+
 **child.html**:
 ```html
-<button (click)="handleClick()">Click Me</button>
+<button (click)="handleClick()" class="rounded-lg bg-accent px-3 py-2 text-white">Click Me</button>
 ```
 
 ### Signal-Based Reactivity (Angular 17+)
@@ -118,115 +118,130 @@ export class My {
 
 ## Routing Setup
 
-Angular's router enables client-side navigation with lazy-loaded components for optimal performance.
+Angular's router enables client-side navigation with lazy-loaded components for optimal performance. The project's routes sit under one lazy-loaded layout component, so the navbar, toasts and confirm dialogs are part of the shell and not of each page.
 
 ### Configure Routes
 
-**src/app/app.routes.ts**:
+**File: `src/app/app.routes.ts`**:
 ```typescript
 import { Routes } from '@angular/router';
+import { unsavedChangesGuard } from '@core/forms/unsaved-changes';
+import { authGuard } from '@core/guards/auth.guard';
 
 export const routes: Routes = [
-  { path: '', redirectTo: '/patients', pathMatch: 'full' },
   {
-    path: 'patients',
-    loadComponent: () =>
-      import('./features/patients/patient-list/patient-list')
-        .then(m => m.PatientList)
+    path: '',
+    loadComponent: () => import('@core/layout/app-layout/app-layout').then((m) => m.AppLayout),
+    children: [
+      { path: '', redirectTo: 'patients', pathMatch: 'full' },
+      {
+        path: 'patients',
+        title: 'Patients',
+        canActivate: [authGuard],
+        loadComponent: () => import('./features/patients/patient-list/patient-list').then((m) => m.PatientList),
+      },
+      {
+        path: 'patients/create',
+        title: 'Create patient',
+        canActivate: [authGuard],
+        canDeactivate: [unsavedChangesGuard],
+        loadComponent: () => import('./features/patients/create-patient/create-patient').then((m) => m.CreatePatient),
+      },
+      {
+        path: 'patients/:id',
+        title: 'Patient',
+        canActivate: [authGuard],
+        loadComponent: () => import('./features/patients/patient-detail/patient-detail').then((m) => m.PatientDetail),
+      },
+      {
+        path: 'forbidden',
+        title: 'Access denied',
+        loadComponent: () => import('./features/forbidden/forbidden').then((m) => m.Forbidden),
+      },
+    ],
   },
-  {
-    path: 'patients/create',
-    loadComponent: () =>
-      import('./features/patients/create-patient/create-patient')
-        .then(m => m.CreatePatient)
-  },
-  {
-    path: 'patients/:id',
-    loadComponent: () =>
-      import('./features/patients/patient-detail/patient-detail')
-        .then(m => m.PatientDetail)
-  },
+  { path: '**', redirectTo: '' },
 ];
 ```
 
+- The `''` route lazy-loads `AppLayout` and has the pages as `children`. The shell (navbar, `<p-toast>`, `<p-confirmdialog>`) is in the lazy chunk, so PrimeNG stays out of the initial bundle. The production build budget is 500 kB (warning) and 1 MB (error) for the initial bundle.
+- `canActivate: [authGuard]` protects the patient pages. `/forbidden` is public.
+- `canDeactivate: [unsavedChangesGuard]` is on the create page only. It asks before leaving unsaved input (doc 04).
+- `title` sets the browser tab title per route.
+
 ### Bootstrap the Router
 
-**src/app/app.config.ts**:
-```typescript
-import { ApplicationConfig, provideBrowserGlobalErrorListeners, provideZoneChangeDetection, provideZonelessChangeDetection } from '@angular/core';
-import { provideRouter } from '@angular/router';
-import { routes } from './app.routes';
-import { provideHttpClient, withInterceptorsFromDi } from '@angular/common/http';
+**File: `src/app/app.config.ts`** (router and HTTP part; the full file is in doc 01, Step 9):
 
+```typescript
 export const appConfig: ApplicationConfig = {
   providers: [
     provideZonelessChangeDetection(),
     provideBrowserGlobalErrorListeners(),
-    provideRouter(routes),
-    provideHttpClient(withInterceptorsFromDi()),
-  ]
+    provideRouter(routes, withComponentInputBinding()),
+    provideHttpClient(withInterceptors([authInterceptor])),
+    // providePrimeNG, MessageService, ConfirmationService, Notifier, provideAppInitializer(...)
+  ],
 };
 ```
 
-**src/app/app.ts**:
+`withComponentInputBinding()` copies route parameters (`:id`) into component `input()`s with the same name. Without it, the page would read the id from `ActivatedRoute`.
+
+**File: `src/app/app.ts`** (the root component is only the outlet):
+
 ```typescript
-import { Component, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component } from '@angular/core';
 import { RouterOutlet } from '@angular/router';
-import { MatToolbarModule } from '@angular/material/toolbar';
-import { MatIconModule } from '@angular/material/icon';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, MatToolbarModule, MatIconModule],
-  templateUrl: './app.html',
-  styleUrl: './app.scss'
+  imports: [RouterOutlet],
+  template: '<router-outlet />',
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class App {
-  protected readonly title = signal('Scheduling.AngularApp');
-}
+export class App {}
 ```
 
-**src/app/app.html**:
-```html
-<mat-toolbar color="primary">
-  <mat-icon>local_hospital</mat-icon>
-  <span class="app-title">{{ title() }}</span>
-</mat-toolbar>
+**File: `src/app/core/layout/app-layout/app-layout.ts`** (the shell for every page):
 
-<main class="content">
-  <router-outlet></router-outlet>
-</main>
+```typescript
+@Component({
+  selector: 'app-layout',
+  imports: [RouterOutlet, Navbar, ToastModule, ConfirmDialogModule],
+  template: `
+    <app-navbar />
+    <main class="mx-auto w-full max-w-5xl px-4 py-6 md:px-6">
+      <router-outlet />
+    </main>
+    <p-toast position="top-center" />
+    <p-confirmdialog />
+  `,
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class AppLayout {}
 ```
 
-**src/app/app.scss**:
-```scss
-.app-title {
-  margin-left: 8px;
-  font-size: 1.1rem;
-}
-
-.content {
-  padding: 24px;
-}
-```
+The navbar (`src/app/core/layout/navbar/navbar.html`) uses `p-button` for the Login button and the user menu, and a `p-menu` popup with a Logout entry. It shows a `p-progressspinner` while the auth state loads.
 
 ### Route Configuration Options
 
 | Option | Purpose | Example |
 |--------|---------|---------|
 | `path` | URL path segment | `'patients/:id'` |
+| `children` | Pages inside a shared layout | `[{ path: 'patients', ... }]` |
 | `redirectTo` | Redirect target | `'/patients'` |
 | `pathMatch` | Match strategy | `'full'` or `'prefix'` |
 | `loadComponent` | Lazy-load standalone component | `() => import('...')` |
-| `loadChildren` | Lazy-load child routes | `() => import('./routes')` |
+| `canActivate` / `canDeactivate` | Guards on entering / leaving | `[authGuard]` |
+| `title` | Document title for the route | `'Patients'` |
 
-**pathMatch strategies**: `'prefix'` (default) matches if the URL **starts with** the path — e.g., path `'patients'` matches `/patients`, `/patients/123`, and `/patients/create`. `'full'` matches only if the **entire** URL path equals the path. The most common use case for `'full'` is the root redirect (`{ path: '', redirectTo: '/patients', pathMatch: 'full' }`) — without it, every route would redirect since every URL starts with an empty string.
+**pathMatch strategies**: `'prefix'` (default) matches if the URL **starts with** the path — e.g., path `'patients'` matches `/patients`, `/patients/123`, and `/patients/create`. `'full'` matches only if the **entire** URL path equals the path. The most common use case for `'full'` is the root redirect (`{ path: '', redirectTo: 'patients', pathMatch: 'full' }`) — without it, every route would redirect since every URL starts with an empty string.
 
 ---
 
 ## Page Implementations
 
-Generate all three components from the Angular CLI (run from the `Scheduling.AngularApp/` root):
+Generate the page components from the Angular CLI (run from the `Scheduling.AngularApp/` root):
 
 ```bash
 ng generate component features/patients/patient-list
@@ -234,62 +249,64 @@ ng generate component features/patients/patient-detail
 ng generate component features/patients/create-patient
 ```
 
-This scaffolds each component's `.ts`, `.html`, and `.scss` files in the correct folder. Then replace the generated boilerplate with the code below.
+This scaffolds each component's `.ts` and `.html` files in the correct folder (add `--skip-tests` if you do not want the spec file). Then replace the generated boilerplate with the code below. Remove any generated `.scss` or `.css` file: the project has none.
 
 ### Patient List Component
 
-The main landing page. It fetches all patients from the Scheduling API on init, displays them in a Material data table, and provides a status dropdown to filter by Active/Suspended. The `loadPatients()` method re-fires whenever the filter changes. A "Create patient" button navigates to the create form. The component uses `OnPush` change detection strategy for optimal performance with signals.
+The main landing page. It fetches patients from the Scheduling API, shows them in a PrimeNG table, and provides a status select that filters on the server. Changing the select calls the API again with a `status` parameter. A "Create patient" button navigates to the create form.
 
 **`src/app/features/patients/patient-list/patient-list.ts`**:
 ```typescript
-import { ChangeDetectionStrategy, Component, inject, OnInit, signal } from '@angular/core';
-import { Router } from '@angular/router';
-import { KeyValuePipe } from '@angular/common';
-import { MatTableModule } from '@angular/material/table';
-import { MatButtonModule } from '@angular/material/button';
-import { MatSelectModule } from '@angular/material/select';
-import { MatFormFieldModule } from '@angular/material/form-field';
-import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
+import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { PatientApi } from '@core/services/patient-api';
+import { RouterLink } from '@angular/router';
+import { ButtonModule } from 'primeng/button';
+import { SelectModule } from 'primeng/select';
+import { TableModule } from 'primeng/table';
+import { TagModule } from 'primeng/tag';
+import { PATIENT_STATUSES, patientStatusSeverity } from '@core/constants/patient-status';
 import { Patient } from '@core/models/patient.model';
+import { apiErrorMessages } from '@core/services/api-error';
+import { PatientApi } from '@core/services/patient-api';
+import { FormErrors } from '@shared/components/form-errors/form-errors';
 
 @Component({
   selector: 'app-patient-list',
-  standalone: true,
-  imports: [MatTableModule, MatButtonModule, MatSelectModule, MatFormFieldModule, MatProgressSpinnerModule, FormsModule, KeyValuePipe],
+  imports: [FormsModule, RouterLink, ButtonModule, SelectModule, TableModule, TagModule, FormErrors],
   templateUrl: './patient-list.html',
-  styleUrl: './patient-list.scss',
-  changeDetection: ChangeDetectionStrategy.OnPush
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class PatientList implements OnInit {
-  private patientService = inject(PatientApi);
-  router = inject(Router);
+export class PatientList {
+  private api = inject(PatientApi);
 
-  patients = signal<Patient[]>([]);
-  isLoading = signal<boolean>(true);
-  selectedStatus = '';
-  displayedColumns = ['firstName', 'lastName', 'email', 'status', 'actions'];
+  protected readonly patients = signal<Patient[]>([]);
+  protected readonly loading = signal(true);
+  protected readonly errors = signal<string[]>([]);
+  protected readonly status = signal('');
+  protected readonly statusOptions = [{ label: 'All', value: '' }, ...PATIENT_STATUSES.map((s) => ({ label: s, value: s }))];
+  protected readonly severity = patientStatusSeverity;
 
-  statusOptions: Record<string, string> = {
-    '': 'All',
-    'Active': 'Active',
-    'Suspended': 'Suspended',
-    'Deleted': 'Deleted',
-  };
-
-  ngOnInit() {
-    this.loadPatients();
+  constructor() {
+    this.load();
   }
 
-  loadPatients() : void {
-    this.isLoading.set(true);
-    this.patientService.getAll({ status: this.selectedStatus || undefined }).subscribe({
+  protected filter(status: string): void {
+    this.status.set(status);
+    this.load();
+  }
+
+  private load(): void {
+    this.loading.set(true);
+    this.errors.set([]);
+    this.api.getAll({ status: this.status() || undefined }).subscribe({
       next: (patients) => {
         this.patients.set(patients);
-        this.isLoading.set(false);
+        this.loading.set(false);
       },
-      error: () => this.isLoading.set(false)
+      error: (error: unknown) => {
+        this.loading.set(false);
+        this.errors.set(apiErrorMessages(error));
+      },
     });
   }
 }
@@ -297,204 +314,162 @@ export class PatientList implements OnInit {
 
 **`src/app/features/patients/patient-list/patient-list.html`**:
 ```html
-<h1>Patients</h1>
+<section class="flex flex-col gap-4">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <h1 class="text-2xl">Patients</h1>
+    <p-button label="Create patient" icon="pi pi-plus" routerLink="/patients/create" />
+  </div>
 
-<div class="toolbar">
-  <mat-form-field>
-    <mat-label>Status</mat-label>
-    <mat-select [(value)]="selectedStatus" (selectionChange)="loadPatients()">
-      @for (option of statusOptions | keyvalue; track option.key) {
-        <mat-option [value]="option.key">{{ option.value }}</mat-option>
-      }
-    </mat-select>
-  </mat-form-field>
+  <div class="flex items-center gap-2">
+    <label for="status-filter" class="text-sm font-medium text-ink-muted">Status</label>
+    <p-select
+      inputId="status-filter"
+      [options]="statusOptions"
+      optionLabel="label"
+      optionValue="value"
+      [ngModel]="status()"
+      (ngModelChange)="filter($event)"
+      class="w-44"
+    />
+  </div>
 
-  <button mat-flat-button (click)="router.navigate(['/patients/create'])">
-    Create patient
-  </button>
-</div>
+  <app-form-errors [messages]="errors()" />
 
-@if (isLoading()) {
-  <div class="spinner-wrapper"><mat-spinner diameter="40" /></div>
-} @else {
-  <table mat-table [dataSource]="patients()">
-    <ng-container matColumnDef="firstName">
-      <th mat-header-cell *matHeaderCellDef>First Name</th>
-      <td mat-cell *matCellDef="let patient">{{ patient.firstName }}</td>
-    </ng-container>
-
-    <ng-container matColumnDef="lastName">
-      <th mat-header-cell *matHeaderCellDef>Last Name</th>
-      <td mat-cell *matCellDef="let patient">{{ patient.lastName }}</td>
-    </ng-container>
-
-    <ng-container matColumnDef="email">
-      <th mat-header-cell *matHeaderCellDef>Email</th>
-      <td mat-cell *matCellDef="let patient">{{ patient.email }}</td>
-    </ng-container>
-
-    <ng-container matColumnDef="status">
-      <th mat-header-cell *matHeaderCellDef>Status</th>
-      <td mat-cell *matCellDef="let patient">
-        <span class="status-badge" [class]="'status-' + patient.status.toLowerCase()">
-          {{ patient.status }}
-        </span>
-      </td>
-    </ng-container>
-
-    <ng-container matColumnDef="actions">
-      <th mat-header-cell *matHeaderCellDef>Actions</th>
-      <td mat-cell *matCellDef="let patient">
-        <button mat-button color="primary" (click)="router.navigate(['/patients', patient.id])">View</button>
-      </td>
-    </ng-container>
-
-    <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
-    <tr mat-row *matRowDef="let row; columns: displayedColumns;"></tr>
-  </table>
-}
+  <div class="overflow-hidden rounded-xl border border-line bg-card shadow-soft">
+    <p-table [value]="patients()" [loading]="loading()" dataKey="id" [tableStyle]="{ 'min-width': '40rem' }">
+      <ng-template #header>
+        <tr>
+          <th>First name</th>
+          <th>Last name</th>
+          <th>Email</th>
+          <th>Status</th>
+          <th class="w-24"></th>
+        </tr>
+      </ng-template>
+      <ng-template #body let-patient>
+        <tr>
+          <td>{{ patient.firstName }}</td>
+          <td>{{ patient.lastName }}</td>
+          <td>{{ patient.email }}</td>
+          <td><p-tag [value]="patient.status" [severity]="severity(patient.status)" /></td>
+          <td class="text-right">
+            <p-button label="View" [text]="true" [routerLink]="['/patients', patient.id]" />
+          </td>
+        </tr>
+      </ng-template>
+      <ng-template #emptymessage>
+        <tr>
+          <td colspan="5" class="p-6 text-center text-ink-muted">No patients found.</td>
+        </tr>
+      </ng-template>
+    </p-table>
+  </div>
+</section>
 ```
 
-**`src/app/features/patients/patient-list/patient-list.scss`**:
-```scss
-.toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 16px;
-}
-
-.spinner-wrapper {
-  display: flex;
-  justify-content: center;
-  padding: 48px 0;
-}
-
-table {
-  width: 100%;
-}
-
-.status-badge {
-  padding: 4px 12px;
-  border-radius: 16px;
-  font-size: 0.8rem;
-  font-weight: 500;
-}
-
-.status-active {
-  background-color: #e8f5e9;
-  color: #2e7d32;
-}
-
-.status-suspended {
-  background-color: #fff3e0;
-  color: #e65100;
-}
-
-.status-deleted {
-  background-color: #ffebee;
-  color: #c62828;
-}
-```
+Points to note:
+- `p-table` takes `[value]` and `[loading]` directly. The `#header`, `#body` and `#emptymessage` templates define the columns and the empty state.
+- The status badge is a `p-tag`. `patientStatusSeverity()` (`core/constants/patient-status.ts`) maps `Active`, `Suspended` and `Deleted` to a severity, so the list and the detail page show the same colour.
+- `PATIENT_STATUSES` is the one list of statuses. The "All" option is added in the component.
 
 ### Patient Detail Component
 
-A read-only detail view for a single patient. It reads the `:id` route parameter via `ActivatedRoute`, fetches that patient from the API, and displays their info in a Material card. A toggle button supports both suspending and activating patients, using a `computed` signal to derive the current status and determine the appropriate action. A delete button with a bin icon is placed in the header next to the patient name for soft-deleting a patient — on success, `NotificationService` shows a success toast and the user is redirected to the list. Suspend and activate also show feedback via the notification service. A "Back to list" button navigates back. The component uses `OnPush` change detection strategy for optimal performance with signals.
+A detail page for one patient. The id comes from the route as an input (`input.required<string>()`), filled by `withComponentInputBinding()`. The `effect()` reloads the patient when the id changes. Suspend and Activate are one toggle button: `isSuspended()` picks the action. Delete asks for confirmation first. Who may see each button depends on the role claims (`canSuspend`, `canDelete`); the server still enforces the same rules.
 
 **`src/app/features/patients/patient-detail/patient-detail.ts`**:
 ```typescript
-import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal } from '@angular/core';
-import { ActivatedRoute, Router } from '@angular/router';
-import { MatProgressSpinnerModule } from "@angular/material/progress-spinner";
 import { DatePipe } from '@angular/common';
-import { MatCardModule } from '@angular/material/card';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { Router, RouterLink } from '@angular/router';
+import { ConfirmationService } from 'primeng/api';
+import { ButtonModule } from 'primeng/button';
+import { ProgressSpinnerModule } from 'primeng/progressspinner';
+import { TagModule } from 'primeng/tag';
+import { Observable } from 'rxjs';
+import { AppRoles } from '@core/constants/approles';
+import { patientStatusSeverity } from '@core/constants/patient-status';
+import { confirmDanger } from '@core/forms/confirm';
 import { Patient } from '@core/models/patient.model';
+import { apiErrorMessages } from '@core/services/api-error';
+import { AuthService } from '@core/services/auth';
+import { Notifier } from '@core/services/notifier';
 import { PatientApi } from '@core/services/patient-api';
-import { MatButtonModule } from '@angular/material/button';
-import { MatIconModule } from '@angular/material/icon';
-import { NotificationService } from '@core/services/notification';
+import { FormErrors } from '@shared/components/form-errors/form-errors';
+import { SuccessOrFailureResponse } from '@shared/models/success-or-failure-response.model';
 
 @Component({
   selector: 'app-patient-detail',
-  standalone: true,
-  imports: [MatProgressSpinnerModule, DatePipe, MatCardModule, MatButtonModule, MatIconModule],
+  imports: [DatePipe, RouterLink, ButtonModule, ProgressSpinnerModule, TagModule, FormErrors],
   templateUrl: './patient-detail.html',
-  styleUrl: './patient-detail.scss',
-  changeDetection: ChangeDetectionStrategy.OnPush
+  changeDetection: ChangeDetectionStrategy.OnPush,
 })
-export class PatientDetail implements OnInit {
-  private patientService = inject(PatientApi);
-  private route = inject(ActivatedRoute);
-  router = inject(Router);
-  private notification = inject(NotificationService);
+export class PatientDetail {
+  private api = inject(PatientApi);
+  private router = inject(Router);
+  private notifier = inject(Notifier);
+  private confirmation = inject(ConfirmationService);
+  private authService = inject(AuthService);
 
-  patient = signal<Patient | null>(null);
-  isSuspended = computed(() => this.patient()!.status === 'Suspended');
-  isDeleted = computed(() => this.patient()!.status === 'Deleted');
-  isLoading = signal<boolean>(false);
+  /** Route parameter `:id` (withComponentInputBinding). */
+  readonly id = input.required<string>();
 
-    ngOnInit(): void {
-    const id = this.route.snapshot.paramMap.get('id')!;
-    this.loadPatient(id);
+  protected readonly patient = signal<Patient | null>(null);
+  protected readonly loading = signal(true);
+  protected readonly errors = signal<string[]>([]);
+  protected readonly severity = patientStatusSeverity;
+
+  protected readonly isSuspended = computed(() => this.patient()?.status === 'Suspended');
+  protected readonly isDeleted = computed(() => this.patient()?.status === 'Deleted');
+  protected readonly canDelete = computed(() => this.authService.hasRole(AppRoles.Admin));
+  protected readonly canSuspend = computed(() => this.authService.hasRole(AppRoles.Doctor) || this.authService.hasRole(AppRoles.Admin));
+
+  constructor() {
+    effect(() => {
+      const id = this.id();
+      untracked(() => this.load(id));
+    });
   }
 
-  private loadPatient(id: string): void{
-    this.isLoading.set(true);
-    this.patientService.getById(id).subscribe({
+  protected toggleSuspension(patient: Patient): void {
+    const request = this.isSuspended() ? this.api.activate(patient.id) : this.api.suspend(patient.id);
+    this.run(request, () => this.load(patient.id));
+  }
+
+  protected confirmDelete(patient: Patient): void {
+    confirmDanger(
+      this.confirmation,
+      { header: 'Delete patient', message: `Delete ${patient.firstName} ${patient.lastName}?`, acceptLabel: 'Delete' },
+      () => this.run(this.api.delete(patient.id), () => void this.router.navigate(['/patients'])),
+    );
+  }
+
+  /** Runs a patient command: toast its message, then `done`; a failure shows as a toast. */
+  private run(request: Observable<SuccessOrFailureResponse>, done: () => void): void {
+    request.subscribe({
+      next: (response) => {
+        if (response.success) {
+          this.notifier.success(response.message);
+          done();
+        } else {
+          this.notifier.error(response.message);
+        }
+      },
+      error: (error: unknown) => this.notifier.error(apiErrorMessages(error).join(' ')),
+    });
+  }
+
+  private load(id: string): void {
+    this.loading.set(true);
+    this.errors.set([]);
+    this.api.getById(id).subscribe({
       next: (patient) => {
-        this.patient.set(patient)
-        this.isLoading.set(false);
+        this.patient.set(patient);
+        this.loading.set(false);
       },
-      error: () => this.isLoading.set(false)
-    })
-  }
-
-  suspend(){
-    const id = this.patient()!.id;
-    this.patientService.suspend(id).subscribe({
-      next: (response) => {
-        if (response.success) {
-          this.notification.success(response.message);
-          this.loadPatient(id);
-        } else {
-          this.notification.error(response.message);
-        }
-      }, error: (err) => {
-        console.log("Failed to suspend patient", err);
-      }
-    });
-  }
-
-  activate(){
-    const id = this.patient()!.id;
-    this.patientService.activate(id).subscribe({
-      next: (response) => {
-        if (response.success) {
-          this.notification.success(response.message);
-          this.loadPatient(id);
-        } else {
-          this.notification.error(response.message);
-        }
-      }, error: (err) => {
-        console.log("Failed to activate patient", err);
-      }
-    });
-  }
-
-  delete(){
-    const id = this.patient()!.id;
-    this.patientService.delete(id).subscribe({
-      next: (response) => {
-        if(response.success){
-          this.notification.success(response.message);
-          this.router.navigate(['/patients']);
-        } else {
-          this.notification.error(response.message);
-        }
+      error: (error: unknown) => {
+        this.loading.set(false);
+        this.errors.set(apiErrorMessages(error));
       },
-      error: (err) => {
-        console.log("Failed to delete patient", err);
-      }
     });
   }
 }
@@ -502,191 +477,58 @@ export class PatientDetail implements OnInit {
 
 **`src/app/features/patients/patient-detail/patient-detail.html`**:
 ```html
-@if(isLoading()){
-  <mat-spinner />
-} @else if(patient(); as p) {
-  <div class="detail-header">
-    <h1>{{p.firstName}} {{p.lastName}}</h1>
-    @if(!isDeleted()){
-      <button mat-icon-button color="warn" (click)="delete()" aria-label="Delete patient">
-        <mat-icon>delete</mat-icon>
-      </button>
+<section class="flex flex-col gap-4">
+  <a routerLink="/patients" class="flex items-center gap-1 text-sm text-ink-muted hover:text-ink">
+    <i class="pi pi-arrow-left text-xs"></i> Back to patients
+  </a>
+
+  <app-form-errors [messages]="errors()" />
+
+  @if (loading()) {
+    <div class="flex justify-center py-12">
+      <p-progressspinner ariaLabel="Loading patient" />
+    </div>
+  } @else if (patient(); as p) {
+    <div class="flex flex-wrap items-center gap-3">
+      <h1 class="text-2xl">{{ p.firstName }} {{ p.lastName }}</h1>
+      <p-tag [value]="p.status" [severity]="severity(p.status)" />
+    </div>
+
+    <dl class="grid gap-x-6 gap-y-3 rounded-xl border border-line bg-card p-4 shadow-soft sm:grid-cols-[10rem_1fr]">
+      <dt class="text-sm font-medium text-ink-muted">Email</dt>
+      <dd class="m-0">{{ p.email }}</dd>
+      <dt class="text-sm font-medium text-ink-muted">Date of birth</dt>
+      <dd class="m-0">{{ p.dateOfBirth | date }}</dd>
+    </dl>
+
+    @if (!isDeleted()) {
+      <div class="flex flex-wrap gap-2">
+        @if (canSuspend()) {
+          <p-button
+            [label]="isSuspended() ? 'Activate' : 'Suspend'"
+            [icon]="isSuspended() ? 'pi pi-play' : 'pi pi-pause'"
+            [severity]="isSuspended() ? 'success' : 'warn'"
+            [outlined]="true"
+            (onClick)="toggleSuspension(p)"
+          />
+        }
+        @if (canDelete()) {
+          <p-button label="Delete" icon="pi pi-trash" severity="danger" [outlined]="true" (onClick)="confirmDelete(p)" />
+        }
+      </div>
     }
-  </div>
-
-  <mat-card>
-    <mat-card-content>
-      <p><strong>Email:</strong> {{ p.email }}</p>
-      <p><strong>Status:</strong> {{p.status}}</p>
-      <p><strong>Date of birth</strong> {{p.dateOfBirth | date}}</p>
-    </mat-card-content>
-    <mat-card-actions>
-      @if(!isDeleted()){
-        <button mat-flat-button color="warn" (click)="isSuspended() ? activate() : suspend()">{{isSuspended() ? 'Activate' : 'Suspend'}}</button>
-      }
-      <button mat-button (click)="router.navigate(['/patients'])">Back to list</button>
-    </mat-card-actions>
-  </mat-card>
-}
+  }
+</section>
 ```
 
-**`src/app/features/patients/patient-detail/patient-detail.scss`**:
-```scss
-.detail-header {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-```
+Points to note:
+- `this.run()` is the one place that handles a command result. A `success: true` response shows a toast and runs `done`; `success: false` shows the server's message as an error toast.
+- Delete uses `confirmDanger` (red accept button, plain cancel). The confirm dialog is the one in the app shell.
+- The page does not navigate after an error. The patient stays on screen with the error toast.
 
 ### Create Patient Component
 
-A reactive form for creating a new patient. Uses `FormBuilder` to define the form group with built-in validators (required, email). On submit it calls `PatientApi.create()`, navigates back to the list on success, and disables the submit button while the request is in flight to prevent double submissions. The cancel button navigates back without saving.
-
-**`src/app/features/patients/create-patient/create-patient.ts`**:
-```typescript
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
-import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
-import { Router } from '@angular/router';
-import { PatientApi } from '@core/services/patient-api';
-import { CreatePatientRequest, CreatePatientResponse } from '@core/models/patient.model';
-import { MatFormField, MatLabel, MatError, MatFormFieldModule } from "@angular/material/form-field";
-import { MatDatepickerModule } from '@angular/material/datepicker';
-import { MatNativeDateModule } from '@angular/material/core';
-import { MatInputModule } from '@angular/material/input';
-import { HttpErrorResponse } from '@angular/common/http';
-import { NotificationService } from '@core/services/notification';
-
-@Component({
-  selector: 'app-create-patient',
-  standalone: true,
-  imports: [MatFormField, MatLabel, MatError, ReactiveFormsModule, MatDatepickerModule, MatNativeDateModule, MatInputModule, MatButtonModule],
-  templateUrl: './create-patient.html',
-  styleUrl: './create-patient.scss',
-  changeDetection: ChangeDetectionStrategy.OnPush
-})
-export class CreatePatient {
-  private patientService = inject(PatientApi);
-  private fb = inject(FormBuilder);
-  private notification = inject(NotificationService);
-  router = inject(Router);
-
-  isSubmitting = signal(false);
-
-  form = this.fb.nonNullable.group({
-    firstName: ['', Validators.required],
-    lastName: ['', Validators.required],
-    email: ['', [Validators.required, Validators.email]],
-    dateOfBirth: [null as Date | null, Validators.required],
-    status: ['Active']
-  });
-
-  submit(): void {
-    if (this.form.invalid){
-      this.form.markAllAsTouched();
-      return;
-    }
-
-    const rawValue = this.form.getRawValue();
-    const dob = rawValue.dateOfBirth!;
-
-    const request: CreatePatientRequest = {
-      firstName: rawValue.firstName,
-      lastName: rawValue.lastName,
-      email: rawValue.email,
-      dateOfBirth: dob.toISOString().split('T')[0],
-      status: rawValue.status
-    };
-
-    this.isSubmitting.set(true);
-    this.patientService.create(request).subscribe({
-      next: (response: CreatePatientResponse) => {
-        if(response.success){
-          this.notification.success(response.message);
-          this.router.navigate(['/patients']);
-        } else {
-          this.notification.error(response.message);
-          this.isSubmitting.set(false);
-        }
-      },
-      error: (err: HttpErrorResponse) => {
-        console.log("Failed to create patient", err)
-        this.isSubmitting.set(false);
-      }
-    });
-  }
-}
-```
-
-**`src/app/features/patients/create-patient/create-patient.html`**:
-```html
-<h1>Create Patient</h1>
-
-<form [formGroup]="form" (ngSubmit)="submit()">
-  <mat-form-field>
-    <mat-label>First Name</mat-label>
-    <input matInput formControlName="firstName" required />
-    <mat-error>First name is required</mat-error>
-  </mat-form-field>
-
-  <mat-form-field>
-    <mat-label>Last Name</mat-label>
-    <input matInput formControlName="lastName" required />
-    <mat-error>Last name is required</mat-error>
-  </mat-form-field>
-
-  <mat-form-field>
-    <mat-label>Email</mat-label>
-    <input matInput type="email" formControlName="email" required />
-    <mat-error>Valid email is required</mat-error>
-  </mat-form-field>
-
-  <mat-form-field>
-    <mat-label>Date of Birth</mat-label>
-    <input matInput [matDatepicker]="picker" formControlName="dateOfBirth" required />
-    <mat-datepicker-toggle matIconSuffix [for]="picker"></mat-datepicker-toggle>
-    <mat-datepicker #picker></mat-datepicker>
-  </mat-form-field>
-
-  <div class="actions">
-    <button mat-flat-button color="primary" type="submit" [disabled]="isSubmitting()">
-      Create
-    </button>
-    <button mat-button type="button" (click)="router.navigate(['/patients'])">
-      Cancel
-    </button>
-  </div>
-</form>
-```
-
-**`src/app/features/patients/create-patient/create-patient.scss`**:
-```scss
-form {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-  max-width: 500px;
-}
-
-.actions {
-  display: flex;
-  gap: 0.5rem;
-}
-```
-
-**Snackbar styles** — add to `src/styles.scss` (global, since snackbar renders outside component scope):
-
-```scss
-.snackbar-success {
-  --mdc-snackbar-container-color: #4caf50;
-  --mat-snack-bar-button-color: #ffffff;
-}
-
-.snackbar-error {
-  --mdc-snackbar-container-color: #f44336;
-  --mat-snack-bar-button-color: #ffffff;
-}
-```
+The create page is a form, so it is built on the shared `FormComponent` base. It is covered in [04-angular-forms-and-validation.md](./04-angular-forms-and-validation.md#create-patient-form-example).
 
 ---
 
@@ -694,18 +536,18 @@ form {
 
 | Concept | Blazor | Angular |
 |---------|--------|---------|
-| **Component file** | `.razor` (markup + code) | `.ts` + `.html` + `.scss` |
+| **Component file** | `.razor` (markup + code) | `.ts` + `.html` |
 | **Template syntax** | Razor (`@if`, `@foreach`, `@bind`) | Angular (`@if`, `@for`, `{{ }}`, `[(ngModel)]`) |
 | **Routing definition** | `@page "/path"` in component | `Routes` array with `loadComponent` |
-| **Route parameters** | `[Parameter]` property attribute | `ActivatedRoute.snapshot.paramMap.get('id')` |
-| **Data table** | `FluentDataGrid<T>` | `mat-table` with `*matHeaderCellDef`, `*matCellDef` |
-| **Loading indicator** | `<FluentProgressRing />` | `<mat-spinner />` |
-| **Navigation** | `NavigationManager.NavigateTo()` | `Router.navigate(['/path'])` |
+| **Route parameters** | `[Parameter]` property attribute | `input.required<string>()` with `withComponentInputBinding()` |
+| **Data table** | `FluentDataGrid<T>` | `p-table` with `#header` and `#body` templates |
+| **Loading indicator** | `<FluentProgressRing />` | `<p-progressspinner />` |
+| **Navigation** | `NavigationManager.NavigateTo()` | `Router.navigate(['/path'])` or `routerLink` |
 | **Reactivity** | Manual `StateHasChanged()` | Signals auto-update (`signal()`) |
 | **Dependency injection** | `@inject` directive | `inject()` function (Angular 14+) |
-| **Forms** | Two-way binding with `@bind` | `ReactiveFormsModule` with `FormBuilder` |
-| **Lifecycle** | `OnInitializedAsync()` | `ngOnInit()` |
-| **Cleanup** | `IDisposable.Dispose()` | `ngOnDestroy()` |
+| **Forms** | Two-way binding with `@bind` | `ReactiveFormsModule` with `FormBuilder`, through `FormComponent` |
+| **Lifecycle** | `OnInitializedAsync()` | `ngOnInit()` (or constructor and `effect()`) |
+| **Cleanup** | `IDisposable.Dispose()` | `ngOnDestroy()` or `DestroyRef` |
 | **Module system** | None (component-scoped) | Standalone components (no NgModule) |
 
 ### Key Differences in Template Syntax
@@ -725,19 +567,17 @@ form {
 
 After implementing the components, verify:
 
-- [ ] Routes configured in `app.routes.ts` with lazy loading
-- [ ] Patient List component displays patients in `mat-table`
-- [ ] Status filter dropdown works and reloads data
-- [ ] Create Patient button navigates to form
+- [ ] Routes configured in `app.routes.ts` with the lazy `AppLayout` parent
+- [ ] Patient List component displays patients in `p-table`
+- [ ] Status filter select works and reloads data from the API
+- [ ] Create Patient button navigates to the form
 - [ ] Create Patient form validates required fields
 - [ ] Form submission creates patient and redirects to list
 - [ ] Patient Detail component loads by route parameter (`/patients/:id`)
-- [ ] Delete button (bin icon) appears next to patient name in detail view
-- [ ] Delete button soft-deletes patient and redirects to list with snackbar
+- [ ] Delete asks for confirmation, soft-deletes the patient and redirects to list with a toast
 - [ ] Suspend/Activate button toggles based on patient status
-- [ ] Suspend and Activate buttons update patient status
-- [ ] Suspend and Activate show success/error snackbar feedback
-- [ ] Back to List button navigates to patient list
+- [ ] Suspend and Activate update the patient and show a toast
+- [ ] Buttons are shown only for the roles in `canSuspend` / `canDelete`
 - [ ] Loading spinners display during API calls
 - [ ] Navigation between pages works without page refresh
 - [ ] Browser back/forward buttons work correctly
