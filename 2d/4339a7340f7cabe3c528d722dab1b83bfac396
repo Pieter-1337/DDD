@@ -1,0 +1,85 @@
+Frontend/Angular/Scheduling.AngularApp/src/app/core/forms/form-component.ts
+  s_7882ffd209e027::t_017fd97ead9074 42-43,45,49-53,71-73,82,133,135,140,146,152
+Frontend/Angular/Scheduling.AngularApp/src/app/features/patients/patient-list/patient-list.html
+  s_7882ffd209e027::t_226dd10f0a0d46 30,46
+Frontend/Angular/Scheduling.AngularApp/src/app/core/testing/http-errors.ts
+  s_7882ffd209e027::t_04f3324b7fcf5d 4-5,7-16
+Frontend/Angular/Scheduling.AngularApp/src/app/features/patients/patient-detail/patient-detail.html
+  s_7882ffd209e027::t_ea0a75ec748291 33,38
+Frontend/Angular/Scheduling.AngularApp/src/app/features/patients/patient-detail/patient-detail.ts
+  s_7882ffd209e027::t_ea0a75ec748291 2-3,9,33,41-43,52-74,79,92-93,95,104-105
+docs/phase-8-auth/06-user-context-and-authorization.md
+  s_7882ffd209e027::t_a706d5f95b5ab5 1023
+  s_7882ffd209e027::t_f23e26431e007d 1212,1215-1228,1231-1234
+  s_7882ffd209e027::t_9a35feea5ad23b 1289,1294
+  s_7882ffd209e027::t_e21482e4d0d073 1252-1253,1255,1263-1266
+  s_7882ffd209e027::t_29adf2db7435f5 1198-1199
+  s_7882ffd209e027::t_e3a9395b39f234 1192,1197,1200-1203,1213-1214,1229-1230,1239
+Frontend/Angular/Scheduling.AngularApp/src/app/features/patients/patient-detail/patient-detail.spec.ts
+  s_7882ffd209e027::t_6261b2a052de2f 9,76
+.claude/skills/ddd-frontend-feature/SKILL.md
+  s_7882ffd209e027::t_82060caaea6554 316
+Frontend/Angular/Scheduling.AngularApp/src/app/features/patients/patient-list/patient-list.ts
+  s_7882ffd209e027::t_226dd10f0a0d46 2,9,33-55
+docs/phase-7-frontend/angular/01-angular-project-setup.md
+  s_7882ffd209e027::t_b41007061444b0 584,588
+  s_7882ffd209e027::t_a0e4665450ddd4 356
+  s_7882ffd209e027::t_7bc3e4adb0c04f 88
+Frontend/Angular/Scheduling.AngularApp/src/app/shared/components/form-errors/form-errors.ts
+  s_7882ffd209e027::t_04f3324b7fcf5d 7-13
+Frontend/Angular/Scheduling.AngularApp/src/app/core/layout/navbar/navbar.html
+  s_7882ffd209e027::t_6261b2a052de2f 26
+Frontend/Angular/Scheduling.AngularApp/src/app/core/forms/form-component.spec.ts
+  s_7882ffd209e027::t_9ec29fb8a77835 5,145-172
+Frontend/Angular/Scheduling.AngularApp/src/app/core/services/api-error.ts
+  s_7882ffd209e027::t_04f3324b7fcf5d 10,12
+Frontend/Angular/Scheduling.AngularApp/src/app/features/forbidden/forbidden.spec.ts
+  s_7882ffd209e027::t_6261b2a052de2f 3,13-15
+docs/phase-7-frontend/angular/03-angular-components-and-routing.md
+  s_7882ffd209e027::t_df52fa61c27c75 65-66
+  s_7882ffd209e027::t_90a38a62ee7bbb 167
+  s_7882ffd209e027::t_467a1beb68275c 388,393-394,400
+  s_7882ffd209e027::t_d960c56b4beb13 424,432-434,443-465,470,483-484,486,495-496
+  s_7882ffd209e027::t_578ed287fb988f 537,542,551-553
+  s_7882ffd209e027::t_816ab6741d55f6 577
+  s_7882ffd209e027::t_687be550390e39 256,261,268,292-314,346-347,352,354,359-361,363,370,380-382
+docs/phase-8-auth/05-angular-auth.md
+  s_7882ffd209e027::t_f090ac03c671b3 540,550
+  s_7882ffd209e027::t_351deab62ae106 561
+  s_7882ffd209e027::t_886ad1ce349c1b 579,585
+  s_7882ffd209e027::t_5a2930fff3aee1 595-596
+  s_7882ffd209e027::t_45648e5fc999d9 767,769,773
+scripts/verify/ui-walkthrough.mjs
+  s_7882ffd209e027::t_6261b2a052de2f 106-107
+docs/phase-7-frontend/angular/04-angular-forms-and-validation.md
+  s_7882ffd209e027::t_c22ae2b0be98e6 106
+  s_7882ffd209e027::t_0ec398e2386027 444
+  s_7882ffd209e027::t_eb140113655646 88,93,95
+  s_7882ffd209e027::t_4a1aec31b06b05 86
+Frontend/Angular/Scheduling.AngularApp/src/app/features/patients/patient-list/patient-list.spec.ts
+  s_7882ffd209e027::t_9e4c5db861577d 4,38,41,44,48-69
+.claude/skills/ddd-frontend-form/SKILL.md
+  s_7882ffd209e027::t_82060caaea6554 88-92,106
+docs/phase-7-frontend/angular/02-angular-consuming-apis.md
+  s_7882ffd209e027::t_4932f6bca9754e 461
+  s_7882ffd209e027::t_b4f0ebc54ab75e 466,469-470,482
+  s_7882ffd209e027::t_fb982f44c74e75 481,483,486
+Frontend/Angular/Scheduling.AngularApp/src/app/shared/components/form-dialog/form-dialog.spec.ts
+  s_7882ffd209e027::t_04f3324b7fcf5d 1-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2d4339a7340f7cabe3c528d722dab1b83bfac396",
+  "prompts": {},
+  "sessions": {
+    "s_7882ffd209e027": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "214b2f61-247b-4222-aab3-8072cec31e31",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pieter Bracke <pieter.bracke@euri.com>"
+    }
+  }
+}
