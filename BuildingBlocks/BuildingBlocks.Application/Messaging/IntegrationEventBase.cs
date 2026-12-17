@@ -5,6 +5,8 @@ namespace BuildingBlocks.Application.Messaging;
 /// </summary>
 public abstract record IntegrationEventBase : IIntegrationEvent
 {
-    public Guid EventId { get; } = Guid.NewGuid();
-    public DateTime OccurredOn { get; } = DateTime.UtcNow;
+    // init, not get-only: the serializer must restore the sender's values on the consumer side,
+    // or every delivery gets a fresh EventId and redeliveries can't be recognised.
+    public Guid EventId { get; init; } = Guid.NewGuid();
+    public DateTime OccurredOn { get; init; } = DateTime.UtcNow;
 }
