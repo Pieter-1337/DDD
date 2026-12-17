@@ -19,6 +19,7 @@ node scripts/verify/bff-login-create-patient.mjs
 $env:STATE = "$env:TEMP\ddd-state.json"
 node scripts/verify/ui-walkthrough.mjs
 Remove-Item $env:STATE   # the file is a live session cookie
+Remove-Item "$env:TEMP\ddd-ui-walkthrough-*" -Recurse   # once you have looked at the screenshots
 ```
 
-The state file holds a valid login cookie in plain JSON: delete it after the run. Screenshots default to a folder in `%TEMP%` because they show patient names; don't commit them.
+The state file holds a valid login cookie in plain JSON: delete it after the run. Screenshots default to a new folder per run in `%TEMP%` because they show patient names; delete them when done and don't commit them.
