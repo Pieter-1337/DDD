@@ -5,7 +5,7 @@ This is a comprehensive learning project to master Domain-Driven Design (DDD) an
 
 ## Developer Context
 - **Name**: Pieter
-- **Tech Stack**: C# .NET 9, Blazor Server
+- **Tech Stack**: C# .NET 10, Blazor Server
 - **Current Role**: .NET Developer
 - **Azure Experience**: .NET, C#, Cosmos DB, SQL Server, Azure Service Bus, Azure App Configuration
 - **Goal**: Deep dive into DDD, event-driven architecture, RabbitMQ, SQL Server/EF Core, CQRS
@@ -117,7 +117,7 @@ This is a comprehensive learning project to master Domain-Driven Design (DDD) an
 - Cookie auth + per-WebApi OIDC client — each API is its own confidential client, SPA never sees tokens (BFF-*like* server-side token handling; a dedicated BFF/gateway is Phase 9, not started)
 - Shared Data Protection keys so cookies decrypt across both WebApis
 - `id_token`-only cookie storage via `OnTokenValidated` — needed as `id_token_hint` for Duende logout to populate `PostLogoutRedirectUri`
-- Claim hydration via `GetClaimsFromUserInfoEndpoint = true` + explicit `MapJsonKey` entries (Duende's lean `id_token` default + .NET 9 `JsonWebTokenHandler` no-remapping behavior)
+- Claim hydration via `GetClaimsFromUserInfoEndpoint = true` + explicit `MapJsonKey` entries (Duende's lean `id_token` default + the .NET 8+ `JsonWebTokenHandler` no-remapping behavior)
 - `ICurrentUser` abstraction in `BuildingBlocks.Application.Auth`, implemented by `HttpContextCurrentUser`
 - `UserValidator<T>` base that auto-registers a FluentValidation role rule from constructor role groups (AND/OR via nested arrays)
 - `ERR_FORBIDDEN` mapped to HTTP 403 by `ValidationErrorWrapper` — same response body as 400, only status differs
@@ -126,7 +126,7 @@ This is a comprehensive learning project to master Domain-Driven Design (DDD) an
 ## Coding Standards
 
 ### C# Conventions
-- Use C# 12 features (primary constructors, collection expressions)
+- Use modern C# features (C# 14 is the default for .NET 10: primary constructors, collection expressions)
 - Prefer records for value objects
 - Use required properties where applicable
 - Follow async/await best practices
@@ -192,9 +192,9 @@ ServiceDefaults/                       # Shared OpenTelemetry, health checks, re
 ## Technology Decisions
 
 ### Core Stack
-- **.NET 9** - Latest LTS
-- **C# 12** - Latest language features
-- **EF Core 9** - ORM for SQL Server
+- **.NET 10** - Current LTS (supported until November 2028)
+- **C# 14** - Default language version for .NET 10
+- **EF Core 10** - ORM for SQL Server
 - **SQL Server** - Primary database
 - **RabbitMQ** - Message broker (default). Azure Service Bus is the alternative, selected per WebApi by `MessageBroker`
 - **Wolverine** - MIT-licensed messaging framework (default, selected by `MessagingFramework`)

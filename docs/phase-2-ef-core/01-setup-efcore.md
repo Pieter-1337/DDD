@@ -22,8 +22,8 @@ The EF Core package versions are pinned in `Directory.Packages.props` (Central P
 
 `Directory.Packages.props` (at solution root):
 ```xml
-<PackageVersion Include="Microsoft.EntityFrameworkCore" Version="9.0.11" />
-<PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="9.0.11" />
+<PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.16" />
+<PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.16" />
 ```
 
 ### Step 2: Create the DbContext
