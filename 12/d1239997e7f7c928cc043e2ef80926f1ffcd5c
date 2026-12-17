@@ -1,0 +1,42 @@
+Core/Scheduling/Scheduling.Infrastructure/ServiceCollectionExtensions.cs
+  s_7882ffd209e027::t_35313c232bac30 5,16
+claude.md
+  s_7882ffd209e027::t_4c77ccfa1e12e1 212-218
+Core/Scheduling/Scheduling.Domain.Tests/ApplicationTests/QueryExecutorRegistrationTests.cs
+  s_7882ffd209e027::t_35313c232bac30 1-23
+.claude/skills/ddd-backend-slice/SKILL.md
+  s_7882ffd209e027::t_023516dd2fcddf 229-264
+  s_7882ffd209e027::t_83005a44193d2f 265-267
+BuildingBlocks/BuildingBlocks.Application/Interfaces/IQueryExecutor.cs
+  s_7882ffd209e027::t_35313c232bac30 1-14
+BuildingBlocks/BuildingBlocks.Tests/ValidatorTestBase.cs
+  s_7882ffd209e027::t_f842a7c9b2c257 3,68
+Core/Billing/Billing.Tests/InfrastructureTests/QueryExecutorRegistrationTests.cs
+  s_7882ffd209e027::t_35313c232bac30 1-23
+Core/Billing/Billing.Infrastructure/ServiceCollectionExtensions.cs
+  s_7882ffd209e027::t_35313c232bac30 6,16
+BuildingBlocks/BuildingBlocks.Tests/QueryExecutorTests.cs
+  s_7882ffd209e027::t_35313c232bac30 1-157
+BuildingBlocks/BuildingBlocks.Infrastructure.EfCore/EfCoreQueryExecutor.cs
+  s_7882ffd209e027::t_35313c232bac30 1-32
+docs/phase-3-cqrs/03-queries-and-handlers.md
+  s_7882ffd209e027::t_4c77ccfa1e12e1 770-784
+BuildingBlocks/BuildingBlocks.Tests/TestBase.cs
+  s_7882ffd209e027::t_6e5a366a76f504 140
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "12d1239997e7f7c928cc043e2ef80926f1ffcd5c",
+  "prompts": {},
+  "sessions": {
+    "s_7882ffd209e027": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "214b2f61-247b-4222-aab3-8072cec31e31",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pieter Bracke <pieter.bracke@euri.com>"
+    }
+  }
+}
