@@ -1,0 +1,35 @@
+docs/phase-5-event-driven/05-idempotency-error-handling.md
+  s_7882ffd209e027::t_1b74d4644b160d 266-275,673
+docs/phase-6-integration/02-aspire-setup.md
+  s_7882ffd209e027::t_1b74d4644b160d 346-347
+docs/phase-5-event-driven/04-integration-events.md
+  s_7882ffd209e027::t_ebddbb0e95d224 26,35,138,277,288
+BuildingBlocks/BuildingBlocks.Tests/MediatorTests.cs
+  s_7882ffd209e027::t_3c65626acde5eb 82-94
+docs/phase-9-api-gateway-bff/02-bff-pattern-optional.md
+  s_7882ffd209e027::t_1b74d4644b160d 282
+docs/phase-5-event-driven/02-rabbitmq-masstransit-setup.md
+  s_7882ffd209e027::t_1b74d4644b160d 482-483,490-491
+docs/SETUP.md
+  s_7882ffd209e027::t_1b74d4644b160d 58
+docs/phase-1-ddd-fundamentals/02-clean-architecture.md
+  s_7882ffd209e027::t_1b74d4644b160d 347
+docs/phase-6-integration/03-rabbitmq-with-aspire.md
+  s_7882ffd209e027::t_ebddbb0e95d224 174-176
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ecb15a6c0582559cd1ad81fa3a1b0648691f8b5d",
+  "prompts": {},
+  "sessions": {
+    "s_7882ffd209e027": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "214b2f61-247b-4222-aab3-8072cec31e31",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pieter Bracke <pieter.bracke@euri.com>"
+    }
+  }
+}
