@@ -141,6 +141,9 @@ export abstract class FormComponent<TModel, TPayload = TModel> extends UnsavedCh
   protected reload(showLoading = false): void {
     this.loadSubscription?.unsubscribe();
     if (showLoading) {
+      // A new key: a save still running for the previous entity must not mark or reload the new one.
+      this.saveSubscription?.unsubscribe();
+      this.isSubmitting.set(false);
       this.loading.set(true);
       this.errors.set([]);
       this.loaded = false;

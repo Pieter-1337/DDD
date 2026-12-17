@@ -162,6 +162,21 @@ describe('FormComponent', () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
+  it('drops a save still running for the previous key when the key changes', async () => {
+    const response = new Subject<unknown>();
+    save.mockReturnValue(response);
+    const { fixture, cmp } = await create();
+    cmp.submit();
+    load.mockReturnValue(of({ name: 'Pasta', tags: [], on: null }));
+    key.set('b');
+    await fixture.whenStable();
+    cmp.form.controls.name.setValue('Pasta al forno');
+    response.next({ success: true, message: 'ok' });
+    expect(cmp.form.controls.name.value).toBe('Pasta al forno');
+    expect(cmp.hasUnsavedChanges()).toBe(true);
+    expect(cmp.state().isSubmitting).toBe(false);
+  });
+
   it('has no unsaved changes after a save whose reload fails', async () => {
     const { cmp } = await create();
     cmp.form.controls.name.setValue('Pasta');

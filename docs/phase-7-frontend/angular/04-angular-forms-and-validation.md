@@ -441,7 +441,7 @@ Just like in Blazor, validation should exist at both the client and server layer
 The API returns failures as `ValidationErrorWrapper` bodies. `apiErrorMessages()` (`core/services/api-error.ts`) turns them into the messages the form shows:
 
 - **Status 0** (the API cannot be reached): the network message.
-- **A body with an `errors` array** (any status; the code is not checked): each `code` maps to its UI text in `API_ERROR_MESSAGES`, else to the server's message.
+- **A body with an `errors` array**, at any non-zero status (there is no list of accepted statuses): each `code` maps to its UI text in `API_ERROR_MESSAGES`, else to the server's message.
 - **Anything else**: `FALLBACK_ERROR_MESSAGE`.
 
 The messages appear in `<app-form-errors>` on the form, and the form keeps the user's input so they can fix it and submit again. The unit test for the base (`form-component.spec.ts`) checks this: the edits stay, and the form still counts as changed.

@@ -21,13 +21,14 @@
 // Env:
 //   STATE              storageState JSON with the login cookie (required)
 //   APP                SPA url (default https://localhost:7003; slot N: 7003 + 100*(N-1))
-//   OUT_DIR            screenshot folder (default ./ui-walkthrough)
+//   OUT_DIR            screenshot folder (default <temp>/ddd-ui-walkthrough; they show real names)
 //   HEADED             "1" to watch it
 //   CHANNEL            browser channel (default "chrome", the installed Chrome; "" for Playwright's Chromium)
 //   PLAYWRIGHT_MODULE  abs path / file URL to the playwright package if it is not installed locally
 
 import { mkdirSync } from 'node:fs';
-import { isAbsolute } from 'node:path';
+import { tmpdir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const pwSpec = process.env.PLAYWRIGHT_MODULE
@@ -40,7 +41,8 @@ if (!chromium) throw new Error('could not load Playwright chromium from ' + pwSp
 const STATE = process.env.STATE;
 if (!STATE) throw new Error('STATE is required: save the login cookie with bff-login-create-patient.mjs (STATE_OUT) first');
 const APP = process.env.APP ?? 'https://localhost:7003';
-const OUT_DIR = process.env.OUT_DIR ?? './ui-walkthrough';
+// Screenshots show real names: default to the temp folder, outside the repo.
+const OUT_DIR = process.env.OUT_DIR ?? join(tmpdir(), 'ddd-ui-walkthrough');
 const HEADED = process.env.HEADED === '1';
 const CHANNEL = process.env.CHANNEL ?? 'chrome';
 mkdirSync(OUT_DIR, { recursive: true });
@@ -79,7 +81,9 @@ async function walk(name, viewport) {
   await filtered;
   await page.waitForTimeout(300);
   const tags = await page.locator('p-table tbody p-tag').allInnerTexts();
-  check(tags.every((t) => t.trim() === 'Suspended'), 'the status filter shows only Suspended patients');
+  // Not vacuous on an empty result: then the table must say so.
+  const filterOk = tags.length > 0 ? tags.every((t) => t.trim() === 'Suspended') : await shows(page.getByText('No patients found.'));
+  check(filterOk, 'the status filter shows only Suspended patients (or the empty message)');
   await shot('02-filter');
   await page.locator('p-select').first().click();
   const all = page.waitForResponse((r) => r.url().endsWith('/api/patients'));
@@ -91,16 +95,16 @@ async function walk(name, viewport) {
   check(await shows(page.getByText('Back to patients')), 'a patient name opens the detail page');
   await page.waitForLoadState('networkidle');
   await shot('03-detail');
+  // The seeded admin may delete; a missing button is a failure, not a skipped check.
   const del = page.getByRole('button', { name: 'Delete' });
-  if (await del.count()) {
-    const detailUrl = page.url();
-    await del.click();
-    check(await shows(page.getByText('Delete patient')), 'Delete asks for confirmation');
-    await shot('04-delete-confirm');
-    await page.getByRole('button', { name: 'Cancel' }).click();
-    await page.waitForTimeout(400);
-    check(page.url() === detailUrl, 'Cancel keeps the patient');
-  }
+  check(await shows(del), 'the detail page offers Delete to an admin');
+  const detailUrl = page.url();
+  await del.click();
+  check(await shows(page.getByText('Delete patient')), 'Delete asks for confirmation');
+  await shot('04-delete-confirm');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.waitForTimeout(400);
+  check(page.url() === detailUrl, 'Cancel keeps the patient');
 
   // User menu.
   // Desktop names the button after the user, the phone shows only the icon (aria-label "User menu").
@@ -125,12 +129,15 @@ async function walk(name, viewport) {
   await context.close();
 }
 
-try {
-  await walk('desktop', { width: 1280, height: 900 });
-  await walk('phone', { width: 390, height: 844 });
-} finally {
-  await browser.close();
+// A step that throws (a selector timing out) is a failure of that walk; the other walk and the summary still run.
+for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
+  try {
+    await walk(name, viewport);
+  } catch (error) {
+    failures.push(`[${name}] step failed: ${error instanceof Error ? error.message.split('\n')[0] : error}`);
+  }
 }
+await browser.close();
 
 console.log(failures.length ? `\n${failures.length} problem(s):\n${failures.join('\n')}` : `\nall checks passed; screenshots in ${OUT_DIR}`);
 process.exit(failures.length ? 1 : 0);

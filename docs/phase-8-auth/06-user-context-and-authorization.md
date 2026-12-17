@@ -1020,7 +1020,7 @@ With `CascadeMode.Continue` (FluentValidation's default), a forbidden role plus 
 
 ### Client Experience
 
-The Angular `authInterceptor` does not handle 403. It re-throws every non-401 error (`Frontend/Angular/Scheduling.AngularApp/src/app/core/interceptors/auth.interceptor.ts`). Components turn the error into text with `apiErrorMessages` (`core/services/api-error.ts`), which reads the `errors` array of any `HttpErrorResponse` whose body has one (the status is not checked) and maps each `code` through `API_ERROR_MESSAGES` (`core/constants/api-error-messages.ts`):
+The Angular `authInterceptor` does not handle 403. It re-throws every non-401 error (`Frontend/Angular/Scheduling.AngularApp/src/app/core/interceptors/auth.interceptor.ts`). Components turn the error into text with `apiErrorMessages` (`core/services/api-error.ts`), which has no list of accepted statuses: status 0 (server unreachable) gives the network message, and any other `HttpErrorResponse` whose body has an `errors` array is read, mapping each `code` through `API_ERROR_MESSAGES` (`core/constants/api-error-messages.ts`):
 
 ```typescript
 export const API_ERROR_MESSAGES: Readonly<Record<string, string>> = {

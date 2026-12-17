@@ -378,7 +378,7 @@ export class PatientList {
 Points to note:
 - `p-table` takes `[value]` and `[loading]` directly. The `#header`, `#body` and `#emptymessage` templates define the columns and the empty state.
 - The first and last name are `routerLink`s to the detail page. The View button is a second route to the same page.
-- Below the `md` breakpoint the Email column and the View column are hidden (`hidden md:table-cell`); the names stay as the way in. The wrapper is `overflow-x-auto`, and the table has no `min-width`, so a narrow screen scrolls instead of being forced wide. The View header is `sr-only` ("Actions") so screen readers still get a label.
+- Below the `md` breakpoint the Email column and the View column are hidden (`hidden md:table-cell`); the names stay as the way in. The table has no `min-width`, so it shrinks to a narrow screen; the `overflow-x-auto` wrapper only scrolls if the content is still wider than the screen. The View header is `sr-only` ("Actions") so screen readers still get a label.
 - On an error the rows are cleared and the empty message reads "Patients could not be loaded." instead of "No patients found.".
 - The status badge is a `p-tag`. `patientStatusSeverity()` (`core/constants/patient-status.ts`) maps `Active`, `Suspended` and `Deleted` to a severity, so the list and the detail page show the same colour.
 - `PATIENT_STATUSES` is the one list of statuses. The "All" option is added in the component.

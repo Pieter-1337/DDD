@@ -18,4 +18,7 @@ $env:BASE_URL = "https://localhost:7001"; $env:STATE_OUT = "$env:TEMP\ddd-state.
 node scripts/verify/bff-login-create-patient.mjs
 $env:STATE = "$env:TEMP\ddd-state.json"
 node scripts/verify/ui-walkthrough.mjs
+Remove-Item $env:STATE   # the file is a live session cookie
 ```
+
+The state file holds a valid login cookie in plain JSON: delete it after the run. Screenshots default to a folder in `%TEMP%` because they show patient names; don't commit them.
