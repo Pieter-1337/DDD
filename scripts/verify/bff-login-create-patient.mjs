@@ -26,6 +26,7 @@
 //   BASE_URL        Scheduling API base (default https://localhost:7101)
 //   EMAIL/PASSWORD  Identity credentials (seeded admin: admin@test.com / Admin123!)
 //   HEADED          "1" to show the browser (watch it happen), else headless
+//   CHANNEL         browser channel (default "chrome"; "" for Playwright's Chromium)
 //   CREATE_PATIENT  "1" to POST a patient after login
 //   SLOWMO          ms to slow each action when HEADED (default 250 when headed)
 //   STATE_OUT       path to save storageState JSON (cookie) for reuse (optional)
@@ -54,7 +55,9 @@ const SLOWMO = Number(process.env.SLOWMO ?? (HEADED ? 250 : 0));
 
 const log = (...a) => console.log('[bff-login]', ...a);
 
-const browser = await chromium.launch({ headless: !HEADED, slowMo: SLOWMO });
+// The installed Chrome by default: Playwright's own Chromium is often not downloaded.
+const CHANNEL = process.env.CHANNEL ?? 'chrome';
+const browser = await chromium.launch({ headless: !HEADED, slowMo: SLOWMO, ...(CHANNEL ? { channel: CHANNEL } : {}) });
 const context = await browser.newContext({ ignoreHTTPSErrors: true });
 const page = await context.newPage();
 
