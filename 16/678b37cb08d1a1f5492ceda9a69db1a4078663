@@ -1,0 +1,25 @@
+BuildingBlocks/BuildingBlocks.Application/Behaviors/ValidationBehavior.cs
+  s_7882ffd209e027::t_e76648951d5de6 33-34
+BuildingBlocks/BuildingBlocks.Tests/ValidationBehaviorTests.cs
+  s_7882ffd209e027::t_867916c26c4754 1-61
+docs/phase-3-cqrs/04-validation.md
+  s_7882ffd209e027::t_e55ff71de820fa 852-853
+docs/phase-3-cqrs/05-pipeline-behaviors.md
+  s_7882ffd209e027::t_e55ff71de820fa 273-274
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "16678b37cb08d1a1f5492ceda9a69db1a4078663",
+  "prompts": {},
+  "sessions": {
+    "s_7882ffd209e027": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "214b2f61-247b-4222-aab3-8072cec31e31",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pieter Bracke <pieter.bracke@euri.com>"
+    }
+  }
+}
