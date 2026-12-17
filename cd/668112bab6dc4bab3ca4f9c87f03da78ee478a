@@ -1,0 +1,111 @@
+docs/phase-1-ddd-fundamentals/05-repository-pattern.md
+  s_7882ffd209e027::t_764dfe84bbccba 159
+docs/phase-5-event-driven/02-rabbitmq-masstransit-setup.md
+  s_7882ffd209e027::t_90b3103392ad45 521,525-526
+  s_7882ffd209e027::t_e37afc960bb6d8 468,472,474-476,482-487,490-491
+  s_7882ffd209e027::t_936d012052e7ad 460
+  s_7882ffd209e027::t_3ca717005e9268 144
+docs/README.md
+  s_7882ffd209e027::t_de0d342ce7908f 37
+docs/phase-5-event-driven/01-event-driven-overview.md
+  s_7882ffd209e027::t_667fc84ae30b1e 71
+  s_7882ffd209e027::t_6766ec2a2cde49 485
+  s_7882ffd209e027::t_50ad1357936080 585
+.claude/skills/ddd-ef-seed/SKILL.md
+  s_7882ffd209e027::t_89f137016cb845 103
+docs/phase-5-event-driven/08b-transactional-outbox-wolverine.md
+  s_7882ffd209e027::t_2e465164d7bd6c 192
+.claude/skills/ddd-ef-migration/SKILL.md
+  s_7882ffd209e027::t_9511c59f42ad79 32
+  s_7882ffd209e027::t_342ccbd663a3c1 24-29
+docs/phase-8-auth/03-shared-auth-infrastructure.md
+  s_7882ffd209e027::t_4e8919a79283d9 979
+.claude/skills/ddd-domain-event/SKILL.md
+  s_7882ffd209e027::t_90e1b5d27dbb02 37
+.claude/skills/ddd-integration-event/SKILL.md
+  s_7882ffd209e027::t_3c714789b3f4dd 183-184
+docs/phase-5-event-driven/09-broker-framework-matrix.md
+  s_7882ffd209e027::t_1cbac953714a49 41
+docs/phase-5-event-driven/05-idempotency-error-handling.md
+  s_7882ffd209e027::t_f5526e622e5f99 444
+  s_7882ffd209e027::t_e5abbe27697a83 263,266-272,275
+  s_7882ffd209e027::t_a41ceeebddf57c 637
+  s_7882ffd209e027::t_4ebd9cc8ad16a2 670-671
+  s_7882ffd209e027::t_69f7a4394aeaca 502
+docs/requirements/native-framework-flows.md
+  s_7882ffd209e027::t_7c1c48c0af1e2b 5
+docs/SETUP.md
+  s_7882ffd209e027::t_aa91d3711743df 58-64
+  s_7882ffd209e027::t_ce3df5a2c0ea8b 78-84
+docs/phase-9-api-gateway-bff/02-bff-pattern-optional.md
+  s_7882ffd209e027::t_5b32d0085a49b1 282
+docs/phase-3-cqrs/01-cqrs-introduction.md
+  s_7882ffd209e027::t_b091c9f4deef54 3
+docs/phase-5-event-driven/03-rabbitmq-wolverine-setup.md
+  s_7882ffd209e027::t_dc80c02f2e9f66 288
+  s_7882ffd209e027::t_13f31af43b7c8b 160
+  s_7882ffd209e027::t_e0dece8505b656 285
+  s_7882ffd209e027::t_ccf3b29e274f93 389
+  s_7882ffd209e027::t_ba26c9bd4d4c8f 829
+  s_7882ffd209e027::t_6a424aad104d6c 191
+docs/phase-6-integration/01-aspire-introduction.md
+  s_7882ffd209e027::t_0d4e724b4615d6 202
+  s_7882ffd209e027::t_0fcdd077c600fb 211-212
+  s_7882ffd209e027::t_de8dfa5875c9fc 223
+  s_7882ffd209e027::t_9ea3d8756f319a 227
+docs/phase-4-testing/04-handler-tests.md
+  s_7882ffd209e027::t_0f92ebb6f65c52 122-125
+docs/phase-5-event-driven/08-transactional-outbox.md
+  s_7882ffd209e027::t_c3238edf701720 378
+  s_7882ffd209e027::t_be6536d9e5bd6c 404
+  s_7882ffd209e027::t_13952db4a1e491 379
+docs/phase-5-event-driven/04-integration-events.md
+  s_7882ffd209e027::t_cd74554789fdac 5
+docs/phase-1-ddd-fundamentals/02-clean-architecture.md
+  s_7882ffd209e027::t_262e90ad7ce0b8 335-338,341-342,344-346,352
+  s_7882ffd209e027::t_e0077df1ca0f3c 351
+docs/phase-6-integration/05-observability.md
+  s_7882ffd209e027::t_973547a4d28c05 477
+  s_7882ffd209e027::t_3cb1e9c2d4f7aa 531
+  s_7882ffd209e027::t_c9a7ac32ea5d88 536
+  s_7882ffd209e027::t_78273f31df29dc 684
+  s_7882ffd209e027::t_3ce07ee470c15a 797
+  s_7882ffd209e027::t_8ec370c789aa47 239,243
+  s_7882ffd209e027::t_2a4a728f2f627a 339
+docs/phase-4-testing/03-validator-tests.md
+  s_7882ffd209e027::t_119fbbd876f968 407
+docs/phase-5-event-driven/07-event-versioning.md
+  s_7882ffd209e027::t_bf4829a8bdb9b4 11
+docs/phase-8-auth/06-user-context-and-authorization.md
+  s_7882ffd209e027::t_21319c15991e60 589
+  s_7882ffd209e027::t_96b9782705208c 574,578,584,590
+docs/phase-6-integration/03-rabbitmq-with-aspire.md
+  s_7882ffd209e027::t_883955f5074950 769
+  s_7882ffd209e027::t_440ea89fabbd0f 186-189
+  s_7882ffd209e027::t_89c72a481a89c4 174
+docs/phase-1-ddd-fundamentals/03-building-patient-aggregate.md
+  s_7882ffd209e027::t_5e38496d2f4090 190
+docs/phase-8-auth/04-api-resource-protection.md
+  s_7882ffd209e027::t_80cc1287273fc6 275
+  s_7882ffd209e027::t_4954dfe9d4936b 155
+docs/ARCHITECTURE-COMPARISON.md
+  s_7882ffd209e027::t_da083f85e97602 119
+docs/phase-6-integration/02-aspire-setup.md
+  s_7882ffd209e027::t_bef1104a40ec58 347
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cd668112bab6dc4bab3ca4f9c87f03da78ee478a",
+  "prompts": {},
+  "sessions": {
+    "s_7882ffd209e027": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "214b2f61-247b-4222-aab3-8072cec31e31",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pieter Bracke <pieter.bracke@euri.com>"
+    }
+  }
+}
