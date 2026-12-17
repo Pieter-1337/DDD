@@ -13,7 +13,7 @@ The following steps show how to implement the transactional outbox with MassTran
 ```xml
 <!-- Directory.Packages.props -->
 <ItemGroup>
-  <PackageVersion Include="MassTransit.EntityFrameworkCore" Version="8.3.6" />
+  <PackageVersion Include="MassTransit.EntityFrameworkCore" Version="8.5.13" />
 </ItemGroup>
 ```
 

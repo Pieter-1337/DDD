@@ -62,7 +62,7 @@ dotnet sln ../DDD.sln add BuildingBlocks.Infrastructure.Auth/BuildingBlocks.Infr
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>

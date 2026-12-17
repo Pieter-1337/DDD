@@ -4,7 +4,7 @@
        Identity host, so it must not drag web/Duende/config packages into either.
        WithSlotDatabase uses System.Data.Common, which ships in the framework. -->
   <PropertyGroup>
-    <TargetFramework>net9.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>

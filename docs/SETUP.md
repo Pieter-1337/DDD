@@ -8,7 +8,7 @@ User secrets and LocalDB databases are **per-Windows-user** and never checked in
 
 ## Prerequisites
 
-- .NET 9 SDK
+- .NET 10 SDK
 - SQL Server LocalDB (ships with SQL Server Express / Visual Studio)
 - Node.js (for the Angular frontend)
 - `dotnet-ef` global tool:
