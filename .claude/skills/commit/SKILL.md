@@ -50,6 +50,10 @@ Description:
 
 - Write a concise description of the change in the body, wrapped at 72 characters. Explain the motivation and context
 
-## 5. Do not push
+## 5. Run the commit
+
+After the secret check, stage the intended files with `git add <files>` (not blindly `git add -A`: only what belongs in this commit). Write the full message (subject, blank line, body) to a file with the Write tool, for example in the scratchpad, then run `git commit -F <file>`. Do not use `git commit -m "$(cat <<'EOF' ... EOF)"` or any other command substitution or heredoc: it falls outside the project's allow list, so the user would have to approve every commit, which blocks background agents.
+
+## 6. Do not push
 
 Do not run `git push` automatically. Push only when the user explicitly asks (e.g., "push", "commit and push").

@@ -42,7 +42,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "phase-2-ef-core", "phase-2-
 EndProject
 Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Claude", "Claude", "{204788EB-413F-4482-B8E1-B3D7493467D9}"
 	ProjectSection(SolutionItems) = preProject
-		claude.md = claude.md
+		CLAUDE.md = CLAUDE.md
 	EndProjectSection
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "Scheduling.WebApi", "WebApplications\Scheduling.WebApi\Scheduling.WebApi.csproj", "{EEDD711C-854E-4353-9F0D-5E31CF2BC942}"

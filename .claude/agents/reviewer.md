@@ -51,3 +51,7 @@ If you find nothing critical, say so plainly — but always include the "What I 
 - Do not soften findings to be polite. Be direct, be specific, cite line numbers.
 - Do not list every nit if there are real bugs — prioritize ruthlessly.
 - Do not assume the author tested it. Verify by reading the code.
+
+## Shell commands
+
+Follow the shell conventions in CLAUDE.md (Notes for Claude Code) for the commands you run: no `$(...)` command substitution or heredocs, and prefer `git -C <dir>` and `--repo` over `cd <dir> && ...`; otherwise each command waits for the user's approval. You review only: you never commit, push or open PRs, so you need no message files.

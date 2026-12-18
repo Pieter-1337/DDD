@@ -98,7 +98,7 @@ npm --prefix Frontend/Angular/Scheduling.AngularApp test
 If red: one more attempt to fix locally. If still red after that attempt: push anyway and call it out in the PR body under a "Known failures" section — do not silently ship a red branch, but also do not block the PR (CI will surface it and `/app-do-prd` will trigger iterate mode).
 
 - Push the branch to the remote.
-- Open a PR with `gh pr create --base master --title "<derived from issue title>" --body "Fixes #<issue-num>\n\n<short summary>"`.
+- Open a PR: write the body (starting with `Fixes #<issue-num>`, then a short summary) to a file with the Write tool, then `gh pr create --base master --title "<derived from issue title>" --body-file <file>`. Never pass the body through `$(cat <<'EOF' ...)` or another command substitution: it falls outside the allow list and makes the user approve every PR (see CLAUDE.md, Notes for Claude Code).
 - If the §5 reviewer pass produced findings you chose not to address, include them in the PR body under a "Reviewer notes" section so they don't get lost.
 - **Verify the PR exists** via `gh pr view <num>` before returning.
 - Report the PR URL as the final line of your reply.
