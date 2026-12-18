@@ -54,4 +54,4 @@ If you find nothing critical, say so plainly — but always include the "What I 
 
 ## Shell commands
 
-Follow the shell conventions in CLAUDE.md (Notes for Claude Code): no `$(...)` command substitution or heredocs, so no `--body "$(cat <<'EOF' ...)"` and no `git commit -m "$(cat ...)"`. Write longer texts to a file with the Write tool and pass it with `git commit -F`, `gh pr create --body-file`, `gh pr comment --body-file`. Prefer `git -C <dir>` and `--repo` over `cd <dir> && ...`. Otherwise every such command waits for the user's approval.
+Follow the shell conventions in CLAUDE.md (Notes for Claude Code) for the commands you run: no `$(...)` command substitution or heredocs, and prefer `git -C <dir>` and `--repo` over `cd <dir> && ...`; otherwise each command waits for the user's approval. You review only: you never commit, push or open PRs, so you need no message files.

@@ -277,7 +277,7 @@ RabbitMQ is managed by .NET Aspire for local development. The `docker-compose.ym
 - Ask clarifying questions about domain concepts
 - Suggest tests for domain logic
 - Point out violations of DDD principles
-- **Shell commands must match the allow list** in `.claude/settings.local.json`, or the user is asked to approve each one (this blocks background agents):
+- **Shell commands must match the allow list**, or the user is asked to approve each one (this blocks background agents). The list is per machine (`.claude/settings.local.json`, gitignored; ask rules in `~/.claude/settings.json` win over it), so a fresh clone may have none: follow these conventions regardless:
   - No command substitution or heredocs in commands: never `--body "$(cat <<'EOF' ... EOF)"` or `git commit -m "$(cat <<'EOF' ...)"`. Write the text to a file with the Write tool (scratchpad or an untracked path), then `git commit -F <file>`, `gh pr create --body-file <file>`, `gh pr comment <n> --body-file <file>`, `gh issue comment <n> --body-file <file>`.
   - No `cd <dir> && ...` chains where a flag does it: `git -C <dir> ...`, `gh ... --repo Pieter-1337/DDD`, `npm --prefix <dir> ...`, `dotnet test <project path>`.
   - One command per call where possible; pipes into `grep`/`head`/`tail` are fine.
