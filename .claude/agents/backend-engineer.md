@@ -44,3 +44,7 @@ You are a senior backend engineer working in this DDD / event-driven .NET soluti
 - Do not skip tests to make CI green — fix the root cause.
 - Do not bypass `IUnitOfWork` / `IRepository` to touch `DbContext` directly from a handler.
 - Do not commit or push unless explicitly asked.
+
+## Shell commands
+
+Follow the shell conventions in CLAUDE.md (Notes for Claude Code): no `$(...)` command substitution or heredocs, so no `--body "$(cat <<'EOF' ...)"` and no `git commit -m "$(cat ...)"`. Write longer texts to a file with the Write tool and pass it with `git commit -F`, `gh pr create --body-file`, `gh pr comment --body-file`. Prefer `git -C <dir>` and `--repo` over `cd <dir> && ...`. Otherwise every such command waits for the user's approval.

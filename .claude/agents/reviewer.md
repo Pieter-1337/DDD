@@ -51,3 +51,7 @@ If you find nothing critical, say so plainly — but always include the "What I 
 - Do not soften findings to be polite. Be direct, be specific, cite line numbers.
 - Do not list every nit if there are real bugs — prioritize ruthlessly.
 - Do not assume the author tested it. Verify by reading the code.
+
+## Shell commands
+
+Follow the shell conventions in CLAUDE.md (Notes for Claude Code): no `$(...)` command substitution or heredocs, so no `--body "$(cat <<'EOF' ...)"` and no `git commit -m "$(cat ...)"`. Write longer texts to a file with the Write tool and pass it with `git commit -F`, `gh pr create --body-file`, `gh pr comment --body-file`. Prefer `git -C <dir>` and `--repo` over `cd <dir> && ...`. Otherwise every such command waits for the user's approval.

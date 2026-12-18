@@ -134,7 +134,7 @@ while any issue in {pending, in-flight}:
     #     5. Commit uncommitted changes via Skill('commit') (conventional commits +
     #        signed co-author footer per repo convention).
     #     6. Push the branch and `gh pr create --base master --title <issue title>
-    #        --body "Fixes #<n>\n\n<short summary>"`.
+    #        --body-file <file>` (body "Fixes #<n>" + summary, written with the Write tool; no $(cat <<EOF)).
     #     7. Verify with `gh pr view <num>` — record URL, mark in-flight.
     #
     # The finisher consumes ~no agent tokens for the happy path (validation green
