@@ -272,6 +272,7 @@ RabbitMQ is managed by .NET Aspire for local development. The `docker-compose.ym
 3. (Optional) Additional hardening — integration tests hitting the real IdentityServer, production-hardened Data Protection key storage, token refresh flows
 
 ## Notes for Claude Code
+- **Every change follows [docs/agents/change-checklist.md](docs/agents/change-checklist.md)** (what to do per type of change). Work on issues goes through the skills `app-do-work` (one issue) and `app-do-prd` (a whole PRD), which Claude may start itself; when orchestrating by hand, follow their steps literally (worktree + `scripts/worktree-init.ps1`, validation including running the app in the slot, reviewer pass).
 - When suggesting code, follow the DDD tactical patterns strictly
 - Prioritize domain modeling over technical concerns
 - Ask clarifying questions about domain concepts
