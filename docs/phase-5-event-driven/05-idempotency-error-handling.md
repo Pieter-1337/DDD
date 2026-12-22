@@ -1,5 +1,7 @@
 # Idempotency & Error Handling
 
+> **Current code (2026-12-22):** Wolverine is the default framework (ADR-0005). The `IntegrationEventHandler<T>` examples in this file are the MassTransit path. On the default path, retries are Wolverine's global rule (`opts.OnAnyException().RetryWithCooldown(...)`, `BuildingBlocks/BuildingBlocks.Infrastructure.Wolverine/WolverineExtensions.cs`).
+
 ## Overview
 
 With at-least-once delivery, messages can be delivered multiple times. This document covers:

@@ -92,7 +92,7 @@ Reviews the diff for reuse opportunities and code quality, then fixes what it fi
 
 ### 5. `/commit`
 
-Updates `CHANGELOG.md` with user-facing bullets and creates the git commit.
+Creates the git commit. This repo has no `CHANGELOG.md`.
 
 ## Notes
 
