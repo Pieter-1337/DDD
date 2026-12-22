@@ -46,7 +46,7 @@ When the work crosses a domain boundary (e.g. a backend-engineer slice that need
 
 ### 3. Validate
 
-Go through [docs/agents/change-checklist.md](../../../docs/agents/change-checklist.md) for every type of change this issue makes (screen, endpoint, migration, integration event, auth, ...) and do what it asks, including running the app in this worktree's slot (its "Running the app in your slot" section) for UI and API changes.
+Go through [docs/agents/change-checklist.md](../../../docs/agents/change-checklist.md) for every type of change this issue makes (screen, endpoint, migration, integration event, auth, ...) and do what it asks, including running the app in this worktree's slot (its "Running the app in your slot" section) for UI changes and for API changes that tests cannot fully prove (auth, cookies, messaging between contexts).
 
 Run the feedback loops and fix any issues. Repeat until all pass cleanly.
 
