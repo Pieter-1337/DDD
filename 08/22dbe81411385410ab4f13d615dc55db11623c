@@ -1,0 +1,24 @@
+.claude/skills/app-do-work/SKILL.md
+  s_bd059bdf6782ae::t_677b5b95666b61 49
+docs/agents/change-checklist.md
+  s_bd059bdf6782ae::t_7126fd8db39f8c 11
+  s_bd059bdf6782ae::t_f64f4c5620e1e0 10
+  s_bd059bdf6782ae::t_4c15c26f487229 30
+  s_bd059bdf6782ae::t_bc79d56087a34f 23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "0822dbe81411385410ab4f13d615dc55db11623c",
+  "prompts": {},
+  "sessions": {
+    "s_bd059bdf6782ae": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "db08ed72-422a-4464-ad7e-b19613bcbaa9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pieter Bracke <pieter.bracke@euri.com>"
+    }
+  }
+}
