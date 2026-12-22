@@ -1,0 +1,65 @@
+docs/agents/workflow-manual.md
+  s_bd059bdf6782ae::t_2c89128c5e6c20 95
+docs/PROGRESS.md
+  s_bd059bdf6782ae::t_f2593d57f20320 345
+  s_bd059bdf6782ae::t_8b696686ec6c14 66
+  s_bd059bdf6782ae::t_a1c98d703c9708 242
+  s_bd059bdf6782ae::t_75962e57d3931b 74
+  s_bd059bdf6782ae::t_7d198d292ed536 140
+  s_bd059bdf6782ae::t_d9c163ca316ffe 303
+  s_bd059bdf6782ae::t_2c16cd0fae9893 497
+docs/IMPROVEMENTS.md
+  s_bd059bdf6782ae::t_e0bc5beb0683ee 126
+  s_bd059bdf6782ae::t_f1da47ee6c2f56 3
+  s_bd059bdf6782ae::t_e4fa261e8d32e1 405
+  s_bd059bdf6782ae::t_b7f1d2a8621867 194
+  s_bd059bdf6782ae::t_2948c8b91672fd 13
+  s_bd059bdf6782ae::t_dc68dea4d4a20d 137
+  s_bd059bdf6782ae::t_ece77b25044a9d 160
+README.md
+  s_bd059bdf6782ae::t_fa88eeab9b612e 2-28
+docs/phase-5-event-driven/01-event-driven-overview.md
+  s_bd059bdf6782ae::t_a7d258a3dc5b8b 3-4
+docs/agents/workflow-automatic.md
+  s_bd059bdf6782ae::t_9feb47ef47a89f 56
+  s_bd059bdf6782ae::t_7bcddf6f27137d 51
+  s_bd059bdf6782ae::t_c81ac2bea14f70 44-47
+  s_bd059bdf6782ae::t_218a67bdb25db5 64
+  s_bd059bdf6782ae::t_d583d0cc3db2f0 34
+docs/phase-5-event-driven/05-idempotency-error-handling.md
+  s_bd059bdf6782ae::t_f11ac427d17292 4
+  s_bd059bdf6782ae::t_5bc02724a271ba 3
+docs/phase-5-event-driven/07-event-versioning.md
+  s_bd059bdf6782ae::t_9ee930c163f3af 3-4
+docs/worktree-slots/02-the-slot-model.md
+  s_bd059bdf6782ae::t_0a88cf43fa16d0 21,29
+docs/ARCHITECTURE-COMPARISON.md
+  s_bd059bdf6782ae::t_70b2ad0cbbe42c 3
+  s_bd059bdf6782ae::t_2ffab9b802de5c 198,206-209,211
+  s_bd059bdf6782ae::t_78d79e30bccf14 181
+  s_bd059bdf6782ae::t_fdabac8eafa2f5 388-389
+docs/SETUP.md
+  s_bd059bdf6782ae::t_926ee8bd2bacae 191
+  s_bd059bdf6782ae::t_3ff976fa638b0e 87
+  s_bd059bdf6782ae::t_b82798e192d6d4 206
+docs/agents/change-checklist.md
+  s_bd059bdf6782ae::t_168ffdfc22a427 12
+docs/README.md
+  s_bd059bdf6782ae::t_9663d11814b193 26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2d1eee070e9630c6e59ad2a9e72b2f04c89644d3",
+  "prompts": {},
+  "sessions": {
+    "s_bd059bdf6782ae": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "db08ed72-422a-4464-ad7e-b19613bcbaa9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pieter Bracke <pieter.bracke@euri.com>"
+    }
+  }
+}
