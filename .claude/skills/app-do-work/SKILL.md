@@ -2,7 +2,6 @@
 name: app-do-work
 description: 'Execute a unit of work for one issue end-to-end: plan, implement, validate with typecheck and tests, optional reviewer pass, then commit and open a PR. When re-launched on an issue that already has an open PR, enters iterate mode and pushes follow-up commits to that branch instead of starting fresh. Use when user wants to do work, build a feature, fix a bug, or implement a phase from a plan.'
 argument-hint: '<issue> [--reviewer=true] [--agent=auto] — `<issue>` is a tracker reference (e.g. `#42` or a full issue URL) or a path to a local issue markdown file.'
-disable-model-invocation: true
 ---
 
 # Do Work
@@ -46,6 +45,8 @@ Work through the plan step by step.
 When the work crosses a domain boundary (e.g. a backend-engineer slice that needs a small frontend schema regen, a frontend-engineer slice that needs to inspect a backend constraint), spawn a specialist sub-agent using the same routing rules `/app-do-prd` uses (see `docs/agents/workflow-autonomous.md#agent-auto-routing`). Never fall back to a generic agent for cross-domain help.
 
 ### 3. Validate
+
+Go through [docs/agents/change-checklist.md](../../../docs/agents/change-checklist.md) for every type of change this issue makes (screen, endpoint, migration, integration event, auth, ...) and do what it asks, including running the app in this worktree's slot (its "Running the app in your slot" section) for UI changes and for API changes that tests cannot fully prove (auth, cookies, messaging between contexts).
 
 Run the feedback loops and fix any issues. Repeat until all pass cleanly.
 

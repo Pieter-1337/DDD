@@ -2,7 +2,6 @@
 name: app-do-prd
 description: Orchestrate a PRD across its slice issues end-to-end. Parses the dependency DAG from each child issue's `## Blocked by` field, schedules ready slices, spawns one worktree-isolated worker per slice (each running `/app-do-work`), handles iterate-on-CI-red, and continues independent siblings through localised failures. Use when the user wants to autonomously execute a whole PRD rather than one slice at a time.
 argument-hint: '<PRD-ref> [--worktrees=true] [--parallel=true] [--reviewer=true] [--agent=auto] [--on-failure=continue-siblings] — `<PRD-ref>` is a tracker issue ref like `#33` or a full GitHub issue URL.'
-disable-model-invocation: true
 ---
 
 # Orchestrate PRD

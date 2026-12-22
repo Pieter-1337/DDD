@@ -9,6 +9,7 @@ docs/
 +-- README.md                    # This file
 +-- SETUP.md                     # Fresh-machine setup checklist
 +-- adr/                         # Architecture Decision Records
++-- agents/                      # How agents work here: workflows, tracker, change-checklist.md
 +-- PROGRESS.md                  # Overall progress tracker
 +-- IMPROVEMENTS.md              # Identified gaps and future improvements
 +-- ARCHITECTURE-COMPARISON.md   # DDD vs Layered Monolith (ref-arch) comparison
@@ -31,6 +32,8 @@ Each phase directory contains:
 - Code examples with annotations
 - Decisions made and reasoning
 - Questions and answers from learning sessions
+
+Before a change counts as done, go through the [change checklist](./agents/change-checklist.md): what every change must include, per type of change (build and test, running the app in your worktree slot, docs, PR).
 
 ## Current Phase
 
