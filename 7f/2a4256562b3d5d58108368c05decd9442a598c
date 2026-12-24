@@ -1,0 +1,35 @@
+docs/worktree-slots/02-the-slot-model.md
+  s_bd059bdf6782ae::t_819c2c4538cfcd 24-29
+docs/SETUP.md
+  s_bd059bdf6782ae::t_214ac56b37d286 206
+docs/IMPROVEMENTS.md
+  s_bd059bdf6782ae::t_3f43ac5dea5727 13,15
+  s_bd059bdf6782ae::t_2797be379392da 28-29,33
+docs/agents/change-checklist.md
+  s_bd059bdf6782ae::t_67a3f5845d6b5c 12
+docs/agents/workflow-automatic.md
+  s_bd059bdf6782ae::t_bcc172756d2ec7 36
+  s_bd059bdf6782ae::t_4b3894c52c87b6 3,20,26
+.claude/skills/app-do-prd/SKILL.md
+  s_bd059bdf6782ae::t_0e57c12f39e9b9 123-126,134,264
+.claude/skills/app-do-work/SKILL.md
+  s_bd059bdf6782ae::t_38bad7362858aa 58-61,83,99-102
+docs/agents/workflow-manual.md
+  s_bd059bdf6782ae::t_25a8af35aeaf1b 31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7f2a4256562b3d5d58108368c05decd9442a598c",
+  "prompts": {},
+  "sessions": {
+    "s_bd059bdf6782ae": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "db08ed72-422a-4464-ad7e-b19613bcbaa9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pieter Bracke <pieter.bracke@euri.com>"
+    }
+  }
+}
