@@ -87,7 +87,7 @@ dotnet ef database update `
   --context SchedulingDbContext
 ```
 
-(Swap the Billing paths for Billing.) `DatabaseMigrator` (`WebApplications/<Context>.WebApi/DatabaseMigrator.cs`) returns early outside Development, so staging/production need this step or a migration bundle in the deployment pipeline.
+(For Billing, swap the paths and use `--context BillingDbContext`; the same goes for `migrations remove` below.) `DatabaseMigrator` (`WebApplications/<Context>.WebApi/DatabaseMigrator.cs`) returns early outside Development, so staging/production need this step or a migration bundle in the deployment pipeline.
 
 ## Step 6 — Verify
 
