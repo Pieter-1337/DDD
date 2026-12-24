@@ -30,12 +30,12 @@
 
 **Effort**: Medium (MassTransit has built-in support, requires configuration and migration)
 
-**Implementation Notes** (done for the MassTransit path in March 2026):
+**Implementation Notes** (the first four done for the MassTransit path in March 2026):
 - Add MassTransit.EntityFrameworkCore package
 - Configure outbox in both Scheduling and Billing bounded contexts
 - Create migrations for outbox tables
 - Update `UnitOfWork` to coordinate with outbox
-- Test failure scenarios (process crash after commit, before publish)
+- Test failure scenarios (process crash after commit, before publish): still open for the MassTransit path, which has no automated test for it; the Wolverine path is covered by `WolverineOutboxDurabilityTests` (the envelope is a row in the command's transaction and rolls back with it)
 
 ---
 
