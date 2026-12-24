@@ -1,0 +1,21 @@
+.claude/skills/ddd-backend-module/SKILL.md
+  s_bd059bdf6782ae::t_9eac41d556480f 271
+.claude/skills/ddd-ef-migration/SKILL.md
+  s_bd059bdf6782ae::t_9eac41d556480f 52,62,86-87,103-104,107,111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "72ba0d76357572de3ec640be67934eff3a849129",
+  "prompts": {},
+  "sessions": {
+    "s_bd059bdf6782ae": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "db08ed72-422a-4464-ad7e-b19613bcbaa9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pieter Bracke <pieter.bracke@euri.com>"
+    }
+  }
+}
