@@ -268,7 +268,7 @@ For request DTOs (public setters) tests use NBuilder directly: `Builder<Create<A
 The new entity needs a schema. See `ddd-ef-migration` for the exact command — in short, from the repo root:
 
 ```
-dotnet ef migrations add Add<Aggregate> --project Core\<Context>\<Context>.Infrastructure --startup-project WebApplications\<Context>.WebApi --output-dir Persistence\Migrations
+dotnet ef migrations add Add<Aggregate> --project Core\<Context>\<Context>.Infrastructure --startup-project WebApplications\<Context>.WebApi --context <Context>DbContext --output-dir Persistence\Migrations
 ```
 
 `dotnet ef` discovers the entity via its `IEntityTypeConfiguration` (no `DbSet<T>` needed). Inspect the generated `Up()`, then `dotnet ef database update` (or just start the WebApi).
