@@ -23,6 +23,7 @@ docs/
 +-- phase-8-auth/                # Authentication & Authorization
 +-- phase-9-api-gateway-bff/     # API Gateway (YARP) & BFF pattern (optional)
 +-- worktree-slots/              # Dev tooling: run multiple live stacks side by side (see adr/0002)
++-- requirements/                # Requirement write-ups for framework and messaging changes (e.g. native-framework-flows.md)
 ```
 
 ## How to Use

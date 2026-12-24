@@ -1,5 +1,7 @@
 # Event Versioning & Schema Evolution
 
+> **Current code (2026-12-22):** Wolverine is the default framework (ADR-0005). The `IntegrationEventHandler<T>` examples in this file are the MassTransit path; the Wolverine handler is a plain class. No v2 event exists in the code.
+
 ## Overview
 
 Integration events are contracts between services. When you change an event, you risk breaking consumers. This document covers:

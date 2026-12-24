@@ -120,7 +120,10 @@ while any issue in {pending, in-flight}:
     #          dotnet test DDD.sln
     #          # frontend, only if the slice touched Frontend/Angular/**:
     #          npm --prefix Frontend/Angular/Scheduling.AngularApp run build
-    #          npm --prefix Frontend/Angular/Scheduling.AngularApp test
+    #          npm --prefix Frontend/Angular/Scheduling.AngularApp test -- --watch=false
+    #          # frontend, only if the slice touched Frontend/Vue/**:
+    #          npm --prefix Frontend/Vue/Scheduling.VueApp run build
+    #          npm --prefix Frontend/Vue/Scheduling.VueApp run test:unit -- --run
     #        If any suite is red:
     #          - re-spawn the worker ONCE with prompt:
     #            "Validation failed in this worktree. Output: <pasted>. Fix only the
@@ -128,8 +131,7 @@ while any issue in {pending, in-flight}:
     #             Do NOT open a PR yourself."
     #          - then re-run step 3. If still red after one attempt → §7 failure
     #            with the validation output preserved.
-    #     4. If CHANGELOG.md was not updated by the worker, add a one-line entry
-    #        under today's date using the issue title.
+    #     4. (No CHANGELOG step: this repo has no CHANGELOG.md.)
     #     5. Commit uncommitted changes via Skill('commit') (conventional commits +
     #        signed co-author footer per repo convention).
     #     6. Push the branch and `gh pr create --base master --title <issue title>
@@ -259,7 +261,7 @@ When the loop ends, emit a structured report:
 
 - It does not auto-merge PRs by default. Human review stays in the loop on every slice unless `--auto-merge=true` is passed (see §6), in which case the orchestrator merges each PR itself once CI is green, all review threads are resolved, and no reviewer-pass findings sit unaddressed.
 - It does not file new issues. It only runs against pre-existing tracker issues created by `/matt-to-prd` + `/matt-to-issues`.
-- It does not edit `CONTEXT.md` or ADRs directly — those changes come only via individual workers acting on their assigned slices. (The §4a-finisher node may add a missing `CHANGELOG.md` entry on a worker's behalf as part of finishing a slice the worker failed to commit.)
+- It does not edit `CONTEXT.md` or ADRs directly — those changes come only via individual workers acting on their assigned slices.
 - It does not decompose a single issue across multiple parallel workers. If an issue is too big for one worker, that's a signal to re-slice via `/matt-to-issues`, not to bolt on intra-issue swarms.
 
 ## See also

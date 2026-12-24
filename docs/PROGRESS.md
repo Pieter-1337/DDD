@@ -63,7 +63,7 @@
 - [x] Create SchedulingDbContext
 - [x] Create PatientConfiguration (Fluent API)
 - [x] Implement generic Repository<TContext, TEntity>
-- [x] Implement UnitOfWork<TContext> with RepositoryFor<T>()
+- [x] Implement UnitOfWork<TContext> with RepositoryFor<T>() (today `EfCoreUnitOfWork<TContext>`)
 - [x] Create database migrations
 - [x] Add domain event dispatching via IDomainEventDispatcher
 - [x] Add integration event publishing (outbox write before the save; broker delivery after commit)
@@ -71,7 +71,7 @@
 
 ### Key Decisions Made
 
-1. **BuildingBlocks split** - Separated into `BuildingBlocks.Domain` (pure abstractions) and `BuildingBlocks.Infrastructure` (EF Core implementations)
+1. **BuildingBlocks split** - Separated into `BuildingBlocks.Domain` (pure abstractions) and `BuildingBlocks.Infrastructure` (EF Core implementations; today `BuildingBlocks.Infrastructure.EfCore`, plus `.Wolverine`, `.MassTransit` and `.Auth`)
 2. **Generic repository** - `UnitOfWork.RepositoryFor<T>()` instead of entity-specific repositories
 3. **Two-tier event system**:
    - Domain events: dispatched via IDomainEventDispatcher for internal decoupling
@@ -137,6 +137,7 @@
 - `phase-3-cqrs/03-queries-and-handlers.md` - Read side implementation
 - `phase-3-cqrs/04-validation.md` - FluentValidation integration
 - `phase-3-cqrs/05-pipeline-behaviors.md` - Mediator pipeline behaviors
+- `phase-3-cqrs/06-in-house-mediator.md` - The in-house mediator that replaced MediatR (ADR-0005)
 
 ---
 
@@ -238,7 +239,7 @@ This allows using `nameof(GetPatientAsync)` in `CreatedAtAction` calls.
 
 ### Implementation Progress
 
-- [x] Documentation created (all 7 documents)
+- [x] Documentation created (all 7 documents at the time; the folder holds 12 files now, see Docs Available)
 - [x] `BuildingBlocks.Application/Messaging` created (IEventBus abstraction)
 - [x] `BuildingBlocks.Infrastructure.MassTransit` project created
 - [x] `IntegrationEventHandler<T>` base class (automatic start/success/error logging)
@@ -299,6 +300,7 @@ This allows using `nameof(GetPatientAsync)` in `CreatedAtAction` calls.
 
 - `phase-5-event-driven/01-event-driven-overview.md` - Domain events vs integration events, full architecture
 - `phase-5-event-driven/02-rabbitmq-masstransit-setup.md` - Infrastructure setup, project structure (includes Wolverine sections)
+- `phase-5-event-driven/02a-rabbitmq-docker-setup.md` - Running RabbitMQ in Docker (before Aspire)
 - `phase-5-event-driven/03-rabbitmq-wolverine-setup.md` - Wolverine setup (the default framework)
 - `phase-5-event-driven/04-integration-events.md` - Publishing and consuming integration events (includes Wolverine sections)
 - `phase-5-event-driven/05-idempotency-error-handling.md` - DLQ, retries, idempotent handlers (includes Wolverine sections)
@@ -340,7 +342,7 @@ This allows using `nameof(GetPatientAsync)` in `CreatedAtAction` calls.
 - [x] Billing database migration (BillingProfiles table)
 - [x] Integration event handlers (PatientCreatedIntegrationEventHandler; Wolverine and MassTransit versions)
 - [x] Shared IntegrationEvents project (Scheduling events)
-- [x] Billing tests - 11 tests passing (validator, handler, domain, event handler tests)
+- [x] Billing tests - 11 tests passing at the time (validator, handler, domain, event handler tests); `Billing.Tests` has 15 test methods today
 - [x] Test cross-context event flow end-to-end
 - [x] Verify observability in Aspire Dashboard
 
@@ -492,3 +494,4 @@ This allows using `nameof(GetPatientAsync)` in `CreatedAtAction` calls.
 
 - `phase-9-api-gateway-bff/01-api-gateway-optional.md` - YARP API Gateway (optional)
 - `phase-9-api-gateway-bff/02-bff-pattern-optional.md` - BFF pattern (optional)
+- `phase-9-api-gateway-bff/03-bff-with-duende.md` - BFF with Duende (optional, not started)

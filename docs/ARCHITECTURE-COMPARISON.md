@@ -1,6 +1,6 @@
 # Architecture Comparison — DDD vs Layered Monolith
 
-**Last reviewed**: 2026-03-12
+**Last reviewed**: 2026-12-22
 
 ## Purpose
 
@@ -178,6 +178,7 @@ BuildingBlocks/
 ├── BuildingBlocks.Infrastructure.MassTransit/  # Opt-in messaging: event bus, outbox
 ├── BuildingBlocks.Infrastructure.Auth/ # OIDC cookie auth wiring, HttpContextCurrentUser
 ├── BuildingBlocks.WebApplications/     # API filters, JSON config, OpenAPI
+├── BuildingBlocks.WorktreeSlots/       # Worktree slot ports and database names (ADR-0002)
 ├── BuildingBlocks.Enumerations/        # Smart enum base
 └── BuildingBlocks.Tests/               # Shared test base classes
 
@@ -194,6 +195,7 @@ Core/
 │   └── Billing.Tests/                # Billing tests
 
 Shared/
+├── Auth/                              # AppRoles: role names used by validators and the WebApis
 └── IntegrationEvents/                 # Cross-bounded-context integration events
 
 WebApplications/
@@ -201,7 +203,12 @@ WebApplications/
 ├── Billing.WebApi/                    # Billing API host
 └── Identity.WebApi/                   # Duende IdentityServer host
 
+Frontend/
+├── Angular/Scheduling.AngularApp/     # Angular SPA
+└── Vue/Scheduling.VueApp/             # Vue SPA
+
 Aspire.AppHost/                        # .NET Aspire orchestrator
+Aspire.AppHost.Tests/                  # AppHost tests (worktree slots)
 ServiceDefaults/                       # Aspire.ServiceDefaults: shared OpenTelemetry, health checks, resilience
 ```
 
@@ -378,5 +385,5 @@ This document would serve as the comparison baseline for that track.
 ---
 
 **Related Documents**:
-- [C:\projects\DDD\DDD\CLAUDE.md](C:\projects\DDD\DDD\CLAUDE.md) — Project overview and learning path
-- [C:\projects\DDD\DDD\docs\PROGRESS.md](C:\projects\DDD\DDD\docs\PROGRESS.md) — Current progress and phase status
+- [CLAUDE.md](../CLAUDE.md) — Project overview and learning path
+- [PROGRESS.md](PROGRESS.md) — Current progress and phase status

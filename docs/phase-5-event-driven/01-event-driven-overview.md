@@ -1,5 +1,7 @@
 # Event-Driven Architecture Overview
 
+> **Current code (2026-12-22):** Wolverine is the default messaging framework (ADR-0005). Wolverine handlers are plain classes with no base class; the `IntegrationEventHandler<T>` examples below are the MassTransit path (`MessagingFramework=MassTransit`). See [04-integration-events.md](04-integration-events.md) for the Wolverine handler shape.
+
 ## What Is Event-Driven Architecture?
 
 Event-Driven Architecture (EDA) is a pattern where systems communicate through **events** - notifications that something significant happened.

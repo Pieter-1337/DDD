@@ -84,7 +84,7 @@ Outside Development, the first start does not create `wolverine_scheduling` or `
 
 > **Why three commands for Identity.WebApi?** Three DbContexts (`IdentityDbContext`, `ConfigurationDbContext`, `PersistedGrantDbContext`) live in the project. `dotnet ef` requires `--context` whenever more than one is present.
 
-> **Why migrations, not `EnsureCreatedAsync`?** When several DbContexts share one database, `EnsureCreatedAsync` only builds schema for the first context that runs — subsequent calls see "DB exists" and exit without creating their tables. `MigrateAsync` keeps a per-context history and is idempotent. `IdentitySeedData` calls `MigrateAsync` on startup, so the explicit `database update` above is only required when you want the schema in place **before** the app runs (e.g. CI, smoke tests).
+> **Why migrations, not `EnsureCreatedAsync`?** When several DbContexts share one database, `EnsureCreatedAsync` only builds schema for the first context that runs — subsequent calls see "DB exists" and exit without creating their tables. `MigrateAsync` keeps a per-context history and is idempotent. In Development, `IdentitySeedData` calls `MigrateAsync` for the three Identity contexts on startup, so the explicit `database update` above is only required when you want the schema in place **before** the app runs (e.g. CI, smoke tests) or outside Development.
 
 ---
 
@@ -188,7 +188,7 @@ On first startup, `IdentitySeedData` runs and seeds the test users:
 | `doctor@test.com` | `Doctor123!`| Doctor |
 | `nurse@test.com`  | `Nurse123!` | Nurse  |
 
-It also seeds Duende clients, API scopes, and identity resources into `IdentityDb`.
+It also seeds Duende clients, API scopes, and identity resources into `IdentityDb`. Seeding runs in the Development environment only (`WebApplications/Identity.WebApi/SeedData/IdentitySeedData.cs`).
 
 ---
 
@@ -203,7 +203,7 @@ Two things do **not** carry over into a fresh worktree:
   npm ci --prefix <worktree-path>\Frontend\Angular\Scheduling.AngularApp
   ```
   On Windows, first enable long paths (see [Windows long paths](#windows-long-paths-required-for-the-angular-spa-in-worktrees) below) — otherwise this install silently drops the most deeply-nested files. Note: booting the slot via Aspire (`dotnet run --project Aspire.AppHost`) also runs `npm install` for you, so an explicit `npm ci` is only needed to prep the SPA *before* launching.
-- **Local mkcert certificates** — seeded **only when Claude Code creates the worktree**. The repo-root `.worktreeinclude` lists `Frontend/Angular/Scheduling.AngularApp/certs/local-cert.pem` and `local-key.pem`, and the harness copies them into worktrees it creates. This is keyed to the harness's creation step, **not** the directory — a worktree made with a plain `git worktree add` (even one placed under `.claude/worktrees/`) does **not** get them. For those, regenerate the certs per `Frontend\Angular\Scheduling.AngularApp\certs\README.md`, or just create the worktree via Claude.
+- **Local mkcert certificates** — seeded **only when Claude Code creates the worktree**. The repo-root `.worktreeinclude` lists the `local-cert.pem` and `local-key.pem` of both `Frontend/Angular/Scheduling.AngularApp/certs/` and `Frontend/Vue/Scheduling.VueApp/certs/`, and the harness copies them into worktrees it creates. This is keyed to the harness's creation step, **not** the directory — a worktree made with a plain `git worktree add` (even one placed under `.claude/worktrees/`) does **not** get them. For those, copy the four `.pem` files from the main checkout or regenerate them per `Frontend\Angular\Scheduling.AngularApp\certs\README.md` and `Frontend\Vue\Scheduling.VueApp\certs\README.md` (each SPA needs its own pair), or just create the worktree via Claude.
 
 ### Creating a worktree
 

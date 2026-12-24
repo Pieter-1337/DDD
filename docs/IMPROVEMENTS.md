@@ -1,6 +1,6 @@
 # DDD Learning Track - Improvements & Gaps
 
-**Last Reviewed**: 2026-03-12
+**Last Reviewed**: 2026-12-22
 
 **Purpose**: This document tracks potential improvements and gaps in the DDD learning project. These are not immediate tasks, but areas worth revisiting to deepen understanding or address architectural risks.
 
@@ -10,9 +10,9 @@
 
 ### 1. Transactional Outbox Pattern
 
-**Status**: Completed (2026-03-27)
+**Status**: Completed (2026-03-27). Since ADR-0005 the default outbox is Wolverine's (durable outbox, `wolverine_<context>` tables); the MassTransit EF outbox described here is the opt-in path (its `<Context>_InboxState`, `_OutboxMessage` and `_OutboxState` tables are still created, by the `RestoreMassTransitOutboxTables` migrations). The description and notes below are the original plan from before the outbox, kept as history.
 
-**Description**: Current event flow has a potential consistency gap. The system saves changes to SQL Server, dispatches domain events, then publishes integration events to RabbitMQ. If the process crashes between database commit and RabbitMQ publish, the database state is persisted but downstream systems never receive notification.
+**Description**: Before the outbox, the event flow had a consistency gap. The system saved changes to SQL Server, dispatched domain events, then published integration events to RabbitMQ. If the process crashed between database commit and RabbitMQ publish, the database state was persisted but downstream systems never received notification.
 
 **Why It Matters**:
 - Teaches atomic publish pattern (database + message broker transaction)
@@ -25,15 +25,17 @@
 **Related Documentation**:
 - `docs/phase-5-event-driven/01-event-driven-overview.md` (domain vs integration events)
 - `docs/phase-5-event-driven/08-transactional-outbox.md` (message reliability)
+- `docs/phase-5-event-driven/08a-transactional-outbox-masstransit.md` (the MassTransit path, opt-in)
+- `docs/phase-5-event-driven/08b-transactional-outbox-wolverine.md` (the Wolverine path, default)
 
 **Effort**: Medium (MassTransit has built-in support, requires configuration and migration)
 
-**Implementation Notes**:
+**Implementation Notes** (the first four done for the MassTransit path in March 2026):
 - Add MassTransit.EntityFrameworkCore package
 - Configure outbox in both Scheduling and Billing bounded contexts
 - Create migrations for outbox tables
 - Update `UnitOfWork` to coordinate with outbox
-- Test failure scenarios (process crash after commit, before publish)
+- Test failure scenarios (process crash after commit, before publish): still open for the MassTransit path, which has no automated test for it; the Wolverine path is covered by `WolverineOutboxDurabilityTests` (the envelope is a row in the command's transaction and rolls back with it)
 
 ---
 
@@ -123,8 +125,7 @@
 **Related Phases**: Phase 1 (DDD Fundamentals)
 
 **Related Documentation**:
-- `docs/phase-1-ddd-fundamentals/02-value-objects.md`
-- `BuildingBlocks.Domain` project
+- `BuildingBlocks.Domain` project (has `Entity`; no value-object base class yet)
 
 **Effort**: Small
 
@@ -135,7 +136,7 @@
 - `DateRange` (validation that start < end)
 
 **Implementation Notes**:
-- Extend `ValueObject` base class in BuildingBlocks.Domain
+- Add a value-object base class in BuildingBlocks.Domain (none exists yet)
 - Override `GetEqualityComponents()`
 - Add validation in constructor
 - Configure as owned entity in EF Core
@@ -158,7 +159,7 @@
 
 **Related Phases**: Phase 1 (DDD Fundamentals), Phase 2 (Persistence with EF Core)
 
-**Related Documentation**: `docs/phase-1-ddd-fundamentals/03-aggregates-roots.md`
+**Related Documentation**: `docs/phase-1-ddd-fundamentals/03-building-patient-aggregate.md`
 
 **Effort**: Large
 
@@ -192,7 +193,7 @@
 
 **Related Phases**: Phase 3 (CQRS Pattern)
 
-**Related Documentation**: `docs/phase-3-cqrs-pattern/` (entire section)
+**Related Documentation**: `docs/phase-3-cqrs/` (entire section)
 
 **Effort**: Medium
 
@@ -354,34 +355,6 @@
 
 ---
 
-## Low Priority / Future Considerations
-
-### 7. Event Versioning in Practice
-
-**Status**: Documented only
-
-**Description**: Event versioning strategies are documented but not implemented. Worth implementing when adding a second version of an integration event contract (e.g., `PatientCreatedIntegrationEventV2` with additional fields).
-
-**Why It Matters**:
-- Critical for evolving distributed systems
-- Teaches backward compatibility strategies
-- Real-world microservices maintenance scenario
-
-**Related Phases**: Phase 5 (Event-Driven Architecture)
-
-**Related Documentation**: `docs/phase-5-event-driven/07-event-versioning.md`
-
-**Effort**: Small (once a v2 event is needed)
-
-**Implementation Notes**:
-- Add new event version with additional fields
-- Update consumers to handle both v1 and v2
-- Use MassTransit message headers for version routing
-- Test mixed-version scenarios
-- Document migration strategy
-
----
-
 ### 12. MediatR Replacement Strategy
 
 **Status**: Done. MediatR is replaced by an in-house mediator with the same API shape (`BuildingBlocks.Application/Mediation`, see [ADR-0005](adr/0005-in-house-mediator-and-framework-switch.md)). The text below is the original analysis.
@@ -431,3 +404,4 @@
 | 2026-03-27 | Completed #1 Transactional Outbox Pattern (MassTransit EF Core outbox) |
 | 2026-04-09 | Added #9-#12: Architecture Tests, Result Pattern, Dapper for reads, MediatR replacement strategy (from Milan Jovanovic comparison) |
 | 2026-12-17 | #12 done: MediatR replaced by an in-house mediator (ADR-0005) |
+| 2026-12-22 | Audit against the code: fixed doc paths, removed a duplicated item 7, noted that no value-object base class exists and that the outbox default is Wolverine |
