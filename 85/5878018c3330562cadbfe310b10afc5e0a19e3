@@ -1,0 +1,19 @@
+docs/IMPROVEMENTS.md
+  s_bd059bdf6782ae::t_44f1866b7cc1bd 33,38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "855878018c3330562cadbfe310b10afc5e0a19e3",
+  "prompts": {},
+  "sessions": {
+    "s_bd059bdf6782ae": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "db08ed72-422a-4464-ad7e-b19613bcbaa9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Pieter Bracke <pieter.bracke@euri.com>"
+    }
+  }
+}
