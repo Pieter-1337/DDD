@@ -55,7 +55,10 @@ dotnet build DDD.sln    # compile + analyzers — the typecheck/lint gate
 dotnet test DDD.sln     # all .NET tests: domain/validator unit + handler integration (SQLite in-memory)
 # Frontend — only when the slice touches Frontend/Angular/**:
 npm --prefix Frontend/Angular/Scheduling.AngularApp run build   # ng build = SPA typecheck
-npm --prefix Frontend/Angular/Scheduling.AngularApp test         # ng test
+npm --prefix Frontend/Angular/Scheduling.AngularApp test -- --watch=false   # ng test, single run
+# Frontend — only when the slice touches Frontend/Vue/**:
+npm --prefix Frontend/Vue/Scheduling.VueApp run build          # type-check + vite build
+npm --prefix Frontend/Vue/Scheduling.VueApp run test:unit -- --run   # vitest, single run
 ```
 
 ### 4. Simplify
@@ -77,7 +80,7 @@ Disable this pass with `--reviewer=false` for trivially small changes where the 
 
 Once static analysis and tests pass cleanly:
 
-- Update `CHANGELOG.md` under today's date with functional, user-facing bullet points. Each bullet answers "what can a user now do?" or "what behavior changed?" — not "what was built". No class/method names, no test counts, no migration names.
+- This repo has no `CHANGELOG.md`; do not create one. The user-facing summary goes in the PR body.
 - Commit the work via `Skill('commit')` so the project's conventions (Conventional Commits, no scope, signed Co-Authored-By footer) are applied.
 
 ### 7. Push branch and open PR — REQUIRED for completion
@@ -93,7 +96,10 @@ dotnet build DDD.sln
 dotnet test DDD.sln
 # Frontend — only if the slice touched Frontend/Angular/**:
 npm --prefix Frontend/Angular/Scheduling.AngularApp run build
-npm --prefix Frontend/Angular/Scheduling.AngularApp test
+npm --prefix Frontend/Angular/Scheduling.AngularApp test -- --watch=false
+# Frontend — only when the slice touches Frontend/Vue/**:
+npm --prefix Frontend/Vue/Scheduling.VueApp run build
+npm --prefix Frontend/Vue/Scheduling.VueApp run test:unit -- --run
 ```
 
 If red: one more attempt to fix locally. If still red after that attempt: push anyway and call it out in the PR body under a "Known failures" section — do not silently ship a red branch, but also do not block the PR (CI will surface it and `/app-do-prd` will trigger iterate mode).

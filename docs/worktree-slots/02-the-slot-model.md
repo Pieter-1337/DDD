@@ -21,12 +21,12 @@ slot 5 → 7001 + 100*4 = 7401
 The five browser-facing bases (`BuildingBlocks/BuildingBlocks.WorktreeSlots/WorktreeSlot.cs`):
 
 ```
-            base    slot 1   slot 2   slot 3
-Identity    7010    7010     7110     7210
-Scheduling  7001    7001     7101     7201
-Billing     7002    7002     7102     7202
-Angular SPA 7003    7003     7103     7203
-Vue SPA     7004    7004     7104     7204
+            base    slot 1   slot 2   slot 3   slot 4   slot 5
+Identity    7010    7010     7110     7210     7310     7410
+Scheduling  7001    7001     7101     7201     7301     7401
+Billing     7002    7002     7102     7202     7302     7402
+Angular SPA 7003    7003     7103     7203     7303     7403
+Vue SPA     7004    7004     7104     7204     7304     7404
 ```
 
 Databases and cookies follow the same per-slot scheme: `DDD` → `DDD_S2`, `IdentityDb` → `IdentityDb_S2`, `DDD.Auth` → `DDD.Auth.S2`, and so on.

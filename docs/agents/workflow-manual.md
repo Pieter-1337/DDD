@@ -28,7 +28,7 @@ IMPLEMENT / VALIDATE SIDE
   /validate                typecheck + tests + plan-coverage + diff review
   /verify                  run the app, observe behavior
   /simplify                review changes for reuse/quality, then re-validate
-  /commit                  changelog + git commit
+  /commit                  git commit
 ```
 
 ## Plan side — step by step

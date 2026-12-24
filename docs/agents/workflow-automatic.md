@@ -1,6 +1,6 @@
 # Automatic Workflow
 
-One-shot autopilot from an issue file to a committed change. Use when planning is done, scope is captured in an issue, and you want the implementation phase to run without per-step approval.
+One-shot autopilot from an issue (tracker issue or local file) to a committed change. Use when planning is done, scope is captured in an issue, and you want the implementation phase to run without per-step approval.
 
 For PRD-scale runs (the orchestrator across many slice issues, with worktree isolation, dependency-graph scheduling, and per-issue agent auto-routing) see [workflow-autonomous.md](./workflow-autonomous.md).
 
@@ -17,13 +17,13 @@ For PRD-scale runs (the orchestrator across many slice issues, with worktree iso
 Prerequisite: plan-side chain has produced an issue file or tracker issue
               (see workflow-manual.md)
 
-  /app-do-work <issue-file>
+  /app-do-work <issue>   (#N, issue URL or local issue file)
         │
         ├─ explore codebase
         ├─ implement
         ├─ validate (typecheck + tests, retry on error)
         ├─ simplify (refactor, then re-validate)
-        ├─ commit (changelog + git commit)
+        ├─ commit (git commit)
         └─ produce QA list for human
 
   human review (post-commit)
@@ -33,7 +33,7 @@ Prerequisite: plan-side chain has produced an issue file or tracker issue
 
 Defined in `.claude/skills/app-do-work/SKILL.md`. Takes a tracker reference (`#N` or an issue URL), or a path to a local issue file; aborts if it gets neither.
 
-1. **Understand the task** — read the issue file, explore the codebase (delegates broad exploration to the built-in `Explore` agent to keep context light). If the issue already has an open PR, enter [iterate mode](./workflow-autonomous.md#iterating-on-an-open-pr) instead of starting fresh.
+1. **Understand the task** — read the issue (the tracker issue's body and comments plus its parent PRD when it names one, or the local issue file), explore the codebase (delegates broad exploration to the built-in `Explore` agent to keep context light). If the issue already has an open PR, enter [iterate mode](./workflow-autonomous.md#iterating-on-an-open-pr) instead of starting fresh.
 2. **Implement** — works through the plan step by step.
 3. **Validate** — runs the feedback loops, repeats until clean:
    ```

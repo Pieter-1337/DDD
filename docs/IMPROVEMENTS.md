@@ -10,9 +10,9 @@
 
 ### 1. Transactional Outbox Pattern
 
-**Status**: Completed (2026-03-27). Since ADR-0005 the default outbox is Wolverine's (durable outbox, `wolverine_<context>` tables); the MassTransit EF outbox described here is the opt-in path.
+**Status**: Completed (2026-03-27). Since ADR-0005 the default outbox is Wolverine's (durable outbox, `wolverine_<context>` tables); the MassTransit EF outbox described here is the opt-in path (its `<Context>_InboxState`, `_OutboxMessage` and `_OutboxState` tables are still created, by the `RestoreMassTransitOutboxTables` migrations). The description and notes below are the original plan from before the outbox, kept as history.
 
-**Description**: Current event flow has a potential consistency gap. The system saves changes to SQL Server, dispatches domain events, then publishes integration events to RabbitMQ. If the process crashes between database commit and RabbitMQ publish, the database state is persisted but downstream systems never receive notification.
+**Description**: Before the outbox, the event flow had a consistency gap. The system saved changes to SQL Server, dispatched domain events, then published integration events to RabbitMQ. If the process crashed between database commit and RabbitMQ publish, the database state was persisted but downstream systems never received notification.
 
 **Why It Matters**:
 - Teaches atomic publish pattern (database + message broker transaction)
@@ -25,10 +25,12 @@
 **Related Documentation**:
 - `docs/phase-5-event-driven/01-event-driven-overview.md` (domain vs integration events)
 - `docs/phase-5-event-driven/08-transactional-outbox.md` (message reliability)
+- `docs/phase-5-event-driven/08a-transactional-outbox-masstransit.md` (the MassTransit path, opt-in)
+- `docs/phase-5-event-driven/08b-transactional-outbox-wolverine.md` (the Wolverine path, default)
 
 **Effort**: Medium (MassTransit has built-in support, requires configuration and migration)
 
-**Implementation Notes**:
+**Implementation Notes** (done for the MassTransit path in March 2026):
 - Add MassTransit.EntityFrameworkCore package
 - Configure outbox in both Scheduling and Billing bounded contexts
 - Create migrations for outbox tables
