@@ -49,6 +49,7 @@ Change the entity in `Core/<Context>/<Context>.Domain/...` and/or its config in 
 dotnet ef migrations add <Name> `
   --project Core\Scheduling\Scheduling.Infrastructure `
   --startup-project WebApplications\Scheduling.WebApi `
+  --context SchedulingDbContext `
   --output-dir Persistence\Migrations
 ```
 
@@ -58,6 +59,7 @@ dotnet ef migrations add <Name> `
 dotnet ef migrations add <Name> `
   --project Core\Billing\Billing.Infrastructure `
   --startup-project WebApplications\Billing.WebApi `
+  --context BillingDbContext `
   --output-dir Persistence\Migrations
 ```
 
@@ -81,10 +83,11 @@ In Development the WebApi applies pending migrations at startup (`DatabaseMigrat
 ```powershell
 dotnet ef database update `
   --project Core\Scheduling\Scheduling.Infrastructure `
-  --startup-project WebApplications\Scheduling.WebApi
+  --startup-project WebApplications\Scheduling.WebApi `
+  --context SchedulingDbContext
 ```
 
-(Swap the Billing paths for Billing.) `DatabaseMigrator` (`WebApplications/<Context>.WebApi/DatabaseMigrator.cs`) returns early outside Development, so staging/production need this step or a migration bundle in the deployment pipeline.
+(For Billing, swap the paths and use `--context BillingDbContext`; the same goes for `migrations remove` below.) `DatabaseMigrator` (`WebApplications/<Context>.WebApi/DatabaseMigrator.cs`) returns early outside Development, so staging/production need this step or a migration bundle in the deployment pipeline.
 
 ## Step 6 — Verify
 
@@ -97,11 +100,12 @@ If generated but never run anywhere:
 ```powershell
 dotnet ef migrations remove `
   --project Core\Scheduling\Scheduling.Infrastructure `
-  --startup-project WebApplications\Scheduling.WebApi
+  --startup-project WebApplications\Scheduling.WebApi `
+  --context SchedulingDbContext
 ```
 
-If applied locally, first roll back: `dotnet ef database update <PreviousMigrationName> --project ... --startup-project ...`, then remove.
+If applied locally, first roll back: `dotnet ef database update <PreviousMigrationName> --project ... --startup-project ... --context ...`, then remove.
 
 ## Multiple DbContexts in one project (Identity)
 
-`WebApplications/Identity.WebApi` hosts three contexts (`IdentityDbContext`, Duende's `ConfigurationDbContext`, `PersistedGrantDbContext`) in one project, so every `dotnet ef` call there **must** add `--context <Name>` (and its own `--output-dir`). Those contexts use `MigrateAsync()` at startup via `IdentitySeedData` and share one database, which is why they use `Migrate()` (not `EnsureCreated()`) — per-context `__EFMigrationsHistory` keeps them independent. Bounded-context migrations (Scheduling/Billing) have a single context each and don't need `--context`.
+`WebApplications/Identity.WebApi` hosts three contexts (`IdentityDbContext`, Duende's `ConfigurationDbContext`, `PersistedGrantDbContext`) in one project, so every `dotnet ef` call there **must** add `--context <Name>` (and its own `--output-dir`). Those contexts use `MigrateAsync()` at startup via `IdentitySeedData` and share one database, which is why they use `Migrate()` (not `EnsureCreated()`) — per-context `__EFMigrationsHistory` keeps them independent. Bounded-context migrations (Scheduling/Billing) have a single context each; pass `--context <Context>DbContext` anyway, so the command keeps working when a host registers a second context (a modular monolith such as Planner needs it).
